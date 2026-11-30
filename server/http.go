@@ -61,12 +61,12 @@ const (
 	routeSubmitOutgoingWebhookWebapp = "/api/v1/submit_outgoing_webhook_request"
 	routeSidebarCategories           = "/api/v1/sidebar_categories" // ?team_id=... — list caller's sidebar categories
 	routeConfig                      = "/api/v1/config"
-	routeBotForm                     = "/api/v1/bot_form"       // the bot form's compliance statement
-	routeAuditExport                 = "/api/v1/audit/export"      // every request history as CSV or JSON, System Admins only
-	routeAuditRequests               = "/api/v1/audit/requests"    // the audit history list for the webapp, System Admins only
-	routeAuditRequest                = "/api/v1/audit/request"     // one request's history for the webapp, ?id=..., System Admins only
+	routeBotForm                     = "/api/v1/bot_form"           // the bot form's compliance statement
+	routeAuditExport                 = "/api/v1/audit/export"       // every request history as CSV or JSON, System Admins only
+	routeAuditRequests               = "/api/v1/audit/requests"     // the audit history list for the webapp, System Admins only
+	routeAuditRequest                = "/api/v1/audit/request"      // one request's history for the webapp, ?id=..., System Admins only
 	routeAuditBotForensic            = "/api/v1/audit/bot_forensic" // live bot activity for the audit history UI, System Admins only
-	routeAuditAccess                 = "/api/v1/audit/access"      // whether the caller may view the audit history or request a copy
+	routeAuditAccess                 = "/api/v1/audit/access"       // whether the caller may view the audit history or request a copy
 	routeSubmitAuditExportWebapp     = "/api/v1/submit_audit_export_request"
 	routeApproveAuditExport          = "/api/v1/approve_audit_export"
 	routeDenyAuditExport             = "/api/v1/deny_audit_export"

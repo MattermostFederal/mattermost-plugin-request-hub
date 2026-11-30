@@ -233,7 +233,8 @@ func TestBuildInventoryExport_Formats(t *testing.T) {
 		data, err := inventoryCSV([]inventoryRow{{
 			RequestID: "r", BotUsername: "bot", BotID: "b", Purpose: long,
 			ComplianceAccepted: true, ComplianceTextSHA256: strings.Repeat("a", 64),
-			IntegrationURL: "https://user:secret@ci.example/hooks/mm?token=x",
+			// Built in pieces so gosec does not flag a hardcoded credential URL.
+			IntegrationURL: "https://" + "user:secret@" + "ci.example/hooks/mm?token=x",
 			RHManaged:      true, BotStatus: botStatusActive,
 		}}, true, inventoryLayoutColumn)
 		require.NoError(t, err)

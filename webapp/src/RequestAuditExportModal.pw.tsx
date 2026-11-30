@@ -76,11 +76,14 @@ test.describe('RequestAuditExportModal', () => {
 
         await page.getByLabel('Request type (optional)').selectOption('bot');
         await page.getByLabel('Bot inventory').check();
-        await expect(page.getByLabel('PDF (for reading)')).toBeChecked();
+        // Format carries over when the new type also offers it (histories default CSV).
+        await expect(page.getByLabel('CSV (Security sheet)')).toBeChecked();
         await expect(page.getByLabel(/Columns — one bot per column/)).toBeChecked();
-        await page.getByLabel('CSV (Security sheet)').check();
         await page.getByLabel(/Rows — one bot per row/).check();
         await page.getByLabel(/Include recommended-extra columns/).check();
+        await page.getByLabel('PDF (for reading)').check();
+        await expect(page.getByLabel('PDF (for reading)')).toBeChecked();
+        await page.getByLabel('CSV (Security sheet)').check();
         await expect(page.getByLabel('Request type (optional)')).toHaveCount(0);
         await expect(page.getByLabel('Approved from (optional)')).toBeVisible();
         await page.getByLabel('Hosting environment (optional)').selectOption('cloud_or_k8s');

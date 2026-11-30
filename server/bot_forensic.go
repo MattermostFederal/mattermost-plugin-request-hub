@@ -373,9 +373,9 @@ func encodeForensicZip(fx *forensicExport) ([]byte, error) {
 		return nil, err
 	}
 	for _, line := range fx.Limitations {
-		if _, err := fmt.Fprintf(lim, "- %s\n", line); err != nil {
+		if _, writeErr := fmt.Fprintf(lim, "- %s\n", line); writeErr != nil {
 			_ = zw.Close()
-			return nil, err
+			return nil, writeErr
 		}
 	}
 
