@@ -228,14 +228,15 @@ func (p *Plugin) describeExportFilter(f auditExportFilter) string {
 	} else if inventory && strings.TrimSpace(f.Layout) != "" {
 		parts = append(parts, "one bot per column (CSV/PDF)")
 	}
-	if baseEmpty {
+	if len(parts) == 0 {
 		if inventory {
-			if f.Verbose {
-				return "Every bot Request Hub created, with recommended-extra columns"
-			}
 			return "Every bot Request Hub created"
 		}
 		return "The whole audit history"
+	}
+	// Verbose/layout alone still describe the whole fleet, not a narrowed set.
+	if baseEmpty && inventory {
+		return "Every bot Request Hub created, " + strings.Join(parts, ", ")
 	}
 	return "Only " + strings.Join(parts, ", ")
 }

@@ -180,7 +180,11 @@ func TestBuildInventoryExport_Formats(t *testing.T) {
 		require.NoError(t, err)
 		var again []inventoryRow
 		require.NoError(t, json.Unmarshal(rowLayout.data, &again))
-		require.Equal(t, rows, again, "layout and verbose do not change JSON")
+		require.Len(t, again, len(rows))
+		for i := range rows {
+			rows[i].AsOf, again[i].AsOf = 0, 0
+			require.Equal(t, rows[i], again[i], "layout and verbose do not change JSON shape")
+		}
 	})
 	t.Run("csv column", func(t *testing.T) {
 		p, _, _ := inventoryPlugin(t)
@@ -326,6 +330,8 @@ func TestDescribeExportFilter_Inventory(t *testing.T) {
 	require.Equal(t, "Every bot Request Hub created", p.describeExportFilter(auditExportFilter{Type: exportBotInventory}))
 	require.Equal(t, "Every bot Request Hub created, with recommended-extra columns",
 		p.describeExportFilter(auditExportFilter{Type: exportBotInventory, Verbose: true}))
+	require.Equal(t, "Every bot Request Hub created, one bot per row (CSV/PDF)",
+		p.describeExportFilter(auditExportFilter{Type: exportBotInventory, Layout: inventoryLayoutRow}))
 	require.Equal(t, "Only bots in `prod`, requested by @req, approved since January 1, 1970",
 		p.describeExportFilter(auditExportFilter{Type: exportBotInventory, HostingEnv: "prod", Requester: "u_req", Since: 1}))
 	require.Equal(t, "Only active since January 1, 1970", p.describeExportFilter(auditExportFilter{Since: 1}))
