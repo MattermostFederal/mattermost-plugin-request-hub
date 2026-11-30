@@ -188,6 +188,7 @@ func (p *Plugin) buildForensicExport(f auditExportFilter, filename string) (*aud
 	if err != nil {
 		return nil, err
 	}
+	fx = scrubForensicExportURLs(fx)
 	detail := map[string]any{
 		"truncated": fx.Truncated, "rh_managed": fx.RHManaged, "channels_scanned": len(fx.Scanned),
 	}
@@ -213,6 +214,60 @@ func (p *Plugin) buildForensicExport(f auditExportFilter, filename string) (*aud
 	return &auditExport{
 		data: buf.Bytes(), filename: filename + ".json", contentType: "application/json", count: fx.PostCount, detail: detail,
 	}, nil
+}
+
+// scrubForensicExportURLs returns a shallow copy of fx with declared
+// integration and architecture URLs scrubbed (no userinfo, query, or
+// fragment) so JSON and forensic.json match CSV/PDF inventory hygiene.
+func scrubForensicExportURLs(fx *forensicExport) *forensicExport {
+	if fx == nil {
+		return nil
+	}
+	out := *fx
+	if fx.Index != nil {
+		idx := *fx.Index
+		idx.IntegrationURL = inventoryEndpointCell(idx.IntegrationURL)
+		idx.ArchitectureURL = inventoryEndpointCell(idx.ArchitectureURL)
+		out.Index = &idx
+	}
+	if fx.History != nil {
+		h := *fx.History
+		h.Request = scrubExportURLFieldsInJSON(h.Request)
+		out.History = &h
+	}
+	return &out
+}
+
+// scrubExportURLFieldsInJSON rewrites integration_endpoint and
+// architecture_url string fields inside a request snapshot blob.
+func scrubExportURLFieldsInJSON(raw json.RawMessage) json.RawMessage {
+	if len(raw) == 0 {
+		return raw
+	}
+	var obj map[string]any
+	if err := json.Unmarshal(raw, &obj); err != nil {
+		return raw
+	}
+	changed := false
+	for _, key := range []string{"integration_endpoint", "architecture_url"} {
+		s, ok := obj[key].(string)
+		if !ok || s == "" {
+			continue
+		}
+		scrubbed := inventoryEndpointCell(s)
+		if scrubbed != s {
+			obj[key] = scrubbed
+			changed = true
+		}
+	}
+	if !changed {
+		return raw
+	}
+	out, err := json.Marshal(obj)
+	if err != nil {
+		return raw
+	}
+	return out
 }
 
 // encodeForensicZip writes the dense CSV pack Security opens in a spreadsheet,

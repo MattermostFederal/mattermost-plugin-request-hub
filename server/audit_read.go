@@ -960,7 +960,7 @@ func (p *Plugin) handleAuditBotForensic(w http.ResponseWriter, r *http.Request) 
 		Note: fmt.Sprintf("@%s viewed bot forensics in Audit history (%s, %d posts)",
 			user.Username, exportCount(auditExportFilter{Type: exportBotForensic}, fx.PostCount), fx.PostCount),
 	})
-	writeJSON(w, fx)
+	writeJSON(w, scrubForensicExportURLs(fx))
 }
 
 // handleAuditRequest returns one request's whole history for the webapp,

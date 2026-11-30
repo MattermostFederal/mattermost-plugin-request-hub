@@ -175,6 +175,7 @@ func TestBuildInventoryExport_Formats(t *testing.T) {
 		require.Equal(t, "u_req", rows[0].OwnerID)
 		require.Equal(t, "abc123", rows[0].ComplianceTextSHA256)
 		require.Equal(t, "u_owner", rows[2].OwnerID)
+		require.Equal(t, "https://ci.example/hooks/mm", rows[0].IntegrationURL)
 
 		rowLayout, err := p.buildAuditExport(auditExportFilter{Type: exportBotInventory, Format: "json", Layout: inventoryLayoutRow, Verbose: true})
 		require.NoError(t, err)
@@ -185,6 +186,16 @@ func TestBuildInventoryExport_Formats(t *testing.T) {
 			rows[i].AsOf, again[i].AsOf = 0, 0
 			require.Equal(t, rows[i], again[i], "layout and verbose do not change JSON shape")
 		}
+	})
+	t.Run("json scrubs credentials from integration endpoints", func(t *testing.T) {
+		data, err := inventoryJSON([]inventoryRow{{
+			BotID: "b", BotUsername: "bot",
+			IntegrationURL: "https://" + "user:secret@" + "ci.example/hooks/mm?token=x",
+		}})
+		require.NoError(t, err)
+		var rows []inventoryRow
+		require.NoError(t, json.Unmarshal(data, &rows))
+		require.Equal(t, "https://ci.example/hooks/mm", rows[0].IntegrationURL)
 	})
 	t.Run("csv column", func(t *testing.T) {
 		p, _, _ := inventoryPlugin(t)

@@ -576,3 +576,28 @@ func TestSubmitAuditExportWebapp_Forensic(t *testing.T) {
 	body["bot"] = "sec"
 	require.Contains(t, post(body)["error"], "@sec is not a bot")
 }
+
+func TestScrubForensicExportURLs(t *testing.T) {
+	rawURL := "https://" + "user:secret@" + "ci.example/hooks/mm?token=x"
+	req, err := json.Marshal(map[string]string{
+		"integration_endpoint": rawURL,
+		"architecture_url":     "https://" + "tok:pass@" + "docs.example/arch?sig=1",
+		"purpose":              "keeps other fields",
+	})
+	require.NoError(t, err)
+	fx := &forensicExport{
+		BotID:   "b1",
+		Index:   &botIndexEntry{IntegrationURL: rawURL, ArchitectureURL: "https://" + "a:b@" + "docs.example/a?q=1"},
+		History: &requestHistory{RequestID: "r1", Request: req},
+	}
+	out := scrubForensicExportURLs(fx)
+	require.Equal(t, "https://ci.example/hooks/mm", out.Index.IntegrationURL)
+	require.Equal(t, "https://docs.example/a", out.Index.ArchitectureURL)
+	require.Equal(t, rawURL, fx.Index.IntegrationURL, "original is not mutated")
+
+	var snap map[string]string
+	require.NoError(t, json.Unmarshal(out.History.Request, &snap))
+	require.Equal(t, "https://ci.example/hooks/mm", snap["integration_endpoint"])
+	require.Equal(t, "https://docs.example/arch", snap["architecture_url"])
+	require.Equal(t, "keeps other fields", snap["purpose"])
+}

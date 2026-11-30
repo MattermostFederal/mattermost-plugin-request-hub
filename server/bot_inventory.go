@@ -417,13 +417,19 @@ func inventoryCSVByRow(rows []inventoryRow, verbose bool) ([]byte, error) {
 }
 
 // inventoryJSON encodes one typed inventoryRow per bot (snake_case fields
-// for tooling). Layout and verbose apply to CSV/PDF only.
+// for tooling). Layout and verbose apply to CSV/PDF only. Integration
+// endpoints are scrubbed the same way as CSV/PDF.
 func inventoryJSON(rows []inventoryRow) ([]byte, error) {
 	if rows == nil {
 		rows = []inventoryRow{}
 	}
+	out := make([]inventoryRow, len(rows))
+	copy(out, rows)
+	for i := range out {
+		out[i].IntegrationURL = inventoryEndpointCell(out[i].IntegrationURL)
+	}
 	var buf bytes.Buffer
-	if err := json.NewEncoder(&buf).Encode(rows); err != nil {
+	if err := json.NewEncoder(&buf).Encode(out); err != nil {
 		return nil, err
 	}
 	return buf.Bytes(), nil
@@ -485,8 +491,9 @@ func securityCell(r inventoryRow, col string) string {
 	}
 }
 
-// inventoryEndpointCell drops userinfo, query and fragment so the export
-// never reprints credentials that may have been pasted into a URL.
+// inventoryEndpointCell drops userinfo, query and fragment so exports
+// never reprint credentials that may have been pasted into a URL. Used for
+// CSV, PDF, inventory JSON, and forensic JSON.
 func inventoryEndpointCell(raw string) string {
 	raw = strings.TrimSpace(raw)
 	if raw == "" {
