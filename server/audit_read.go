@@ -207,6 +207,7 @@ func (p *Plugin) parseAuditExportArgs(params []commandArg) (auditExportFilter, s
 	if f.Layout, err = flagOne(flags, "--layout"); err != nil {
 		return f, "", err
 	}
+	f.Layout = strings.ToLower(strings.TrimSpace(f.Layout))
 	reason, err := flagText(flags, "--reason", "a reason")
 	if err != nil {
 		return f, "", err
@@ -484,11 +485,12 @@ func (f auditExportFilter) exportType() string {
 	return f.Type
 }
 
-// withDefaults normalises f: the type and format lowercased, and the
-// type's default format when none is given.
+// withDefaults normalises f: the type and format lowercased, layout for
+// the inventory trimmed, and the type's default format when none is given.
 func (f auditExportFilter) withDefaults() auditExportFilter {
 	f.Type = strings.ToLower(strings.TrimSpace(f.Type))
 	f.Format = strings.ToLower(strings.TrimSpace(f.Format))
+	f.Layout = strings.ToLower(strings.TrimSpace(f.Layout))
 	if f.Format == "" {
 		if et, ok := findExportType(f.exportType()); ok {
 			f.Format = et.Formats[0]
@@ -517,8 +519,8 @@ func (f auditExportFilter) query() string {
 	if f.Verbose {
 		add("verbose", "1")
 	}
-	if layout := inventoryLayout(f); f.exportType() == exportBotInventory && (f.Layout != "" || layout != inventoryLayoutColumn) {
-		add("layout", layout)
+	if f.exportType() == exportBotInventory && inventoryLayout(f) == inventoryLayoutRow {
+		add("layout", inventoryLayoutRow)
 	}
 	if f.Since > 0 {
 		add("since", strconv.FormatInt(f.Since, 10))
@@ -699,9 +701,13 @@ func capHistoriesEvents(in []requestHistory, f auditExportFilter, maxEvents int)
 // parseExportFilter reads an export filter from query parameters.
 func parseExportFilter(q url.Values) (auditExportFilter, error) {
 	f := auditExportFilter{Type: q.Get("type"), Format: q.Get("format"), RequestID: q.Get("request"), Kind: q.Get("kind"), HostingEnv: q.Get("env"), BotID: q.Get("bot"), Requester: q.Get("requester"), Layout: q.Get("layout")}
-	switch strings.ToLower(strings.TrimSpace(q.Get("verbose"))) {
+	switch verbose := strings.ToLower(strings.TrimSpace(q.Get("verbose"))); verbose {
+	case "", "0", "false", "no":
+		f.Verbose = false
 	case "1", "true", "yes":
 		f.Verbose = true
+	default:
+		return f, errors.New("verbose is 1 or 0")
 	}
 	// The API has always given JSON when no format is named.
 	if et, ok := findExportType(f.exportType()); ok && f.Format == "" && slices.Contains(et.Formats, "json") {

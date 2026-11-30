@@ -224,9 +224,9 @@ func (p *Plugin) describeExportFilter(f auditExportFilter) string {
 		parts = append(parts, "with recommended-extra columns")
 	}
 	if inventory && inventoryLayout(f) == inventoryLayoutRow {
-		parts = append(parts, "one bot per row")
+		parts = append(parts, "one bot per row (CSV/PDF)")
 	} else if inventory && strings.TrimSpace(f.Layout) != "" {
-		parts = append(parts, "one bot per column")
+		parts = append(parts, "one bot per column (CSV/PDF)")
 	}
 	if baseEmpty {
 		if inventory {
@@ -593,7 +593,7 @@ func (p *Plugin) handleSubmitAuditExportWebapp(w http.ResponseWriter, r *http.Re
 		http.Error(w, "invalid request body", http.StatusBadRequest)
 		return
 	}
-	f := auditExportFilter{Type: payload.Type, Format: payload.Format, Kind: payload.Kind, HostingEnv: strings.TrimSpace(payload.Env), Verbose: payload.Verbose, Layout: strings.TrimSpace(payload.Layout), Since: payload.Since, Until: payload.Until}
+	f := auditExportFilter{Type: payload.Type, Format: payload.Format, Kind: payload.Kind, HostingEnv: strings.TrimSpace(payload.Env), Verbose: payload.Verbose, Layout: strings.ToLower(strings.TrimSpace(payload.Layout)), Since: payload.Since, Until: payload.Until}
 	botID, botErr := p.resolveExportBot(payload.Bot)
 	if botErr != nil {
 		writeJSON(w, map[string]string{"error": botErr.Error()})

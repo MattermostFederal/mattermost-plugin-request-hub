@@ -18,8 +18,10 @@ import (
 // looked up as of the export. Bots made outside Request Hub, and those it
 // created before it kept the index, are not listed.
 //
-// CSV matches the Security spreadsheet: one field per row, one bot per
-// column. Recommended-extra fields appear only when the export is verbose.
+// CSV and PDF match the Security spreadsheet: one field per row, one bot
+// per column (or one bot per row). JSON stays a typed list of inventoryRow
+// for tooling. Recommended-extra Security fields appear in CSV/PDF only
+// when the export is verbose.
 
 const (
 	botStatusActive      = "active"
@@ -34,6 +36,7 @@ var (
 	securityCoreColumns = []string{
 		"Requester",
 		"Bot name",
+		"Status",
 		"Request ID",
 		"Bot ID",
 		"Approved",
@@ -58,13 +61,14 @@ var (
 		"T&Cs acceptance",
 	}
 
-	// Inventory CSV/JSON/PDF layout: column = Security sheet (one bot per
-	// column); row = one bot per row (fields across).
+	// Inventory CSV/PDF layout: column = Security sheet (one bot per
+	// column); row = one bot per row (fields across). JSON ignores layout.
 	inventoryLayoutColumn = "column"
 	inventoryLayoutRow    = "row"
 
-	// Soft-wrap long cells in column-layout CSV so a long purpose doesn't
-	// stretch one bot column across the sheet when opened in Excel.
+	// Soft-wrap long free-text cells in column-layout CSV so a long purpose
+	// doesn't stretch one bot column across the sheet when opened in Excel.
+	// IDs, hashes and URLs are left alone.
 	inventoryCSVWrapWidth = 36
 	// Cap bot columns per PDF table page so wrapped cells stay readable.
 	inventoryPDFBotsPerPage = 4
@@ -246,7 +250,7 @@ func (p *Plugin) buildInventoryExport(f auditExportFilter, filename string) (*au
 	out := &auditExport{count: len(rows), detail: map[string]any{"verbose": f.Verbose, "layout": layout}}
 	switch f.Format {
 	case "json":
-		data, err := inventoryJSON(rows, f.Verbose, layout)
+		data, err := inventoryJSON(rows)
 		if err != nil {
 			return nil, err
 		}
@@ -263,13 +267,15 @@ func (p *Plugin) buildInventoryExport(f auditExportFilter, filename string) (*au
 	return out, nil
 }
 
+// securityColumns returns a fresh copy of the Security field names so
+// callers can't mutate the package-level slices.
 func securityColumns(verbose bool) []string {
-	if !verbose {
-		return securityCoreColumns
+	out := make([]string, len(securityCoreColumns), len(securityCoreColumns)+len(securityVerboseColumns))
+	copy(out, securityCoreColumns)
+	if verbose {
+		out = append(out, securityVerboseColumns...)
 	}
-	out := make([]string, 0, len(securityCoreColumns)+len(securityVerboseColumns))
-	out = append(out, securityCoreColumns...)
-	return append(out, securityVerboseColumns...)
+	return out
 }
 
 // inventoryLayout is f's layout, defaulting to column (Security sheet).
@@ -289,6 +295,27 @@ func inventoryBotLabel(r inventoryRow) string {
 	return r.BotID
 }
 
+// inventoryBotColumnKeys returns a unique header for each bot column. When
+// two bots share a username (or the username is empty), the bot ID is
+// included so one bot can't overwrite another in a map or CSV header.
+func inventoryBotColumnKeys(rows []inventoryRow) []string {
+	counts := make(map[string]int, len(rows))
+	labels := make([]string, len(rows))
+	for i, r := range rows {
+		labels[i] = inventoryBotLabel(r)
+		counts[labels[i]]++
+	}
+	out := make([]string, len(rows))
+	for i, r := range rows {
+		if counts[labels[i]] > 1 {
+			out[i] = labels[i] + " (" + r.BotID + ")"
+			continue
+		}
+		out[i] = labels[i]
+	}
+	return out
+}
+
 // inventoryCSV writes the Security fields in f's layout:
 //   - column (default): Field | bot | bot | …  (one bot per column)
 //   - row: header = field names; one bot per data row
@@ -302,17 +329,16 @@ func inventoryCSV(rows []inventoryRow, verbose bool, layout string) ([]byte, err
 func inventoryCSVByColumn(rows []inventoryRow, verbose bool) ([]byte, error) {
 	var buf bytes.Buffer
 	cw := csv.NewWriter(&buf)
-	header := make([]string, 0, 1+len(rows))
+	keys := inventoryBotColumnKeys(rows)
+	header := make([]string, 0, 1+len(keys))
 	header = append(header, "Field")
-	for _, r := range rows {
-		header = append(header, wrapInventoryCSVCell(inventoryBotLabel(r), inventoryCSVWrapWidth))
-	}
+	header = append(header, keys...)
 	_ = cw.Write(csvRecord(header...))
 	for _, col := range securityColumns(verbose) {
 		record := make([]string, 0, 1+len(rows))
-		record = append(record, wrapInventoryCSVCell(col, inventoryCSVWrapWidth))
+		record = append(record, col)
 		for _, r := range rows {
-			record = append(record, wrapInventoryCSVCell(securityCell(r, col), inventoryCSVWrapWidth))
+			record = append(record, inventoryCSVCell(securityCell(r, col), col))
 		}
 		_ = cw.Write(csvRecord(record...))
 	}
@@ -320,27 +346,56 @@ func inventoryCSVByColumn(rows []inventoryRow, verbose bool) ([]byte, error) {
 	return buf.Bytes(), cw.Error()
 }
 
-// wrapInventoryCSVCell inserts newlines so spreadsheet apps wrap long
-// values instead of widening a single bot column.
+// inventoryCSVCell soft-wraps long free-text Security fields only. Hashes,
+// IDs and URLs stay intact so tooling and SHA-256 values aren't rewritten.
+func inventoryCSVCell(s, col string) string {
+	switch col {
+	case "Purpose", "Data ingestion / capabilities", "Hosting env":
+		return wrapInventoryCSVCell(s, inventoryCSVWrapWidth)
+	default:
+		return s
+	}
+}
+
+// wrapInventoryCSVCell inserts newlines at rune boundaries so spreadsheet
+// apps wrap long values instead of widening a single bot column.
 func wrapInventoryCSVCell(s string, width int) string {
 	s = strings.TrimSpace(s)
-	if width <= 0 || len(s) <= width {
+	runes := []rune(s)
+	if width <= 0 || len(runes) <= width {
 		return s
 	}
 	var b strings.Builder
-	for len(s) > 0 {
-		if len(s) <= width {
-			b.WriteString(s)
+	for len(runes) > 0 {
+		if len(runes) <= width {
+			b.WriteString(string(runes))
 			break
 		}
-		chunk := s[:width]
-		cut := strings.LastIndexAny(chunk, " \t-/_,;")
-		if cut < width/3 {
+		chunk := runes[:width]
+		cut := -1
+		for i := len(chunk) - 1; i >= width/3; i-- {
+			switch chunk[i] {
+			case ' ', '\t', '-', '/', '_', ',', ';':
+				cut = i
+			}
+			if cut >= 0 {
+				break
+			}
+		}
+		if cut < 0 {
 			cut = width
 		}
-		b.WriteString(strings.TrimRight(s[:cut], " \t"))
+		end := cut
+		for end > 0 && (runes[end-1] == ' ' || runes[end-1] == '\t') {
+			end--
+		}
+		b.WriteString(string(runes[:end]))
 		b.WriteByte('\n')
-		s = strings.TrimLeft(s[cut:], " \t")
+		start := cut
+		for start < len(runes) && (runes[start] == ' ' || runes[start] == '\t') {
+			start++
+		}
+		runes = runes[start:]
 	}
 	return b.String()
 }
@@ -361,34 +416,14 @@ func inventoryCSVByRow(rows []inventoryRow, verbose bool) ([]byte, error) {
 	return buf.Bytes(), cw.Error()
 }
 
-// inventoryJSON encodes the Security fields in f's layout (same shape as CSV).
-func inventoryJSON(rows []inventoryRow, verbose bool, layout string) ([]byte, error) {
-	cols := securityColumns(verbose)
-	var payload any
-	if layout == inventoryLayoutRow {
-		out := make([]map[string]string, 0, len(rows))
-		for _, r := range rows {
-			obj := make(map[string]string, len(cols))
-			for _, col := range cols {
-				obj[col] = securityCell(r, col)
-			}
-			out = append(out, obj)
-		}
-		payload = out
-	} else {
-		out := make([]map[string]string, 0, len(cols))
-		for _, col := range cols {
-			obj := make(map[string]string, 1+len(rows))
-			obj["Field"] = col
-			for _, r := range rows {
-				obj[inventoryBotLabel(r)] = securityCell(r, col)
-			}
-			out = append(out, obj)
-		}
-		payload = out
+// inventoryJSON encodes one typed inventoryRow per bot (snake_case fields
+// for tooling). Layout and verbose apply to CSV/PDF only.
+func inventoryJSON(rows []inventoryRow) ([]byte, error) {
+	if rows == nil {
+		rows = []inventoryRow{}
 	}
 	var buf bytes.Buffer
-	if err := json.NewEncoder(&buf).Encode(payload); err != nil {
+	if err := json.NewEncoder(&buf).Encode(rows); err != nil {
 		return nil, err
 	}
 	return buf.Bytes(), nil
@@ -403,6 +438,8 @@ func securityCell(r inventoryRow, col string) string {
 		return r.RequesterID
 	case "Bot name":
 		return r.BotUsername
+	case "Status":
+		return r.BotStatus
 	case "Request ID":
 		return r.RequestID
 	case "Bot ID":
@@ -422,7 +459,7 @@ func securityCell(r inventoryRow, col string) string {
 	case "Data ingestion / capabilities":
 		return r.DataIngestion
 	case "Integration endpoint":
-		return r.IntegrationURL
+		return inventoryEndpointCell(r.IntegrationURL)
 	case "Hosting env":
 		return inventoryHostingCell(r)
 	case "Data transit security":
@@ -446,6 +483,23 @@ func securityCell(r inventoryRow, col string) string {
 	default:
 		return ""
 	}
+}
+
+// inventoryEndpointCell drops userinfo, query and fragment so the export
+// never reprints credentials that may have been pasted into a URL.
+func inventoryEndpointCell(raw string) string {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return ""
+	}
+	u, err := url.Parse(raw)
+	if err != nil || u.Scheme == "" {
+		return raw
+	}
+	u.User = nil
+	u.RawQuery = ""
+	u.Fragment = ""
+	return u.String()
 }
 
 // inventoryApprovedCell is yes when Request Hub recorded an approval for
@@ -549,7 +603,10 @@ func (p *Plugin) inventoryPDF(f auditExportFilter, rows []inventoryRow, now time
 		doc.space(10)
 		doc.ensure(220)
 		doc.rule()
-		heading := "@" + r.BotUsername
+		heading := inventoryBotLabel(r)
+		if r.BotUsername != "" {
+			heading = "@" + r.BotUsername
+		}
 		if r.BotDisplayName != "" {
 			heading += " (" + r.BotDisplayName + ")"
 		}
@@ -558,7 +615,6 @@ func (p *Plugin) inventoryPDF(f auditExportFilter, rows []inventoryRow, now time
 		for _, col := range securityColumns(f.Verbose) {
 			doc.field(col, orBlank(securityCell(r, col), "—"), 9)
 		}
-		doc.field("Status", r.BotStatus, 9)
 	}
 	return doc.bytes()
 }
@@ -568,12 +624,11 @@ func (p *Plugin) inventoryPDF(f auditExportFilter, rows []inventoryRow, now time
 func inventoryPDFByColumn(doc *pdfDoc, rows []inventoryRow, verbose bool) {
 	const size = 8.0
 	fields := securityColumns(verbose)
+	keys := inventoryBotColumnKeys(rows)
 	for start := 0; start < len(rows); start += inventoryPDFBotsPerPage {
-		end := start + inventoryPDFBotsPerPage
-		if end > len(rows) {
-			end = len(rows)
-		}
+		end := min(start+inventoryPDFBotsPerPage, len(rows))
 		chunk := rows[start:end]
+		chunkKeys := keys[start:end]
 		cols := 1 + len(chunk)
 		colW := pdfTextWidth / float64(cols)
 		if start > 0 || len(rows) > inventoryPDFBotsPerPage {
@@ -582,9 +637,7 @@ func inventoryPDFByColumn(doc *pdfDoc, rows []inventoryRow, verbose bool) {
 		}
 		headers := make([]string, 0, cols)
 		headers = append(headers, "Field")
-		for _, r := range chunk {
-			headers = append(headers, inventoryBotLabel(r))
-		}
+		headers = append(headers, chunkKeys...)
 		doc.space(6)
 		doc.tableRow(headers, colW, size, true)
 		doc.rule()
@@ -594,7 +647,7 @@ func inventoryPDFByColumn(doc *pdfDoc, rows []inventoryRow, verbose bool) {
 			for _, r := range chunk {
 				cells = append(cells, orBlank(securityCell(r, field), "—"))
 			}
-			doc.tableRow(cells, colW, size, false)
+			doc.tableRowContinuing(cells, headers, colW, size, false)
 		}
 	}
 }

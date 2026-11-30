@@ -5,8 +5,11 @@ import (
 	"encoding/csv"
 	"encoding/json"
 	"net/http"
+	"strconv"
 	"strings"
 	"testing"
+	"time"
+	"unicode/utf8"
 
 	"github.com/mattermost/mattermost/server/public/model"
 	"github.com/mattermost/mattermost/server/public/plugin/plugintest"
@@ -92,7 +95,7 @@ func TestBuildBotInventory(t *testing.T) {
 		HomeTeamID: "t1", HomeTeamName: "Ops", HomeChannelID: "c1", HomeChannelName: "Alerts", HomeChannelHandle: "alerts",
 		Purpose: "=posts alerts", PrivilegeLevel: privilegePost, DataIngestion: "webhooks", HostingEnv: "mattermost-prod",
 		IntegrationURL: "https://ci.example/hooks/mm",
-		RequesterID: "u_req", RequesterUsername: "req", OwnerID: "u_req", OwnerUsername: "req",
+		RequesterID:    "u_req", RequesterUsername: "req", OwnerID: "u_req", OwnerUsername: "req",
 		HasToken: true, HasIncomingWebhook: true, WebhookOwner: "@alpha-renamed (bot owned by @req)",
 		RequestID: "r1", RequestedAt: 50, ApprovedAt: 100,
 		ApprovedByID: "admin1", ApprovedByUsername: "admin",
@@ -158,45 +161,31 @@ func TestBuildBotInventory_IndexUnreadable(t *testing.T) {
 }
 
 func TestBuildInventoryExport_Formats(t *testing.T) {
-	p, _, _ := inventoryPlugin(t)
-	build := func(format string, f auditExportFilter) *auditExport {
-		f.Type, f.Format = exportBotInventory, format
-		export, err := p.buildAuditExport(f)
+	t.Run("json is typed rows regardless of layout", func(t *testing.T) {
+		p, _, _ := inventoryPlugin(t)
+		export, err := p.buildAuditExport(auditExportFilter{Type: exportBotInventory, Format: "json", Layout: inventoryLayoutColumn})
 		require.NoError(t, err)
-		require.Equal(t, 3, export.count)
-		require.True(t, strings.HasPrefix(export.filename, "request-hub-bot-inventory-"))
-		require.True(t, strings.HasSuffix(export.filename, "."+format))
-		return export
-	}
-
-	t.Run("json column", func(t *testing.T) {
-		export := build("json", auditExportFilter{})
 		require.Equal(t, "application/json", export.contentType)
-		var rows []map[string]string
-		require.NoError(t, json.Unmarshal(export.data, &rows))
-		require.Len(t, rows, len(securityCoreColumns))
-		byField := map[string]map[string]string{}
-		for _, row := range rows {
-			byField[row["Field"]] = row
-		}
-		require.Equal(t, "b1", byField["Bot ID"]["alpha-renamed"])
-		require.Equal(t, "b2", byField["Bot ID"]["beta"])
-		require.Equal(t, "req", byField["Requester"]["alpha-renamed"])
-		require.Equal(t, "yes", byField["Approved"]["alpha-renamed"])
-		require.Equal(t, "HTTPS required for declared URLs", byField["Data transit security"]["alpha-renamed"])
-	})
-	t.Run("json row", func(t *testing.T) {
-		export := build("json", auditExportFilter{Layout: inventoryLayoutRow, Verbose: true})
-		var rows []map[string]string
+		var rows []inventoryRow
 		require.NoError(t, json.Unmarshal(export.data, &rows))
 		require.Len(t, rows, 3)
-		require.Equal(t, "b1", rows[0]["Bot ID"])
-		require.Equal(t, "u_req", rows[0]["Owner ID"])
-		require.Equal(t, "sha256:abc123 @ 1970-01-01T00:00:00Z", rows[0]["T&Cs acceptance"])
-		require.Equal(t, "u_owner", rows[2]["Owner ID"])
+		require.Equal(t, "b1", rows[0].BotID)
+		require.Equal(t, "alpha-renamed", rows[0].BotUsername)
+		require.Equal(t, botStatusActive, rows[0].BotStatus)
+		require.Equal(t, "u_req", rows[0].OwnerID)
+		require.Equal(t, "abc123", rows[0].ComplianceTextSHA256)
+		require.Equal(t, "u_owner", rows[2].OwnerID)
+
+		rowLayout, err := p.buildAuditExport(auditExportFilter{Type: exportBotInventory, Format: "json", Layout: inventoryLayoutRow, Verbose: true})
+		require.NoError(t, err)
+		var again []inventoryRow
+		require.NoError(t, json.Unmarshal(rowLayout.data, &again))
+		require.Equal(t, rows, again, "layout and verbose do not change JSON")
 	})
 	t.Run("csv column", func(t *testing.T) {
-		export := build("csv", auditExportFilter{})
+		p, _, _ := inventoryPlugin(t)
+		export, err := p.buildAuditExport(auditExportFilter{Type: exportBotInventory, Format: "csv"})
+		require.NoError(t, err)
 		require.Contains(t, export.contentType, "text/csv")
 		rows, err := csv.NewReader(bytes.NewReader(export.data)).ReadAll()
 		require.NoError(t, err)
@@ -209,17 +198,21 @@ func TestBuildInventoryExport_Formats(t *testing.T) {
 		}
 		require.Equal(t, []string{"r1", "r2", "r3"}, byField["Request ID"])
 		require.Equal(t, []string{"alpha-renamed", "beta", "gamma"}, byField["Bot name"])
+		require.Equal(t, []string{botStatusActive, botStatusDeactivated, botStatusDeleted}, byField["Status"])
 		require.Equal(t, "'=posts alerts", byField["Purpose"][0], "formulas are neutralised")
 		require.Contains(t, byField["Authentication method"][0], "Bot access token")
 		require.Equal(t, []string{"true", "true", "true"}, byField["Activity logs"])
-		_, hasOwner := byField["Owner ID"]
-		require.False(t, hasOwner, "owner is verbose-only")
+		for _, row := range rows[1:] {
+			require.NotEqual(t, "Owner ID", row[0], "owner is verbose-only")
+		}
 	})
 	t.Run("csv row", func(t *testing.T) {
-		export := build("csv", auditExportFilter{Layout: inventoryLayoutRow})
+		p, _, _ := inventoryPlugin(t)
+		export, err := p.buildAuditExport(auditExportFilter{Type: exportBotInventory, Format: "csv", Layout: inventoryLayoutRow})
+		require.NoError(t, err)
 		rows, err := csv.NewReader(bytes.NewReader(export.data)).ReadAll()
 		require.NoError(t, err)
-		require.Equal(t, securityCoreColumns, rows[0], "fields across the header")
+		require.Equal(t, securityColumns(false), rows[0], "fields across the header")
 		require.Len(t, rows, 4, "header + one row per bot")
 		col := map[string]int{}
 		for i, name := range rows[0] {
@@ -227,42 +220,86 @@ func TestBuildInventoryExport_Formats(t *testing.T) {
 		}
 		require.Equal(t, "b1", rows[1][col["Bot ID"]])
 		require.Equal(t, "alpha-renamed", rows[1][col["Bot name"]])
+		require.Equal(t, botStatusActive, rows[1][col["Status"]])
 		require.Equal(t, "b3", rows[3][col["Bot ID"]])
 	})
-	t.Run("csv wraps long column cells", func(t *testing.T) {
+	t.Run("csv wraps purpose only and keeps utf-8", func(t *testing.T) {
 		long := strings.Repeat("purpose word ", 20)
+		hash := "sha256:" + strings.Repeat("a", 64)
 		data, err := inventoryCSV([]inventoryRow{{
-			RequestID: "r", BotUsername: "bot", BotID: "b", Purpose: long, RHManaged: true,
-		}}, false, inventoryLayoutColumn)
+			RequestID: "r", BotUsername: "bot", BotID: "b", Purpose: long,
+			ComplianceAccepted: true, ComplianceTextSHA256: strings.Repeat("a", 64),
+			IntegrationURL: "https://user:secret@ci.example/hooks/mm?token=x",
+			RHManaged:      true, BotStatus: botStatusActive,
+		}}, true, inventoryLayoutColumn)
 		require.NoError(t, err)
-		require.Contains(t, string(data), "\n", "long values soft-wrap inside the cell")
+		require.True(t, utf8.Valid(data), "wrapped CSV must stay valid UTF-8")
+		parsed, err := csv.NewReader(bytes.NewReader(data)).ReadAll()
+		require.NoError(t, err)
+		byField := map[string]string{}
+		for _, row := range parsed[1:] {
+			byField[row[0]] = row[1]
+		}
+		require.Contains(t, byField["Purpose"], "\n", "long purpose soft-wraps inside the cell")
+		require.Equal(t, hash, byField["T&Cs acceptance"], "hashes are not wrapped")
+		require.Equal(t, "https://ci.example/hooks/mm", byField["Integration endpoint"], "credentials scrubbed")
+	})
+	t.Run("csv column keys stay unique when usernames collide", func(t *testing.T) {
+		keys := inventoryBotColumnKeys([]inventoryRow{
+			{BotID: "b1", BotUsername: "twin"},
+			{BotID: "b2", BotUsername: "twin"},
+			{BotID: "b3", BotUsername: "solo"},
+		})
+		require.Equal(t, []string{"twin (b1)", "twin (b2)", "solo"}, keys)
 	})
 	t.Run("pdf column", func(t *testing.T) {
-		export := build("pdf", auditExportFilter{Layout: inventoryLayoutColumn})
+		p, _, _ := inventoryPlugin(t)
+		export, err := p.buildAuditExport(auditExportFilter{Type: exportBotInventory, Format: "pdf", Layout: inventoryLayoutColumn})
+		require.NoError(t, err)
 		require.Equal(t, "application/pdf", export.contentType)
 		require.GreaterOrEqual(t, checkPDF(t, export.data), 1)
 		s := string(export.data)
 		require.Contains(t, s, "(Request Hub bot inventory) Tj")
 		require.Contains(t, s, "Column layout")
 		require.Contains(t, s, "(alpha-renamed) Tj")
+		require.Contains(t, s, "(Status) Tj")
+		require.Contains(t, s, "(active) Tj")
 		require.Contains(t, s, "(Read and post) Tj")
 		require.Contains(t, s, "HTTPS required for declared")
 	})
 	t.Run("pdf row", func(t *testing.T) {
-		export := build("pdf", auditExportFilter{Layout: inventoryLayoutRow, Verbose: true})
+		p, _, _ := inventoryPlugin(t)
+		export, err := p.buildAuditExport(auditExportFilter{Type: exportBotInventory, Format: "pdf", Layout: inventoryLayoutRow, Verbose: true})
+		require.NoError(t, err)
 		require.GreaterOrEqual(t, checkPDF(t, export.data), 1)
 		s := string(export.data)
 		require.Contains(t, s, "Row layout")
 		require.Contains(t, s, "(@alpha-renamed \\(Alpha\\)) Tj")
 		require.Contains(t, s, "(Owner ID: ) Tj")
 		require.Contains(t, s, "(u_owner) Tj")
+		require.Contains(t, s, "(Status: ) Tj")
 	})
 	t.Run("pdf with nothing to list", func(t *testing.T) {
+		p, _, _ := inventoryPlugin(t)
 		export, err := p.buildAuditExport(auditExportFilter{Type: exportBotInventory, Format: "pdf", HostingEnv: "lab"})
 		require.NoError(t, err)
-		checkPDF(t, export.data)
+		require.GreaterOrEqual(t, checkPDF(t, export.data), 1)
 		require.Contains(t, string(export.data), "(No bots match.) Tj")
 		require.Contains(t, string(export.data), "Only bots in `lab`. 0 bots.")
+	})
+	t.Run("pdf column paginates past four bots", func(t *testing.T) {
+		rows := make([]inventoryRow, 5)
+		for i := range rows {
+			rows[i] = inventoryRow{BotID: "b" + strconv.Itoa(i), BotUsername: "bot" + strconv.Itoa(i), BotStatus: botStatusActive}
+		}
+		doc := newPDF("t", time.Unix(0, 0).UTC())
+		inventoryPDFByColumn(doc, rows, false)
+		require.GreaterOrEqual(t, checkPDF(t, doc.bytes()), 1)
+		s := string(doc.bytes())
+		require.Contains(t, s, "Bots 1")
+		require.Contains(t, s, "4 of 5")
+		require.Contains(t, s, "5 of 5")
+		require.Contains(t, s, "(bot4) Tj")
 	})
 }
 
@@ -273,11 +310,14 @@ func TestCheckExportScope(t *testing.T) {
 	}
 	require.NoError(t, checkExportFilter(inv(auditExportFilter{HostingEnv: "prod", Since: 1, Until: 2})))
 	require.NoError(t, checkExportFilter(inv(auditExportFilter{Verbose: true})))
+	require.NoError(t, checkExportFilter(inv(auditExportFilter{Layout: inventoryLayoutRow})))
+	require.ErrorContains(t, checkExportFilter(inv(auditExportFilter{Layout: "diagonal"})), "layout is `column`")
 	require.ErrorContains(t, checkExportFilter(inv(auditExportFilter{Kind: pendingKindBot})), "can't be narrowed by request or request type")
 	require.ErrorContains(t, checkExportFilter(inv(auditExportFilter{RequestID: model.NewId()})), "can't be narrowed by request or request type")
 	require.ErrorContains(t, checkExportFilter(inv(auditExportFilter{HostingEnv: strings.Repeat("e", maxHostingEnvLen+1)})), "environment")
 	require.ErrorContains(t, checkExportFilter(auditExportFilter{Format: "csv", HostingEnv: "prod"}), "only the bot inventory can be narrowed by environment")
 	require.ErrorContains(t, checkExportFilter(auditExportFilter{Format: "csv", Verbose: true}), "only the bot inventory has a verbose mode")
+	require.ErrorContains(t, checkExportFilter(auditExportFilter{Format: "csv", Layout: inventoryLayoutRow}), "only the bot inventory has a row/column layout")
 	require.ErrorContains(t, checkExportFilter(auditExportFilter{Type: exportBotInventory, Format: "xml"}), "pick PDF, CSV or JSON for bot inventory")
 }
 
@@ -297,6 +337,8 @@ func TestPendingKey_IncludesEnvironment(t *testing.T) {
 	require.NotEqual(t, a.pendingKey(), b.pendingKey())
 	verbose := &auditExportRequest{Filter: auditExportFilter{Type: exportBotInventory, Format: "pdf", HostingEnv: "prod", Verbose: true}}
 	require.NotEqual(t, b.pendingKey(), verbose.pendingKey())
+	row := &auditExportRequest{Filter: auditExportFilter{Type: exportBotInventory, Format: "pdf", HostingEnv: "prod", Layout: inventoryLayoutRow}}
+	require.NotEqual(t, b.pendingKey(), row.pendingKey())
 }
 
 func TestDecideAuditExport_ApproveSendsTheInventory(t *testing.T) {
@@ -348,17 +390,11 @@ func TestHandleAuditExport_Inventory(t *testing.T) {
 
 	require.Equal(t, http.StatusOK, w.Code)
 	require.Equal(t, "application/json", w.Header().Get("Content-Type"), "the API gives JSON when no format is named")
-	var rows []map[string]string
+	var rows []inventoryRow
 	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &rows))
-	require.GreaterOrEqual(t, len(rows), 1)
-	botIDRow := map[string]string{}
-	for _, row := range rows {
-		if row["Field"] == "Bot ID" {
-			botIDRow = row
-			break
-		}
-	}
-	require.Equal(t, "b2", botIDRow["beta"])
+	require.Len(t, rows, 1)
+	require.Equal(t, "b2", rows[0].BotID)
+	require.Equal(t, "beta", rows[0].BotUsername)
 	require.Equal(t, 1, countEvents(*events, eventAuditExported))
 	require.Equal(t, 1, (*events)[len(*events)-1].Detail["bots"])
 

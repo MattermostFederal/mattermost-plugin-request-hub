@@ -227,14 +227,14 @@ Changes to these settings need a server restart. Every record from the plugin ha
 
 ### Audit history in the Request Hub
 
-System Admins see an **Audit history** card in the Request Hub. It lists every request, newest activity first, and can be searched by request ID, name or requester and filtered by type and status. Opening a request shows its timeline: every event, who did it and when, the text of ticket thread messages, and each event's details. When **Allow direct audit export** is on, download buttons give the whole history, every request of one type, or one request, as CSV or JSON, and the [bot inventory](#bot-inventory) as PDF, CSV or JSON. When it is off (the default), the window has a **Request an export** button instead.
+System Admins see an **Audit history** card in the Request Hub. It lists every request, newest activity first, and can be searched by request ID, name or requester and filtered by type and status. Opening a request shows its timeline: every event, who did it and when, the text of ticket thread messages, and each event's details. When **Allow direct audit export** is on, download buttons give the whole history, every request of one type (including Bot account ticket events), or one request, as CSV or JSON, and the [bot inventory](#bot-inventory) as PDF, CSV or JSON. Bot ticket-event downloads are labelled separately from the inventory so they are not mistaken for the Security sheet. When it is off (the default), the window has a **Request an export** button instead.
 
 ### Audit export requests
 
 Security approvers (the security group or attribute set under **Two-step approvers**) who aren't System Admins see **Request Audit Export** in the Request Hub instead. While **Allow direct audit export** is off, System Admins request exports too, from **Request an export** in Audit history or with the slash command, and a different System Admin must approve them. The slash command is:
 
 ```
-/mattermost-request-hub audit export [type] [format] [--request ID] [--kind kind] [--env name] [--bot @name] [--requester @name] [--since YYYY-MM-DD] [--until YYYY-MM-DD] --reason text
+/mattermost-request-hub audit export [type] [format] [--request ID] [--kind kind] [--env name] [--bot @name] [--requester @name] [--since YYYY-MM-DD] [--until YYYY-MM-DD] [--verbose] [--layout column|row] --reason text
 ```
 
 The requester picks the export type and a format that type comes in:
@@ -254,12 +254,14 @@ While **Allow direct audit export** is on, System Admins can download exports fr
 | Parameter | Values |
 |-----------|--------|
 | `type` | `full_histories` (default), `bot_inventory` or `bot_forensic` |
-| `format` | `json` (default when omitted for types that list it first; prefer the type’s first format). For `full_histories`: `json` gives one object per request, with its events, and `csv` one row per event, with the ticket thread message text and the event's other details (as JSON) in their own columns. For `bot_inventory`: `csv` is the Security sheet (field rows, one bot per column); `json`/`pdf` also available. For `bot_forensic`: `csv` downloads a **zip** of dense sheets (`00-summary` … `07-limitations`, plus `forensic.json`); `json` is the full nested document. |
+| `format` | Prefer the type’s first format when omitted. For `full_histories`: `csv` (default) one row per event; `json` one object per request. For `bot_inventory`: `pdf` (default) for reading; `csv` is the Security sheet; `json` is one typed object per bot (snake_case fields). For `bot_forensic`: `csv` downloads a **zip** of dense sheets (`00-summary` … `07-limitations`, plus `forensic.json`); `json` is the full nested document. |
 | `request` | One request ID (`full_histories` only) |
 | `kind` | One request kind: `channel`, `admin` (Channel Admin), `team`, `team_admin`, `team_member`, `team_guest`, `bot`, `webhook`, `audit_export` (`full_histories` only) |
 | `env` | One hosting code: `ci_cd`, `on_prem_server`, `cloud_or_k8s`, `workstation`, `external_saas` or `other`. A bot requested before these codes keeps the environment it was requested with (such as `mattermost-prod`), which also works here. (`bot_inventory` only) |
 | `bot` | The bot's user ID (`bot_forensic` only, and required there) |
 | `requester` | A requester's user ID (not for `bot_forensic`) |
+| `verbose` | `1` / `true` / `yes` adds recommended-extra Security columns on `bot_inventory` CSV and PDF (requester, owner, approver, T&Cs). Default export omits them. JSON always includes the typed fields. Slash: `--verbose`. |
+| `layout` | `column` (default) or `row` for `bot_inventory` CSV and PDF only. Column is the Security sheet (field rows, one bot per column). JSON ignores layout. Slash: `--layout column\|row`. |
 | `since`, `until` | Unix time in milliseconds. For `bot_inventory`, the date the bot was approved. For `bot_forensic`, when the bot posted: both are required and at most 90 days apart. |
 
 Each export is itself recorded in the server audit log as `requesthub_audit_exported`.
@@ -270,7 +272,9 @@ If the history can't be saved for an event, the server log has `failed to save r
 
 ### Bot inventory
 
-The `bot_inventory` export lists every bot Request Hub created, oldest first, for Security to review the fleet. Each bot has:
+The `bot_inventory` export lists every bot Request Hub created, oldest first, for Security to review the fleet.
+
+**JSON** is one typed object per bot (snake_case), with:
 
 - its user ID, username and display name, and its status as of the export: `active`, `deactivated`, `deleted`, or `unknown` when the server could not be asked
 - its home team and channel, by ID and by their current display names
@@ -280,7 +284,9 @@ The `bot_inventory` export lists every bot Request Hub created, oldest first, fo
 - whether the requester accepted the bot compliance statement, when, and the SHA-256 of the statement's text
 - `rh_managed: true` and the time of the export (`as_of`)
 
-The PDF is for reading: a title, what it covers and one block per bot. The CSV and JSON have the same fields for tooling, and the CSV guards against formulas as above.
+**CSV and PDF** use the Security spreadsheet field names. Default (core) fields: Requester, Bot name, Status, Request ID, Bot ID, Approved, Mattermost team, Channel, Purpose, Authentication method, Privilege level, Data ingestion / capabilities, Integration endpoint, Hosting env, Data transit security, Activity logs. `Activity logs` is `true` for every bot Request Hub lists. With `--verbose` / `verbose=1`, recommended-extra columns add requester/owner/approver identity and T&Cs acceptance. Layout `column` (default) is one field per row and one bot per column; `layout=row` is one bot per data row. Long purpose text soft-wraps in column CSV; hashes, IDs and URLs do not. Integration endpoints drop userinfo, query and fragment. JSON ignores layout and verbose.
+
+The PDF is for reading. The CSV guards against formulas as above.
 
 The inventory is built from the bot index Request Hub writes when it creates a bot, so it lists only bots created after the index was added. Bots created outside Request Hub are not listed. The declared fields are the requester's word: they do not limit what the bot's token can do.
 

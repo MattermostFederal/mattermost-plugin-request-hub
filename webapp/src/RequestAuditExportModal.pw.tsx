@@ -76,10 +76,11 @@ test.describe('RequestAuditExportModal', () => {
 
         await page.getByLabel('Request type (optional)').selectOption('bot');
         await page.getByLabel('Bot inventory').check();
-        await expect(page.getByLabel('CSV', {exact: true})).toBeChecked();
+        await expect(page.getByLabel('PDF (for reading)')).toBeChecked();
         await expect(page.getByLabel(/Columns — one bot per column/)).toBeChecked();
-        await page.getByLabel('PDF (for reading)').check();
+        await page.getByLabel('CSV (Security sheet)').check();
         await page.getByLabel(/Rows — one bot per row/).check();
+        await page.getByLabel(/Include recommended-extra columns/).check();
         await expect(page.getByLabel('Request type (optional)')).toHaveCount(0);
         await expect(page.getByLabel('Approved from (optional)')).toBeVisible();
         await page.getByLabel('Hosting environment (optional)').selectOption('cloud_or_k8s');
@@ -87,7 +88,7 @@ test.describe('RequestAuditExportModal', () => {
         await page.getByRole('button', {name: 'Submit request'}).click();
 
         await expect(page.getByText('ok', {exact: true})).toBeVisible();
-        expect(body).toEqual({type: 'bot_inventory', format: 'pdf', env: 'cloud_or_k8s', layout: 'row', reason: 'fleet review'});
+        expect(body).toEqual({type: 'bot_inventory', format: 'csv', env: 'cloud_or_k8s', layout: 'row', verbose: true, reason: 'fleet review'});
     });
 
     test('asks for one bot\'s forensics, which needs the bot and both dates', async ({mount, page}) => {
@@ -142,7 +143,7 @@ test.describe('RequestAuditExportModal', () => {
         await mount(<StoreHarness pluginState={open}><RequestAuditExportModal/></StoreHarness>);
 
         await page.getByLabel('Bot inventory').check();
-        await page.getByLabel('JSON', {exact: true}).check();
+        await page.getByLabel('JSON (typed rows)').check();
         await page.getByLabel('Hosting environment (optional)').fill(' lab ');
         await page.getByLabel('Reason').fill('why');
         await page.getByRole('button', {name: 'Submit request'}).click();

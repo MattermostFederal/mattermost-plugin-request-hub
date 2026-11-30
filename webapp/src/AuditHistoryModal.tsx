@@ -94,6 +94,7 @@ type DownloadLinksProps = {
         request?: string;
         kind?: string;
         layout?: InventoryLayout;
+        verbose?: boolean;
         bot?: string;
         since?: number;
         until?: number;
@@ -124,6 +125,16 @@ const DownloadLinks = ({label, filter, formats = ['csv', 'json'], noun}: Downloa
         ))}
     </span>
 );
+
+const eventDownloadLabel = (kind: string) => {
+    if (kind === 'bot') {
+        return 'Bot ticket events (not the inventory):';
+    }
+    if (kind) {
+        return 'Every request of this type, every event:';
+    }
+    return 'Whole audit history, every event:';
+};
 
 // botUserIdFromHistory finds the created/transferred bot's user ID from the
 // stored request or an approval event detail.
@@ -165,7 +176,8 @@ const BotForensicPanel = ({fx}: {fx: BotForensic}) => {
                 {fx.truncated ? ` Truncated: ${fx.truncated_reason || 'caps hit'}.` : ''}
             </p>
             {fx.drift_summary ? (
-                <p style={{
+                <p
+                    style={{
                     margin: '10px 0 0',
                     padding: '8px 10px',
                     borderRadius: 4,
@@ -291,8 +303,9 @@ export const AuditHistoryModal = () => {
     const [forensicLoading, setForensicLoading] = useState(false);
 
     // inventoryLayout chooses Security sheet orientation for bot inventory
-    // downloads (CSV, PDF, and JSON).
+    // CSV/PDF downloads. JSON is always typed rows.
     const [inventoryLayout, setInventoryLayout] = useState<InventoryLayout>('column');
+    const [inventoryVerbose, setInventoryVerbose] = useState(false);
 
     // Download links show only while direct export is on; otherwise the
     // window offers a request for an export, for another System Admin to
@@ -323,6 +336,8 @@ export const AuditHistoryModal = () => {
         setKind('');
         setStatus('');
         setError('');
+        setInventoryLayout('column');
+        setInventoryVerbose(false);
 
         // Reopening starts again from the first page, so a page loaded
         // before closing is not appended to rows left over from last time.
@@ -590,17 +605,19 @@ export const AuditHistoryModal = () => {
                         <div style={{marginTop: 12}}>
                             {directExport === true ? (
                                 <div style={{display: 'flex', flexDirection: 'column', gap: 8}}>
-                                    {/* Bot account view is the Security fleet extract only —
-                                        the event CSV (one row per event) is not offered here
-                                        so it isn't mistaken for the inventory. */}
-                                    {kind === 'bot' ? null : (
-                                        <DownloadLinks
-                                            label={kind ? 'Every request of this type, every event:' : 'Whole audit history, every event:'}
-                                            filter={kind ? {kind} : {}}
-                                        />
-                                    )}
-                                    <span style={{display: 'inline-flex', gap: 8, alignItems: 'center', flexWrap: 'wrap'}}>
-                                        <span style={mutedStyle}>{'Bot inventory layout:'}</span>
+                                    <DownloadLinks
+                                        label={eventDownloadLabel(kind)}
+                                        filter={kind ? {kind} : {}}
+                                    />
+                                    <div
+                                        role='group'
+                                        aria-labelledby='audit-inventory-layout-label'
+                                        style={{display: 'inline-flex', gap: 8, alignItems: 'center', flexWrap: 'wrap'}}
+                                    >
+                                        <span
+                                            id='audit-inventory-layout-label'
+                                            style={mutedStyle}
+                                        >{'Bot inventory CSV/PDF layout:'}</span>
                                         <button
                                             type='button'
                                             className={`btn btn-sm ${inventoryLayout === 'column' ? 'btn-primary' : 'btn-tertiary'}`}
@@ -613,11 +630,24 @@ export const AuditHistoryModal = () => {
                                             aria-pressed={inventoryLayout === 'row'}
                                             onClick={() => setInventoryLayout('row')}
                                         >{'Rows (one bot per row)'}</button>
-                                    </span>
+                                    </div>
+                                    <label
+                                        htmlFor='audit-inventory-verbose'
+                                        style={{...mutedStyle, fontWeight: 'normal'}}
+                                    >
+                                        <input
+                                            id='audit-inventory-verbose'
+                                            type='checkbox'
+                                            checked={inventoryVerbose}
+                                            onChange={(e) => setInventoryVerbose(e.target.checked)}
+                                            style={{marginRight: 6}}
+                                        />
+                                        {'Include recommended-extra inventory columns'}
+                                    </label>
                                     <DownloadLinks
                                         label='Every bot Request Hub created:'
-                                        filter={{type: 'bot_inventory', layout: inventoryLayout}}
-                                        formats={['csv', 'pdf', 'json']}
+                                        filter={{type: 'bot_inventory', layout: inventoryLayout, verbose: inventoryVerbose || undefined}}
+                                        formats={['pdf', 'csv', 'json']}
                                         noun='inventory'
                                     />
                                     <span style={mutedStyle}>

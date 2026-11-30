@@ -61,6 +61,8 @@ test.describe('AuditHistoryModal', () => {
         await expect(page.getByRole('link', {name: 'Download inventory JSON'})).toHaveAttribute('href', `${EXPORT}?type=bot_inventory&format=json&layout=column`);
         await page.getByRole('button', {name: 'Rows (one bot per row)'}).click();
         await expect(page.getByRole('link', {name: 'Download inventory CSV'})).toHaveAttribute('href', `${EXPORT}?type=bot_inventory&format=csv&layout=row`);
+        await page.getByLabel('Include recommended-extra inventory columns').check();
+        await expect(page.getByRole('link', {name: 'Download inventory CSV'})).toHaveAttribute('href', `${EXPORT}?type=bot_inventory&format=csv&layout=row&verbose=1`);
     });
 
     test('offers a request instead of downloads while direct export is off', async ({mount, page}) => {
@@ -88,10 +90,12 @@ test.describe('AuditHistoryModal', () => {
         await expect.poll(() => queries.at(-1)?.get('kind')).toBe('bot');
         await page.getByLabel('Status').selectOption('approved');
         await expect.poll(() => queries.at(-1)?.get('status')).toBe('approved');
-        // Bot-type view drops the event CSV; only inventory downloads remain.
-        await expect(page.getByRole('link', {name: 'Download CSV'})).toHaveCount(0);
+
+        // Bot-type view keeps ticket-event downloads, labelled separately from inventory.
+        await expect(page.getByText('Bot ticket events (not the inventory):')).toBeVisible();
+        await expect(page.getByRole('link', {name: 'Download CSV'})).toHaveAttribute('href', `${EXPORT}?format=csv&kind=bot`);
         await expect(page.getByRole('link', {name: 'Download inventory CSV'})).toHaveAttribute('href', `${EXPORT}?type=bot_inventory&format=csv&layout=column`);
-        await expect(page.getByText('Bot inventory layout:')).toBeVisible();
+        await expect(page.getByText('Bot inventory CSV/PDF layout:')).toBeVisible();
     });
 
     test('loads more pages', async ({mount, page}) => {
@@ -142,12 +146,23 @@ test.describe('AuditHistoryModal', () => {
                     bot: {username: 'svcbot'},
                     membership_live: [{team_name: 'Ops', channel_name: 'Alerts', channel_id: 'c1', channel_type: 'O'}],
                     membership_drift: [{
-                        channel_name: 'Alerts', team_name: 'Ops', channel_id: 'c1',
-                        in_approved: true, in_live: true, approved_role: 'home', status: 'ok', posts_in_window: 1, evidence_note: 'home channel',
+                        channel_name: 'Alerts',
+team_name: 'Ops',
+channel_id: 'c1',
+                        in_approved: true,
+in_live: true,
+approved_role: 'home',
+status: 'ok',
+posts_in_window: 1,
+evidence_note: 'home channel',
                     }],
                     drift_summary: {
-                        ok: 1, undeclared: 0, missing_approved: 0, posts_in_undeclared: 0,
-                        needs_review: false, headline: 'live membership matches the RH approved set',
+                        ok: 1,
+undeclared: 0,
+missing_approved: 0,
+posts_in_undeclared: 0,
+                        needs_review: false,
+headline: 'live membership matches the RH approved set',
                     },
                     posts: [{id: 'p1', channel_id: 'c1', create_at: 2, message: 'hello from svcbot'}],
                 }),

@@ -61,7 +61,7 @@ export const EXPORT_TYPES: ExportType[] = [
     {
         value: 'bot_inventory',
         label: 'Bot inventory',
-        formats: [['csv', 'CSV'], ['pdf', 'PDF (for reading)'], ['json', 'JSON']],
+        formats: [['pdf', 'PDF (for reading)'], ['csv', 'CSV (Security sheet)'], ['json', 'JSON (typed rows)']],
         narrow: 'env',
         dates: 'Approved',
     },
@@ -314,7 +314,10 @@ export const RequestAuditExportModal = () => {
                                     )}
                                 </div>
                                 <fieldset style={fieldStyle}>
-                                    <legend style={legendStyle}>{'Layout'}</legend>
+                                    <legend style={legendStyle}>{'CSV/PDF layout'}</legend>
+                                    <p style={{margin: '0 0 8px', fontSize: 12, opacity: 0.72}}>
+                                        {'JSON is always one typed object per bot. Layout only changes CSV and PDF.'}
+                                    </p>
                                     <label style={{marginRight: 16, fontWeight: 'normal'}}>
                                         <input
                                             type='radio'
@@ -323,7 +326,7 @@ export const RequestAuditExportModal = () => {
                                             onChange={() => setLayout('column')}
                                             disabled={submitting}
                                         />
-                                        {' Columns — one bot per column (Security sheet; long values wrap)'}
+                                        {' Columns — one bot per column (Security sheet; long purpose wraps)'}
                                     </label>
                                     <label style={{fontWeight: 'normal'}}>
                                         <input
