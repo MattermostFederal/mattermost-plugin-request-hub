@@ -76,6 +76,7 @@ test.describe('RequestAuditExportModal', () => {
 
         await page.getByLabel('Request type (optional)').selectOption('bot');
         await page.getByLabel('Bot inventory').check();
+
         // Format carries over when the new type also offers it (histories default CSV).
         await expect(page.getByLabel('CSV (Security sheet)')).toBeChecked();
         await expect(page.getByLabel(/Columns — one bot per column/)).toBeChecked();
