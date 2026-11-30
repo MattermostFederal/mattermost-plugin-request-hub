@@ -32,7 +32,7 @@ Same form from every entry point.
 
 ### How to open
 
-- **+ menu:** channel sidebar **+** → **Request new channel** (native “Create new channel” is relabeled when members can’t create channels directly)
+- **+ menu:** channel sidebar **+** → **Request new channel** (for members who aren't System Admins, the native “Create new channel” is relabeled, or the item is added when they can't create channels directly; only while channel requests are on and at least one prefix is configured, otherwise the native item is left alone)
 - **Hub:** right App Bar **plug** → Requests → **Request a Channel** (if several plugins share the strip, pick **Requests** first; with App Bar off, the same control is a channel-header plugin button)
 - **Dropdown:** channel name → More actions → **Request a Channel**
 - **Slash:** `/mattermost-request-hub channel` (or skip the form, see

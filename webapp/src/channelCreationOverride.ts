@@ -1,5 +1,6 @@
 import type {Store} from 'redux';
 
+import {fetchEnabledRequestTypes, fetchPrefixes} from './client';
 import {closeMenuFrom} from './closeMenu';
 import {makeDebug} from './debug';
 import {openRequestModal} from './store';
@@ -24,6 +25,12 @@ import {openRequestModal} from './store';
 //   - Enabling PLUGIN_CHANNEL_REQUESTS_DEBUG=true in localStorage turns
 //     on console.debug tracing so failures are diagnosable in prod
 //     without a code change.
+//   - We only take over while a channel request can actually be
+//     submitted (channelRequestsReady). Otherwise the native item is left
+//     alone: with channel requests turned off, or before any prefix is
+//     configured (the server rejects every request without one), the
+//     override would replace a working "Create new channel" with a
+//     request that can only fail.
 
 const NATIVE_ITEM_ID = 'createNewChannelMenuItem';
 const NATIVE_LABEL = 'Create new channel';
@@ -190,12 +197,39 @@ function injectRequestItem(menuRoot: HTMLElement, sibling: HTMLElement, store: S
     debug('injected Request new channel item', {menuRootTag: menuRoot.tagName, container: container.tagName});
 }
 
+// READY_TTL_MS is how long a channelRequestsReady answer is trusted. The
+// next "+" menu after it expires checks again, so a settings change
+// reaches open sessions without a reload, at most one check a minute.
+const READY_TTL_MS = 60_000;
+
+// channelRequestsReady reports whether a channel request can be submitted:
+// channel requests are enabled and at least one prefix is configured. A
+// failed prefix load throws, so the caller keeps its previous answer
+// rather than guessing.
+export async function channelRequestsReady(): Promise<boolean> {
+    const [types, prefixes] = await Promise.all([fetchEnabledRequestTypes(), fetchPrefixes()]);
+    return types.channel && prefixes.length > 0;
+}
+
+// restoreNative undoes the override in an open menu: puts back the native
+// label and removes an injected item. Used when channel requests stop
+// being ready while a menu we changed is still on screen.
+function restoreNative(menuRoot: HTMLElement): void {
+    const relabeled = findNativeCreateItem(menuRoot);
+    if (relabeled && replaceLabel(relabeled, REQUEST_LABEL, NATIVE_LABEL)) {
+        debug('restored native Create new channel label');
+    }
+    menuRoot.querySelectorAll(`[${INJECTED_MARK}]`).forEach((el) => el.remove());
+}
+
 // processDocument scans all currently-rendered dropdown menus and, for
 // each one that looks like the "+" menu, relabels the native item
-// (case 1) or injects our own (case 2).
-function processDocument(store: Store): void {
+// (case 1) or injects our own (case 2), or restores the native menu when
+// channel requests aren't ready. Returns whether a "+" menu was found, so
+// the caller can refresh a stale readiness answer.
+function processDocument(store: Store, ready: boolean): boolean {
     if (isCurrentUserAdmin(store)) {
-        return;
+        return false;
     }
 
     // Find every element that has at least one recognized sibling label
@@ -203,13 +237,18 @@ function processDocument(store: Store): void {
     // O(n), but MM only has a handful of open menus at a time.
     const sibling = findSiblingItem(document);
     if (!sibling) {
-        return;
+        return false;
     }
 
     const menuRoot = findMenuRoot(sibling);
     if (!menuRoot) {
         debug('processDocument: sibling found but no menu root');
-        return;
+        return false;
+    }
+
+    if (!ready) {
+        restoreNative(menuRoot);
+        return true;
     }
 
     // Case 1: native item present -> relabel + let click listener handle.
@@ -218,24 +257,60 @@ function processDocument(store: Store): void {
         if (replaceLabel(native, NATIVE_LABEL, REQUEST_LABEL)) {
             debug('relabeled native item to Request new channel');
         }
-        return;
+        return true;
     }
 
     // Case 2: native item absent -> inject.
     injectRequestItem(menuRoot, sibling, store);
+    return true;
 }
 
 // installChannelCreationOverride wires up:
-//   1. Initial scan on install (menu may already be open).
-//   2. Throttled document-scan on any body mutation.
+//   1. A readiness check (channelRequestsReady), then a scan (the menu
+//      may already be open).
+//   2. Throttled document-scan on any body mutation, which re-checks
+//      readiness when a "+" menu appears and the last answer is stale.
 //   3. Capture-phase click listener that routes both the relabeled
-//      native item AND our injected item to the request modal.
-export function installChannelCreationOverride(store: Store): () => void {
+//      native item AND our injected item to the request modal, only
+//      while channel requests are ready.
+// isReady is injectable for tests; production uses channelRequestsReady.
+export function installChannelCreationOverride(
+    store: Store,
+    isReady: () => Promise<boolean> = channelRequestsReady,
+): () => void {
     debug('installing channel-creation override');
 
-    // Initial pass — covers the case where the menu was already open
-    // when the plugin webapp bundle finished loading.
-    processDocument(store);
+    let disposed = false;
+
+    // Not ready until the first check says so: until then the native menu
+    // is left alone, as it is when channel requests aren't ready.
+    let ready = false;
+    let checkedAt = 0;
+    let checking = false;
+    const refreshReady = () => {
+        if (checking || disposed) {
+            return;
+        }
+        checking = true;
+        isReady().then((value) => {
+            ready = value;
+            debug('channel requests ready', {ready});
+        }).catch((err) => {
+            // Keep the previous answer: a transient failure must neither
+            // hijack a working menu nor drop a working override.
+            debug('channel-requests readiness check failed; keeping previous answer', err);
+        }).finally(() => {
+            checking = false;
+            checkedAt = Date.now();
+            if (!disposed) {
+                processDocument(store, ready);
+            }
+        });
+    };
+
+    // Initial check. Its scan covers the case where the menu was already
+    // open when the plugin webapp bundle finished loading.
+    refreshReady();
 
     // Throttle: coalesce bursts of mutations into a single scan per
     // animation frame. requestAnimationFrame is well-supported and
@@ -248,7 +323,6 @@ export function installChannelCreationOverride(store: Store): () => void {
     // the whole document on essentially every frame.
     let scheduled = false;
     let rafId = 0;
-    let disposed = false;
     const observer = new MutationObserver((mutations) => {
         if (scheduled || disposed) {
             return;
@@ -263,8 +337,12 @@ export function installChannelCreationOverride(store: Store): () => void {
         rafId = requestAnimationFrame(() => {
             rafId = 0;
             scheduled = false;
-            if (!disposed) {
-                processDocument(store);
+            if (disposed) {
+                return;
+            }
+            const sawMenu = processDocument(store, ready);
+            if (sawMenu && Date.now() - checkedAt > READY_TTL_MS) {
+                refreshReady();
             }
         });
     });
@@ -273,8 +351,10 @@ export function installChannelCreationOverride(store: Store): () => void {
     // Capture-phase click routing. Matches:
     //   - Our injected item (by data attribute)
     //   - The relabeled native item (by id or REQUEST_LABEL text)
+    // Not while channel requests aren't ready: the native item keeps its
+    // id, so it would still match by id and be hijacked.
     const onClick = (event: MouseEvent) => {
-        if (isCurrentUserAdmin(store)) {
+        if (!ready || isCurrentUserAdmin(store)) {
             return;
         }
         const target = event.target as HTMLElement | null;

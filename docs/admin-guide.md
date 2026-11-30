@@ -101,6 +101,8 @@ Earlier versions had a system approver attribute and group. They are no longer r
 
 The plugin intercepts the sidebar UI for non-admins, but it can't veto the native Mattermost channel creation API. To fully route members through the request flow, remove the **Create Public/Private Channel** permission from the System User role in **System Console → User Management → Permissions → System Scheme**.
 
+The sidebar is only intercepted while a channel request can actually be submitted: **Allow channel requests** is on and at least one **channel domain prefix** is configured. Until then, members keep the native **Create new channel** item, so enabling the plugin before configuring prefixes doesn't leave them with a request that can only fail. A session that's already open checks again the first time it opens the **+** menu after its last check is more than a minute old, so a settings change reaches it without a reload.
+
 ### Locking down native Team Admin promotion
 
 Team Admins can promote their own team's members in Mattermost directly, without a request. To make the plugin the only way to become a Team Admin, remove **Manage team roles** from the Team Admin role in **System Console → User Management → Permissions → System Scheme**. The plugin still promotes approved requests, because it acts through the plugin API. Only System Admins approve Team Admin requests unless **Approval team's Team Admins can approve team and Team Admin requests** is on.
