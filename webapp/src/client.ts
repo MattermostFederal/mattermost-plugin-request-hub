@@ -102,6 +102,36 @@ export type EnabledRequestTypes = {
     webhookTransfer: boolean;
 };
 
+// fetchEnabledRequestTypesStrict reads /api/v1/config without a fallback: a
+// load FAILURE (network error, non-OK status or an unreadable body) THROWS.
+// For callers that must not act on a guess, such as the sidebar override,
+// which replaces a native action only while channel requests are known to
+// be on.
+export async function fetchEnabledRequestTypesStrict(): Promise<EnabledRequestTypes> {
+    const response = await fetch(`/plugins/${manifest.id}/api/v1/config`, {
+        method: 'GET',
+        credentials: 'same-origin',
+        headers: {'X-Requested-With': 'XMLHttpRequest'},
+    });
+    if (!response.ok) {
+        throw new Error(`Failed to load request types (${response.status})`);
+    }
+    const body = await response.json();
+    return {
+        channel: Boolean(body?.channel),
+        channelAdmin: Boolean(body?.channel_admin),
+        team: Boolean(body?.team),
+        teamAdmin: Boolean(body?.team_admin),
+        teamMember: Boolean(body?.team_member),
+        teamGuest: Boolean(body?.team_guest),
+        bot: Boolean(body?.bot),
+        webhook: Boolean(body?.webhook),
+        bugReport: Boolean(body?.bug_report),
+        botTransfer: Boolean(body?.bot_transfer),
+        webhookTransfer: Boolean(body?.webhook_transfer),
+    };
+}
+
 // fetchEnabledRequestTypes fails open (channel + channelAdmin on) so a
 // transient config-load failure never hides a working feature. The server
 // re-checks toggles authoritatively on every submission.
@@ -120,28 +150,7 @@ export async function fetchEnabledRequestTypes(): Promise<EnabledRequestTypes> {
         webhookTransfer: true,
     };
     try {
-        const response = await fetch(`/plugins/${manifest.id}/api/v1/config`, {
-            method: 'GET',
-            credentials: 'same-origin',
-            headers: {'X-Requested-With': 'XMLHttpRequest'},
-        });
-        if (!response.ok) {
-            return failOpen;
-        }
-        const body = await response.json();
-        return {
-            channel: Boolean(body?.channel),
-            channelAdmin: Boolean(body?.channel_admin),
-            team: Boolean(body?.team),
-            teamAdmin: Boolean(body?.team_admin),
-            teamMember: Boolean(body?.team_member),
-            teamGuest: Boolean(body?.team_guest),
-            bot: Boolean(body?.bot),
-            webhook: Boolean(body?.webhook),
-            bugReport: Boolean(body?.bug_report),
-            botTransfer: Boolean(body?.bot_transfer),
-            webhookTransfer: Boolean(body?.webhook_transfer),
-        };
+        return await fetchEnabledRequestTypesStrict();
     } catch {
         return failOpen;
     }

@@ -1,6 +1,6 @@
 import type {Store} from 'redux';
 
-import {fetchEnabledRequestTypes, fetchPrefixes} from './client';
+import {fetchEnabledRequestTypesStrict, fetchPrefixes} from './client';
 import {closeMenuFrom} from './closeMenu';
 import {makeDebug} from './debug';
 import {openRequestModal} from './store';
@@ -203,11 +203,13 @@ function injectRequestItem(menuRoot: HTMLElement, sibling: HTMLElement, store: S
 const READY_TTL_MS = 60_000;
 
 // channelRequestsReady reports whether a channel request can be submitted:
-// channel requests are enabled and at least one prefix is configured. A
-// failed prefix load throws, so the caller keeps its previous answer
-// rather than guessing.
+// channel requests are enabled and at least one prefix is configured. Both
+// reads are strict: a failed /config or /prefixes load throws, so the
+// caller keeps its previous answer rather than guessing. (The fail-open
+// fetchEnabledRequestTypes would report channel requests on after a failed
+// /config load.)
 export async function channelRequestsReady(): Promise<boolean> {
-    const [types, prefixes] = await Promise.all([fetchEnabledRequestTypes(), fetchPrefixes()]);
+    const [types, prefixes] = await Promise.all([fetchEnabledRequestTypesStrict(), fetchPrefixes()]);
     return types.channel && prefixes.length > 0;
 }
 

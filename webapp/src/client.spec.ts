@@ -4,6 +4,7 @@ import manifest from 'manifest';
 import {
     fetchBotForm,
     fetchEnabledRequestTypes,
+    fetchEnabledRequestTypesStrict,
     fetchPrefixes,
     fetchSidebarCategories,
     submitAdminRequest,
@@ -256,5 +257,39 @@ test.describe('fetchEnabledRequestTypes', () => {
             throw new TypeError('Failed to fetch');
         }) as unknown as typeof globalThis.fetch;
         expect(await fetchEnabledRequestTypes()).toEqual(failOpen);
+    });
+
+    test('falls back to the defaults when the body is unreadable', async () => {
+        mockFetch(200);
+        expect(await fetchEnabledRequestTypes()).toEqual(failOpen);
+    });
+});
+
+test.describe('fetchEnabledRequestTypesStrict', () => {
+    test('maps the config fields like fetchEnabledRequestTypes', async () => {
+        mockFetch(200, {channel: true, channel_admin: false, team: false});
+        const types = await fetchEnabledRequestTypesStrict();
+        expect(types.channel).toBe(true);
+        expect(types.channelAdmin).toBe(false);
+        expect(types.team).toBe(false);
+        expect(calls[0].url).toBe(`/plugins/${manifest.id}/api/v1/config`);
+        expect(calls[0].init?.method).toBe('GET');
+    });
+
+    test('throws on a non-OK status instead of failing open', async () => {
+        mockFetch(500, {});
+        await expect(fetchEnabledRequestTypesStrict()).rejects.toThrow('Failed to load request types (500)');
+    });
+
+    test('throws when the request fails', async () => {
+        globalThis.fetch = (async () => {
+            throw new TypeError('Failed to fetch');
+        }) as unknown as typeof globalThis.fetch;
+        await expect(fetchEnabledRequestTypesStrict()).rejects.toThrow('Failed to fetch');
+    });
+
+    test('throws when the body is unreadable', async () => {
+        mockFetch(200);
+        await expect(fetchEnabledRequestTypesStrict()).rejects.toThrow();
     });
 });

@@ -118,6 +118,53 @@ test.describe('channelCreationOverride', () => {
             await expect(page.locator('#createNewChannelMenuItem')).toHaveText('Create new channel');
         });
 
+        test('leaves the native item alone when the config check fails', async ({mount, page}) => {
+            // A prefix is configured, but /config fails. The readiness check
+            // must not fall back to "channel requests on".
+            await page.route(`${API}/config`, (route) => route.fulfill({status: 500, body: 'boom'}));
+            const config = page.waitForResponse(`${API}/config`);
+            const prefixes = page.waitForResponse(`${API}/prefixes`);
+            await mount(<DomInjectorHarness
+                injector='channelCreation'
+                markup={menuWithNativeById}
+                state={member}
+                        />);
+            await harnessInstalled(page);
+            await config;
+            await prefixes;
+            await frame(page);
+            await frame(page);
+            const item = page.locator('#createNewChannelMenuItem');
+            await expect(item).toHaveText('Create new channel');
+            await item.click();
+            expect(await recorded(page)).toEqual({actions: [], escapes: 0});
+        });
+
+        test('keeps a ready menu when a later check fails', async ({mount, page}) => {
+            await page.clock.install();
+            await mount(<DomInjectorHarness
+                injector='channelCreation'
+                markup={menuWithNativeById}
+                state={member}
+                        />);
+            await harnessInstalled(page);
+            const item = page.locator('#createNewChannelMenuItem');
+            await expect(item).toHaveText('Request new channel');
+
+            // /config starts failing. The re-check after the answer goes stale
+            // fails, so the previous answer (ready) stands.
+            await page.route(`${API}/config`, (route) => route.fulfill({status: 500, body: 'boom'}));
+            const failed = page.waitForResponse(`${API}/config`);
+            await page.clock.runFor(61_000);
+            await page.evaluate(() => window.__harness!.addMarkup('<p>menu re-rendered</p>'));
+            await page.clock.runFor(100);
+            await failed;
+            await page.clock.runFor(100);
+            await expect(item).toHaveText('Request new channel');
+            await item.click();
+            expect(await recorded(page)).toEqual({actions: [{type: OPEN_REQUEST_MODAL}], escapes: 1});
+        });
+
         test('restores the native item when channel requests stop being ready', async ({mount, page}) => {
             await page.clock.install();
             await mount(<DomInjectorHarness
