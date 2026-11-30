@@ -1,10 +1,12 @@
 import React, {useEffect, useState} from 'react';
 import {useDispatch, useSelector} from 'react-redux';
 
-import {auditExportURL, fetchAuditAccess, fetchAuditHistory, fetchAuditRequests} from './client';
-import type {AuditExportFormat, AuditEvent, AuditHistory, AuditRequestSummary, InventoryLayout} from './client';
+import {auditExportURL, fetchAuditAccess, fetchAuditHistory, fetchAuditRequests, fetchBotForensic} from './client';
+import type {AuditExportFormat, AuditEvent, AuditHistory, AuditRequestSummary, BotForensic, InventoryLayout} from './client';
 import {useDialogFocusTrap} from './dialogA11y';
 import {closeAuditHistoryModal, isAuditHistoryModalOpen, openAuditExportRequestModal} from './store';
+
+const FORENSIC_MAX_MS = 90 * 24 * 60 * 60 * 1000;
 
 const PAGE_SIZE = 25;
 
@@ -87,11 +89,26 @@ const actorOf = (ev: AuditEvent) => {
 
 type DownloadLinksProps = {
     label: string;
-    filter?: {type?: string; request?: string; kind?: string; layout?: InventoryLayout};
+    filter?: {
+        type?: string;
+        request?: string;
+        kind?: string;
+        layout?: InventoryLayout;
+        bot?: string;
+        since?: number;
+        until?: number;
+    };
     formats?: AuditExportFormat[];
 
     // noun goes in each link's name, as in "Download inventory PDF".
     noun?: string;
+};
+
+const downloadFormatLabel = (format: AuditExportFormat, type?: string) => {
+    if (type === 'bot_forensic' && format === 'csv') {
+        return 'ZIP';
+    }
+    return format.toUpperCase();
 };
 
 const DownloadLinks = ({label, filter, formats = ['csv', 'json'], noun}: DownloadLinksProps) => (
@@ -103,10 +120,122 @@ const DownloadLinks = ({label, filter, formats = ['csv', 'json'], noun}: Downloa
                 className='btn btn-tertiary btn-sm'
                 href={auditExportURL(format, filter)}
                 download={true}
-            >{`Download ${noun ? `${noun} ` : ''}${format.toUpperCase()}`}</a>
+            >{`Download ${noun ? `${noun} ` : ''}${downloadFormatLabel(format, filter?.type)}`}</a>
         ))}
     </span>
 );
+
+// botUserIdFromHistory finds the created/transferred bot's user ID from the
+// stored request or an approval event detail.
+const botUserIdFromHistory = (history: AuditHistory): string | undefined => {
+    const fromRequest = history.request?.bot_user_id;
+    if (typeof fromRequest === 'string' && fromRequest) {
+        return fromRequest;
+    }
+    for (let i = history.events.length - 1; i >= 0; i--) {
+        const id = history.events[i].detail?.bot_user_id;
+        if (typeof id === 'string' && id) {
+            return id;
+        }
+    }
+    return undefined;
+};
+
+// forensicWindow is at most 90 days ending now, starting at the request
+// create time when that is newer.
+const forensicWindow = (createdAt: number): {since: number; until: number} => {
+    const until = Date.now();
+    const earliest = until - FORENSIC_MAX_MS;
+    return {since: Math.max(createdAt || earliest, earliest), until};
+};
+
+const channelLabel = (team?: string, channel?: string, id?: string) => {
+    const name = [team, channel].filter(Boolean).join(' / ') || id || 'channel';
+    return name;
+};
+
+const BotForensicPanel = ({fx}: {fx: BotForensic}) => {
+    const driftByChannel = new Map((fx.membership_drift ?? []).map((row) => [row.channel_id, row]));
+    const liveName = new Map((fx.membership_live ?? []).map((row) => [row.channel_id, channelLabel(row.team_name, row.channel_name, row.channel_id)]));
+    return (
+        <div style={{marginTop: 20}}>
+            <h4 style={{margin: '0 0 4px'}}>{'Bot activity (live)'}</h4>
+            <p style={{margin: 0, ...mutedStyle}}>
+                {`Where @${fx.bot?.username || 'bot'} is now, compared to the RH ticket, and posts in the last ${Math.ceil((fx.until - fx.since) / (24 * 60 * 60 * 1000))} days.`}
+                {fx.truncated ? ` Truncated: ${fx.truncated_reason || 'caps hit'}.` : ''}
+            </p>
+            {fx.drift_summary ? (
+                <p style={{
+                    margin: '10px 0 0',
+                    padding: '8px 10px',
+                    borderRadius: 4,
+                    background: fx.drift_summary.needs_review ? 'var(--error-text-08, rgba(210,75,78,0.08))' : 'var(--center-channel-color-08, rgba(61,60,64,0.08))',
+                    borderLeft: fx.drift_summary.needs_review ? '3px solid var(--error-text, #d24b4e)' : '3px solid var(--center-channel-color-24, rgba(61,60,64,0.24))',
+                }}
+                >
+                    <strong>{fx.drift_summary.needs_review ? 'Needs review' : 'In sync'}</strong>
+                    {` · ${fx.drift_summary.headline}`}
+                </p>
+            ) : null}
+            {(fx.membership_drift ?? []).length > 0 ? (
+                <div style={{marginTop: 12, overflowX: 'auto'}}>
+                    <table style={{width: '100%', borderCollapse: 'collapse', fontSize: 13}}>
+                        <caption style={{captionSide: 'top', textAlign: 'left', ...mutedStyle}}>{'Membership drift'}</caption>
+                        <thead>
+                            <tr>
+                                <th style={cellStyle}>{'Channel'}</th>
+                                <th style={cellStyle}>{'Status'}</th>
+                                <th style={cellStyle}>{'Cause'}</th>
+                                <th style={cellStyle}>{'Posts'}</th>
+                                <th style={cellStyle}>{'Note'}</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            {(fx.membership_drift ?? []).map((row) => (
+                                <tr key={row.channel_id}>
+                                    <td style={cellStyle}>{channelLabel(row.team_name, row.channel_name, row.channel_id)}</td>
+                                    <td style={cellStyle}>{row.status}</td>
+                                    <td style={cellStyle}>{row.likely_cause || ''}</td>
+                                    <td style={cellStyle}>{row.posts_in_window}</td>
+                                    <td style={cellStyle}>{row.evidence_note || ''}</td>
+                                </tr>
+                            ))}
+                        </tbody>
+                    </table>
+                </div>
+            ) : null}
+            <ol
+                aria-label='Bot posts'
+                style={{listStyle: 'none', padding: 0, margin: '12px 0 0'}}
+            >
+                {(fx.posts ?? []).length === 0 ? (
+                    <li style={{...mutedStyle, padding: '8px 0'}}>{'No posts by this bot in the window.'}</li>
+                ) : (fx.posts ?? []).map((post) => {
+                    const drift = driftByChannel.get(post.channel_id);
+                    const where = liveName.get(post.channel_id) || post.channel_id;
+                    const system = Boolean(post.type?.startsWith('system_'));
+                    return (
+                        <li
+                            key={post.id}
+                            style={{padding: '10px 0', borderBottom: '1px solid var(--center-channel-color-08, rgba(61,60,64,0.08))'}}
+                        >
+                            <div style={{display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'baseline'}}>
+                                <strong>{system ? (post.type || 'System') : 'Posted'}</strong>
+                                <span style={mutedStyle}>{`${formatTime(post.create_at)} · ${where}`}</span>
+                                {drift?.status && drift.status !== 'ok' ? (
+                                    <span style={{fontSize: 12, color: 'var(--error-text, #d24b4e)'}}>{drift.status}</span>
+                                ) : null}
+                            </div>
+                            {post.message ? (
+                                <div style={{marginTop: 4, whiteSpace: 'pre-wrap'}}>{post.message}</div>
+                            ) : null}
+                        </li>
+                    );
+                })}
+            </ol>
+        </div>
+    );
+};
 
 const EventItem = ({ev}: {ev: AuditEvent}) => {
     const {message, ...rest} = ev.detail ?? {};
@@ -157,6 +286,9 @@ export const AuditHistoryModal = () => {
     const [loading, setLoading] = useState(false);
     const [error, setError] = useState('');
     const [detail, setDetail] = useState<Detail | null>(null);
+    const [forensic, setForensic] = useState<BotForensic | null>(null);
+    const [forensicError, setForensicError] = useState('');
+    const [forensicLoading, setForensicLoading] = useState(false);
 
     // inventoryLayout chooses Security sheet orientation for bot inventory
     // downloads (CSV, PDF, and JSON).
@@ -183,6 +315,9 @@ export const AuditHistoryModal = () => {
 
     const close = () => {
         setDetail(null);
+        setForensic(null);
+        setForensicError('');
+        setForensicLoading(false);
         setSearch('');
         setQuery('');
         setKind('');
@@ -236,18 +371,69 @@ export const AuditHistoryModal = () => {
         setPage(0);
     }, [query, kind, status]);
 
+    // Bot request detail loads live membership/posts only while direct
+    // export is on (same dual-control gate as /audit/export).
+    useEffect(() => {
+        if (!detail || directExport !== true) {
+            setForensic(null);
+            setForensicError('');
+            setForensicLoading(false);
+            return undefined;
+        }
+        const requestKind = detail.summary.kind;
+        if (requestKind !== 'bot' && requestKind !== 'bot_transfer') {
+            setForensic(null);
+            setForensicError('');
+            setForensicLoading(false);
+            return undefined;
+        }
+        const botId = botUserIdFromHistory(detail.history);
+        if (!botId) {
+            setForensic(null);
+            setForensicError('This ticket has no bot user ID yet (not approved, or the bot was never created).');
+            setForensicLoading(false);
+            return undefined;
+        }
+        const {since, until} = forensicWindow(detail.summary.created_at);
+        let cancelled = false;
+        setForensicLoading(true);
+        setForensicError('');
+        setForensic(null);
+        fetchBotForensic(botId, since, until).then((fx) => {
+            if (!cancelled) {
+                setForensic(fx);
+            }
+        }).catch((err: Error) => {
+            if (!cancelled) {
+                setForensicError(err.message);
+            }
+        }).finally(() => {
+            if (!cancelled) {
+                setForensicLoading(false);
+            }
+        });
+        return () => {
+            cancelled = true;
+        };
+    }, [detail, directExport]);
+
     if (!isOpen) {
         return null;
     }
 
     const openDetail = async (requestId: string) => {
         setError('');
+        setForensic(null);
+        setForensicError('');
         try {
             setDetail(await fetchAuditHistory(requestId));
         } catch (err) {
             setError(`Could not load that request's history: ${(err as Error).message}`);
         }
     };
+
+    const forensicBotId = detail ? botUserIdFromHistory(detail.history) : undefined;
+    const forensicDates = detail ? forensicWindow(detail.summary.created_at) : null;
 
     return (
         <div
@@ -293,7 +479,11 @@ export const AuditHistoryModal = () => {
                     <div style={{marginTop: 16}}>
                         <button
                             style={linkButtonStyle}
-                            onClick={() => setDetail(null)}
+                            onClick={() => {
+                                setDetail(null);
+                                setForensic(null);
+                                setForensicError('');
+                            }}
                         >{'← All requests'}</button>
                         <h4 style={{margin: '12px 0 4px'}}>
                             {`${detail.summary.kind_label} request${detail.summary.title ? `: ${detail.summary.title}` : ''}`}
@@ -303,13 +493,27 @@ export const AuditHistoryModal = () => {
                             {detail.summary.exercise ? ' · exercise' : ''}
                         </p>
                         {directExport ? (
-                            <div style={{marginTop: 12}}>
+                            <div style={{marginTop: 12, display: 'flex', flexDirection: 'column', gap: 8}}>
                                 <DownloadLinks
-                                    label='This request:'
+                                    label='This request (ticket events):'
                                     filter={{request: detail.summary.request_id}}
                                 />
+                                {forensicBotId && forensicDates ? (
+                                    <DownloadLinks
+                                        label='Bot forensics (membership, drift, posts):'
+                                        filter={{
+                                            type: 'bot_forensic',
+                                            bot: forensicBotId,
+                                            since: forensicDates.since,
+                                            until: forensicDates.until,
+                                        }}
+                                        formats={['csv', 'json']}
+                                        noun='forensic'
+                                    />
+                                ) : null}
                             </div>
                         ) : null}
+                        <h4 style={{margin: '20px 0 4px'}}>{'Ticket timeline'}</h4>
                         <ol
                             aria-label='Events'
                             style={{listStyle: 'none', padding: 0, margin: '12px 0 0'}}
@@ -321,6 +525,18 @@ export const AuditHistoryModal = () => {
                                 />
                             ))}
                         </ol>
+                        {directExport === false && (detail.summary.kind === 'bot' || detail.summary.kind === 'bot_transfer') ? (
+                            <p style={{marginTop: 16, ...mutedStyle}}>
+                                {'Bot activity preview and forensic downloads need Allow direct audit export. Request a Bot forensics export instead.'}
+                            </p>
+                        ) : null}
+                        {forensicLoading ? (
+                            <p style={{marginTop: 16, ...mutedStyle}}>{'Loading bot activity…'}</p>
+                        ) : null}
+                        {forensicError ? (
+                            <p style={{marginTop: 16, ...mutedStyle}}>{`Bot activity unavailable: ${forensicError}`}</p>
+                        ) : null}
+                        {forensic ? <BotForensicPanel fx={forensic}/> : null}
                     </div>
                 ) : (
                     <div style={{marginTop: 16}}>
@@ -404,6 +620,9 @@ export const AuditHistoryModal = () => {
                                         formats={['csv', 'pdf', 'json']}
                                         noun='inventory'
                                     />
+                                    <span style={mutedStyle}>
+                                        {'Bot forensics (ZIP of membership, drift and posts): open a bot request above.'}
+                                    </span>
                                 </div>
                             ) : null}
                             {directExport === false ? (

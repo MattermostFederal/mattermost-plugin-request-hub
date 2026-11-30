@@ -26,6 +26,7 @@ const (
 	routeTeams            = "/api/v1/teams"             // list teams for the approval-channel picker
 	routeChannels         = "/api/v1/channels"          // list channels in a team, ?team_id=...
 	routeUserAutocomplete = "/api/v1/user_autocomplete" // ?q=... for the request-modal member picker
+	routeBotAutocomplete  = "/api/v1/bot_autocomplete"  // ?q=... for forensic export bot picker (security / SysAdmin)
 
 	routeChannelAdminDialog = "/api/v1/channel_admin_dialog"
 	routeTeamAdminDialog    = "/api/v1/team_admin_dialog"
@@ -61,10 +62,11 @@ const (
 	routeSidebarCategories           = "/api/v1/sidebar_categories" // ?team_id=... — list caller's sidebar categories
 	routeConfig                      = "/api/v1/config"
 	routeBotForm                     = "/api/v1/bot_form"       // the bot form's compliance statement
-	routeAuditExport                 = "/api/v1/audit/export"   // every request history as CSV or JSON, System Admins only
-	routeAuditRequests               = "/api/v1/audit/requests" // the audit history list for the webapp, System Admins only
-	routeAuditRequest                = "/api/v1/audit/request"  // one request's history for the webapp, ?id=..., System Admins only
-	routeAuditAccess                 = "/api/v1/audit/access"   // whether the caller may view the audit history or request a copy
+	routeAuditExport                 = "/api/v1/audit/export"      // every request history as CSV or JSON, System Admins only
+	routeAuditRequests               = "/api/v1/audit/requests"    // the audit history list for the webapp, System Admins only
+	routeAuditRequest                = "/api/v1/audit/request"     // one request's history for the webapp, ?id=..., System Admins only
+	routeAuditBotForensic            = "/api/v1/audit/bot_forensic" // live bot activity for the audit history UI, System Admins only
+	routeAuditAccess                 = "/api/v1/audit/access"      // whether the caller may view the audit history or request a copy
 	routeSubmitAuditExportWebapp     = "/api/v1/submit_audit_export_request"
 	routeApproveAuditExport          = "/api/v1/approve_audit_export"
 	routeDenyAuditExport             = "/api/v1/deny_audit_export"
@@ -134,6 +136,8 @@ func (p *Plugin) ServeHTTP(_ *plugin.Context, w http.ResponseWriter, r *http.Req
 		p.handleAuditRequests(w, r)
 	case routeAuditRequest:
 		p.handleAuditRequest(w, r)
+	case routeAuditBotForensic:
+		p.handleAuditBotForensic(w, r)
 	case routeAuditAccess:
 		p.handleAuditAccess(w, r)
 	case routeSubmitAuditExportWebapp:
@@ -174,6 +178,8 @@ func (p *Plugin) ServeHTTP(_ *plugin.Context, w http.ResponseWriter, r *http.Req
 		p.handleListChannels(w, r)
 	case routeUserAutocomplete:
 		p.handleUserAutocomplete(w, r)
+	case routeBotAutocomplete:
+		p.handleBotAutocomplete(w, r)
 	case routeChannelAdminDialog:
 		p.handleChannelAdminDialogSubmit(w, r)
 	case routeTeamAdminDialog:

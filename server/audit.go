@@ -67,6 +67,9 @@ const (
 	eventExerciseRemoved     = "exercise_removed"
 	eventMigrated            = "migrated"
 	eventAuditExported       = "audit_exported"
+	// eventAuditBotForensicViewed is a SysAdmin live preview in Audit history
+	// (same data class as an export, without post bodies in the audit detail).
+	eventAuditBotForensicViewed = "audit_bot_forensic_viewed"
 )
 
 // History statuses: where a request ended up, or pending while it is open.
@@ -125,8 +128,9 @@ var auditEventSpecs = map[string]auditEventSpec{
 	eventTokenPostDeleted:    {card: auditNote, level: auditLevelLifecycle},
 	eventExerciseSeeded:      {status: historyPending, level: auditNever},
 	eventExerciseRemoved:     {status: historyClosed, level: auditNever},
-	eventMigrated:            {level: auditNever},
-	eventAuditExported:       {level: auditNever},
+	eventMigrated:               {level: auditNever},
+	eventAuditExported:          {level: auditNever},
+	eventAuditBotForensicViewed: {level: auditNever},
 }
 
 // auditEntry is one event as the code that saw it reports it.

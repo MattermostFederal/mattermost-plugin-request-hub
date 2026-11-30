@@ -105,6 +105,7 @@ test.describe('AuditHistoryModal', () => {
     });
 
     test('shows a request\'s timeline, with messages and details', async ({mount, page}) => {
+        const botId = 'abcdefghijklmnopqrstuvwx';
         await routeList(page);
         await page.route(`${API}/audit/request?id=r1`, (route) => route.fulfill({
             contentType: 'application/json',
@@ -113,31 +114,66 @@ test.describe('AuditHistoryModal', () => {
                 requester_username: 'alice',
                 history: {
                     request_id: 'r1',
-kind: 'bot',
-status: 'approved',
-created_at: 1,
-updated_at: 3,
+                    kind: 'bot',
+                    status: 'approved',
+                    created_at: 1,
+                    updated_at: 3,
                     events: [
                         {at: 1, event: 'submitted', actor_id: 'u1', actor_name: 'alice', outcome: 'success', note: '@alice submitted a bot account request'},
                         {at: 2, event: 'message_relayed', actor_id: 'u1', actor_name: 'alice', outcome: 'success', note: '@alice wrote in a bot account ticket thread', detail: {message: 'please hurry', direction: 'requester_to_approvers'}},
-                        {at: 3, event: 'decision_refused', actor_id: 'u9', outcome: 'fail', note: 'User u9 could not approve', detail: {reason: 'no permission'}},
+                        {at: 3, event: 'approved', actor_id: 'u9', actor_name: 'sec', outcome: 'success', note: 'approved', detail: {bot_user_id: botId}},
+                        {at: 4, event: 'decision_refused', actor_id: 'u9', outcome: 'fail', note: 'User u9 could not approve', detail: {reason: 'no permission'}},
                     ],
                 },
             }),
         }));
+        await page.route(`${API}/audit/bot_forensic**`, (route) => {
+            const url = new URL(route.request().url());
+            expect(url.searchParams.get('bot')).toBe(botId);
+            route.fulfill({
+                contentType: 'application/json',
+                body: JSON.stringify({
+                    bot_id: botId,
+                    since: Number(url.searchParams.get('since')),
+                    until: Number(url.searchParams.get('until')),
+                    bot_status: 'active',
+                    rh_managed: true,
+                    post_count: 1,
+                    bot: {username: 'svcbot'},
+                    membership_live: [{team_name: 'Ops', channel_name: 'Alerts', channel_id: 'c1', channel_type: 'O'}],
+                    membership_drift: [{
+                        channel_name: 'Alerts', team_name: 'Ops', channel_id: 'c1',
+                        in_approved: true, in_live: true, approved_role: 'home', status: 'ok', posts_in_window: 1, evidence_note: 'home channel',
+                    }],
+                    drift_summary: {
+                        ok: 1, undeclared: 0, missing_approved: 0, posts_in_undeclared: 0,
+                        needs_review: false, headline: 'live membership matches the RH approved set',
+                    },
+                    posts: [{id: 'p1', channel_id: 'c1', create_at: 2, message: 'hello from svcbot'}],
+                }),
+            });
+        });
         await mount(<StoreHarness pluginState={open}><AuditHistoryModal/></StoreHarness>);
 
         await page.getByRole('button', {name: 'svcbot'}).click();
 
         await expect(page.getByText('bot account request: svcbot')).toBeVisible();
         const events = page.getByRole('list', {name: 'Events'}).getByRole('listitem');
-        await expect(events).toHaveCount(3);
+        await expect(events).toHaveCount(4);
         await expect(events.nth(0)).toContainText('Submitted');
         await expect(events.nth(1).locator('blockquote')).toHaveText('please hurry');
-        await expect(events.nth(2)).toContainText('failed');
-        await events.nth(2).getByText('Details').click();
-        await expect(events.nth(2).locator('pre')).toContainText('no permission');
+        await expect(events.nth(3)).toContainText('failed');
+        await events.nth(3).getByText('Details').click();
+        await expect(events.nth(3).locator('pre')).toContainText('no permission');
         await expect(page.getByRole('link', {name: 'Download CSV'})).toHaveAttribute('href', `${EXPORT}?format=csv&request=r1`);
+        const zipHref = await page.getByRole('link', {name: 'Download forensic ZIP'}).getAttribute('href');
+        expect(zipHref).toContain(`${EXPORT}?type=bot_forensic&format=csv&bot=${botId}`);
+        expect(zipHref).toMatch(/since=\d+/);
+        expect(zipHref).toMatch(/until=\d+/);
+        await expect(page.getByRole('link', {name: 'Download forensic JSON'})).toBeVisible();
+        await expect(page.getByText('Bot activity (live)')).toBeVisible();
+        await expect(page.getByText('In sync')).toBeVisible();
+        await expect(page.getByRole('list', {name: 'Bot posts'}).getByRole('listitem')).toContainText('hello from svcbot');
 
         await page.getByRole('button', {name: '← All requests'}).click();
         await expect(page.getByText('2 requests')).toBeVisible();

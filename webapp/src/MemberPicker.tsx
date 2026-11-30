@@ -58,6 +58,11 @@ type Props = {
     // Candidates with a badge are grouped into a "CURRENT ASSIGNMENTS"
     // section at the top of the dropdown, above "AVAILABLE".
     usernameBadges?: Record<string, string>;
+
+    // botsOnly uses /api/v1/bot_autocomplete (security / SysAdmin forensic
+    // picker). No team scope. Empty query still loads the first matches so
+    // Security can browse bot usernames.
+    botsOnly?: boolean;
 };
 
 // Parse comma-separated usernames -> array of trimmed non-empty names.
@@ -136,7 +141,7 @@ const UserAvatar: React.FC<{user: User; size?: number}> = ({user, size = 26}) =>
     );
 };
 
-export const MemberPicker: React.FC<Props> = ({value, disabled, onChange, placeholder, single, inputId, teamId, notInTeamId, usernameBadges}) => {
+export const MemberPicker: React.FC<Props> = ({value, disabled, onChange, placeholder, single, inputId, teamId, notInTeamId, usernameBadges, botsOnly}) => {
     const [selected, setSelected] = useState<string[]>(() => parseUsernames(value));
     const [query, setQuery] = useState('');
     const [candidates, setCandidates] = useState<User[]>([]);
@@ -177,21 +182,18 @@ export const MemberPicker: React.FC<Props> = ({value, disabled, onChange, placeh
         setSelected(single && parsed.length > 1 ? parsed.slice(0, 1) : parsed);
     }, [value, single]);
 
-    // Debounced autocomplete fetch. Scoped via ?team_id (in-team) or
-    // ?not_in_team_id (everyone else). Strips leading @ from the query —
-    // MM usernames don't contain @, so "@cfi" would never match; users
-    // expect to type @-prefixed like every other mention affordance.
+    // Debounced autocomplete fetch. User mode is scoped via ?team_id or
+    // ?not_in_team_id. Bot mode hits bot_autocomplete with no team scope
+    // and allows an empty query so Security can browse. Strips leading @ —
+    // MM usernames don't contain @, so "@cfi" would never match.
     useEffect(() => {
-        // Strip any leading @ AND trim. If nothing meaningful left,
-        // clear the dropdown.
         const q = query.trim().replace(/^@+/, '').trim();
-        if (!q) {
+        if (!botsOnly && !q) {
             setCandidates([]);
             return undefined;
         }
 
-        // Need exactly one scope — otherwise the API returns [].
-        if ((teamId && notInTeamId) || (!teamId && !notInTeamId)) {
+        if (!botsOnly && ((teamId && notInTeamId) || (!teamId && !notInTeamId))) {
             debug('missing or conflicting scope', {teamId, notInTeamId});
             setCandidates([]);
             return undefined;
@@ -203,14 +205,22 @@ export const MemberPicker: React.FC<Props> = ({value, disabled, onChange, placeh
         let cancelled = false;
         const timer = window.setTimeout(async () => {
             try {
-                const params = new URLSearchParams({q});
-                if (teamId) {
-                    params.set('team_id', teamId);
-                } else if (notInTeamId) {
-                    params.set('not_in_team_id', notInTeamId);
+                const params = new URLSearchParams();
+                if (q) {
+                    params.set('q', q);
                 }
-                const url = `/plugins/${manifest.id}/api/v1/user_autocomplete?${params.toString()}`;
-                debug('fetching', {url, q, teamId, notInTeamId, selectedCount: selected.length});
+                let url: string;
+                if (botsOnly) {
+                    url = `/plugins/${manifest.id}/api/v1/bot_autocomplete?${params.toString()}`;
+                } else {
+                    if (teamId) {
+                        params.set('team_id', teamId);
+                    } else if (notInTeamId) {
+                        params.set('not_in_team_id', notInTeamId);
+                    }
+                    url = `/plugins/${manifest.id}/api/v1/user_autocomplete?${params.toString()}`;
+                }
+                debug('fetching', {url, q, botsOnly, teamId, notInTeamId, selectedCount: selected.length});
                 const response = await fetch(url, {
                     credentials: 'same-origin',
                     headers: {'X-Requested-With': 'XMLHttpRequest'},
@@ -249,7 +259,7 @@ export const MemberPicker: React.FC<Props> = ({value, disabled, onChange, placeh
             cancelled = true;
             window.clearTimeout(timer);
         };
-    }, [query, selected, teamId, notInTeamId]);
+    }, [query, selected, teamId, notInTeamId, botsOnly]);
 
     // Close dropdown when clicking outside.
     useEffect(() => {

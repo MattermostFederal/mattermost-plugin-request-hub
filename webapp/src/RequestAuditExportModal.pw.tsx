@@ -92,6 +92,10 @@ test.describe('RequestAuditExportModal', () => {
 
     test('asks for one bot\'s forensics, which needs the bot and both dates', async ({mount, page}) => {
         let body: Record<string, unknown> = {};
+        await page.route(`${API}/bot_autocomplete**`, (route) => route.fulfill({
+            contentType: 'application/json',
+            body: JSON.stringify([{id: 'b1', username: 'alerts-bot', nickname: 'Alerts Bot'}]),
+        }));
         await page.route(`${API}/submit_audit_export_request`, (route) => {
             body = route.request().postDataJSON();
             route.fulfill({contentType: 'application/json', body: JSON.stringify({message: 'ok'})});
@@ -100,14 +104,16 @@ test.describe('RequestAuditExportModal', () => {
 
         await page.getByLabel('Requested by (optional username)').fill('@alice');
         await page.getByLabel('Bot forensics').check();
-        await expect(page.getByLabel('JSON', {exact: true})).toBeChecked();
+        await expect(page.getByLabel(/CSV zip/)).toBeChecked();
+        await page.getByLabel(/JSON \(full nested document\)/).check();
         await expect(page.getByLabel('Requested by (optional username)')).toHaveCount(0);
         await expect(page.getByLabel('Request type (optional)')).toHaveCount(0);
         await expect(page.getByLabel('Hosting environment (optional)')).toHaveCount(0);
         const submit = page.getByRole('button', {name: 'Submit request'});
         await page.getByLabel('Reason').fill('incident 42');
         await expect(submit).toBeDisabled();
-        await page.getByLabel('Bot', {exact: true}).fill(' @alerts-bot ');
+        await page.getByPlaceholder('Search @bot-username').click();
+        await page.getByText('@alerts-bot').click();
         await expect(submit).toBeDisabled();
         await page.getByLabel('Posted from').fill('2026-10-01');
         await expect(submit).toBeDisabled();

@@ -243,7 +243,7 @@ The requester picks the export type and a format that type comes in:
 |------|-------------------------|-------------|
 | `full_histories` | CSV, JSON | Request, request type, requester, dates the request was active |
 | `bot_inventory` | PDF, CSV, JSON | Hosting environment (`--env`), requester, dates the bot was approved |
-| `bot_forensic` | JSON | One bot (`--bot`, required) and the dates it posted (`--since` and `--until`, both required, at most 90 days apart) |
+| `bot_forensic` | CSV (zip of sheets), JSON | One bot (`--bot`, required) and the dates it posted (`--since` and `--until`, both required, at most 90 days apart) |
 
 They must give a reason. The approval card shows the export type, format, what it covers and the reason. The request goes to `mattermost-audit-requests` (or to System Admins by direct message when there is no audit channel), and only a System Admin can approve or deny it, with the card's buttons or `approve`/`deny` by ID. Nobody can approve their own export request. Approving builds the export as asked and posts it as a file in the requester's request thread with the Request Hub bot. If the file can't be sent, the request stays pending. The request has no on/off setting: who may ask is decided by the security approver pool, and it expires like other requests. A single histories export is capped at **500** matching requests and **20 000** events so one download cannot load the whole node; when a cap is hit the delivery message (and the `X-Request-Hub-Export-Truncated` header on direct download) says so: narrow the filter and request again for a complete copy.
 
@@ -254,7 +254,7 @@ While **Allow direct audit export** is on, System Admins can download exports fr
 | Parameter | Values |
 |-----------|--------|
 | `type` | `full_histories` (default), `bot_inventory` or `bot_forensic` |
-| `format` | `json` (default). For `full_histories`: `json` gives one object per request, with its events, and `csv` one row per event, with the ticket thread message text and the event's other details (as JSON) in their own columns. For `bot_inventory`: `csv` is the Security sheet (field rows, one bot per column); `json`/`pdf` also available. For `bot_forensic`: `json` only. |
+| `format` | `json` (default when omitted for types that list it first; prefer the type’s first format). For `full_histories`: `json` gives one object per request, with its events, and `csv` one row per event, with the ticket thread message text and the event's other details (as JSON) in their own columns. For `bot_inventory`: `csv` is the Security sheet (field rows, one bot per column); `json`/`pdf` also available. For `bot_forensic`: `csv` downloads a **zip** of dense sheets (`00-summary` … `07-limitations`, plus `forensic.json`); `json` is the full nested document. |
 | `request` | One request ID (`full_histories` only) |
 | `kind` | One request kind: `channel`, `admin` (Channel Admin), `team`, `team_admin`, `team_member`, `team_guest`, `bot`, `webhook`, `audit_export` (`full_histories` only) |
 | `env` | One hosting code: `ci_cd`, `on_prem_server`, `cloud_or_k8s`, `workstation`, `external_saas` or `other`. A bot requested before these codes keeps the environment it was requested with (such as `mattermost-prod`), which also works here. (`bot_inventory` only) |
@@ -286,16 +286,33 @@ The inventory is built from the bot index Request Hub writes when it creates a b
 
 ### Bot forensics
 
-The `bot_forensic` export traces one bot over at most 90 days, for Security to answer "what did this bot do". It is one JSON document with:
+The `bot_forensic` export traces one bot over at most 90 days, for Security to answer "what did this bot do". The **JSON** is one nested document with:
 
 - `rh_managed`, and when Request Hub created the bot, its bot index entry (`index`) and the full history of the request that created it (`history`)
 - the bot record and its status (`active`, `deactivated` or `deleted`)
 - `teams`: the teams the bot is in now, each with the channels it is in now (direct and group messages left out)
+- `approved`, `membership_live`, `membership_drift`, and `drift_summary` (`needs_review`, counts, `review_reasons`, headline)
 - `scanned_channels`: every channel searched, and why: `member`, `home` or `webhook`. The home channel and the channels its webhooks post to are searched even when the bot has left them.
 - `posts`: every post the bot made in those channels in the date range, oldest first, with its message, props and file IDs. This includes system posts made as the bot, such as joining a channel.
 - `files`: the name, size and type of each file attached to those posts
 - `post_count`, `truncated` and, when it is cut short, `truncated_reason`
 - `limitations`: what the export can't show
+
+The **CSV** option downloads a **zip** of dense sheets (same for Security-approved exports and System Admin direct download):
+
+- `00-summary.csv`: one row with `needs_review`, undeclared / missing counts, and a headline
+- `01-approved.csv`: RH home / webhook channels from the ticket
+- `02-membership-live.csv`: public/private channels the bot is in now
+- `03-membership-drift.csv`: approved-vs-live diff (`ok` / `undeclared` / `missing_approved`, `likely_cause` such as `team_default`)
+- `04-history.csv`: Request Hub lifecycle events
+- `05-posts.csv`: bot posts in-window, with `channel_drift_status`
+- `06-files.csv`: attached files (omitted when empty)
+- `07-limitations.txt`: what the pack cannot prove
+- `forensic.json`: full nested document for tooling
+
+Team default channels (Town Square / Off-Topic) without an RH ticket set `needs_review=true`; joins within 5 minutes of approval are tagged `likely_cause=team_default` (explanation only; they still need a ticket). Non-system posts in undeclared channels also flip `needs_review` via `posts_in_undeclared`.
+
+In **Request Audit Export**, Security approvers (and System Admins who request exports) pick the bot with an autocomplete that lists Request Hub–indexed bots first, then other bots on the instance, by `@username`. Slash `--bot @name` is unchanged.
 
 It stops at 5,000 posts or 20 MB of posts, whichever comes first, or after reading 200,000 posts in the scanned channels without reaching the start date. It then sets `truncated: true`; ask for a shorter date range to see the rest.
 

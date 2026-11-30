@@ -5,6 +5,7 @@ import {KIND_OPTIONS} from './AuditHistoryModal';
 import {fetchBotForm, submitAuditExportRequest} from './client';
 import type {AuditExportFormat, InventoryLayout} from './client';
 import {useDialogFocusTrap} from './dialogA11y';
+import {MemberPicker} from './MemberPicker';
 import {closeAuditExportRequestModal, isAuditExportRequestModalOpen} from './store';
 
 const overlayStyle: React.CSSProperties = {
@@ -67,7 +68,10 @@ export const EXPORT_TYPES: ExportType[] = [
     {
         value: 'bot_forensic',
         label: 'Bot forensics',
-        formats: [['json', 'JSON']],
+        formats: [
+            ['csv', 'CSV zip (summary, drift, posts, …)'],
+            ['json', 'JSON (full nested document)'],
+        ],
         narrow: 'bot',
         dates: 'Posted',
         datesRequired: true,
@@ -264,17 +268,17 @@ export const RequestAuditExportModal = () => {
                         {byBot ? (
                             <div style={fieldStyle}>
                                 <label htmlFor='rae-bot'>{'Bot'}</label>
-                                <input
-                                    id='rae-bot'
-                                    className='form-control'
-                                    placeholder='@bot-username'
-                                    required={true}
+                                <MemberPicker
+                                    inputId='rae-bot'
+                                    single={true}
+                                    botsOnly={true}
+                                    placeholder='Search @bot-username'
                                     value={bot}
-                                    onChange={(e) => setBot(e.target.value)}
+                                    onChange={setBot}
                                     disabled={submitting}
                                 />
                                 <div style={{fontSize: 12, opacity: 0.7, marginTop: 4}}>
-                                    {'Covers at most 90 days, up to 5,000 posts. Channels the bot has left, direct messages and deleted posts are not included.'}
+                                    {'Type to search, or open the field to browse bots. Covers at most 90 days, up to 5,000 posts. Channels the bot has left, direct messages and deleted posts are not included.'}
                                 </div>
                             </div>
                         ) : null}

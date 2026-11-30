@@ -422,11 +422,13 @@ var auditExportTypes = []auditExportType{
 		Narrow: "`env`, `requester` (a user ID), `since` or `until` (Unix milliseconds, on the approval date)",
 	},
 	{
-		Type: exportBotForensic, Label: "Bot forensics", Formats: []string{"json"},
+		Type: exportBotForensic, Label: "Bot forensics", Formats: []string{"csv", "json"},
 		About: fmt.Sprintf("The file traces one bot over at most %d days: its Request Hub request and history when Request Hub created it, "+
-			"its bot record, the teams and channels it is in now, and the posts it made in those channels and in its home and webhook "+
-			"channels, with their file details, up to %d posts or %d MB. Channels it has left, direct and group messages, and deleted "+
-			"posts are not scanned, and calls made with its token are in the server audit log, not here.",
+			"its bot record, the teams and channels it is in now, approved-vs-live membership drift (needs_review when undeclared or missing), "+
+			"and the posts it made in those channels and in its home and webhook channels, with their file details, up to %d posts or %d MB. "+
+			"CSV is a zip of dense sheets (summary, approved, live membership, drift, history, posts, files, limitations) plus forensic.json; "+
+			"JSON is the full nested document. Channels it has left, direct and group messages, and deleted posts are not scanned, and calls "+
+			"made with its token are in the server audit log, not here.",
 			forensicMaxDays, forensicMaxPosts, forensicMaxBytes>>20),
 		Unit:   "posts",
 		Narrow: "`since` and `until` (Unix milliseconds, at most 90 days apart)",
@@ -900,6 +902,59 @@ func (p *Plugin) handleAuditRequests(w http.ResponseWriter, r *http.Request) {
 		rows[i].RequesterUsername = username(rows[i].RequesterID)
 	}
 	writeJSON(w, map[string]any{"total": total, "requests": rows})
+}
+
+// handleAuditBotForensic returns the live bot forensic document for the
+// Audit history UI (membership, drift, posts). Same gates as a direct
+// export: System Admin only and AllowDirectAuditExport on. Records
+// requesthub_audit_bot_forensic_viewed (counts only, never post bodies).
+// Use /audit/export for the zip/JSON file download.
+func (p *Plugin) handleAuditBotForensic(w http.ResponseWriter, r *http.Request) {
+	user, ok := p.requireAuditReader(w, r)
+	if !ok {
+		return
+	}
+	if !p.getConfiguration().AllowDirectAuditExport {
+		http.Error(w, "Direct export is off. Request an export instead.", http.StatusForbidden)
+		return
+	}
+	botID := strings.TrimSpace(r.URL.Query().Get("bot"))
+	if !model.IsValidId(botID) {
+		http.Error(w, "bot must be a bot user ID", http.StatusBadRequest)
+		return
+	}
+	since, sinceErr := parseMillisParam(r.URL.Query().Get("since"))
+	until, untilErr := parseMillisParam(r.URL.Query().Get("until"))
+	if sinceErr != nil || untilErr != nil {
+		http.Error(w, "since and until are Unix times in milliseconds", http.StatusBadRequest)
+		return
+	}
+	if since <= 0 || until <= 0 {
+		http.Error(w, "a bot forensic view needs a start and an end date", http.StatusBadRequest)
+		return
+	}
+	fx, err := p.buildBotForensic(botID, since, until, time.Now().UnixMilli())
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	detail := map[string]any{
+		"bot_id": botID, "since": since, "until": until,
+		"posts": fx.PostCount, "truncated": fx.Truncated, "channels_scanned": len(fx.Scanned),
+		"rh_managed": fx.RHManaged,
+	}
+	if fx.DriftSummary != nil {
+		detail["needs_review"] = fx.DriftSummary.NeedsReview
+		detail["undeclared"] = fx.DriftSummary.Undeclared
+		detail["missing_approved"] = fx.DriftSummary.MissingApproved
+		detail["posts_in_undeclared"] = fx.DriftSummary.PostsInUndeclared
+	}
+	p.recordEvent(auditEntry{
+		Event: eventAuditBotForensicViewed, ActorID: user.Id, ActorName: user.Username, Detail: detail,
+		Note: fmt.Sprintf("@%s viewed bot forensics in Audit history (%s, %d posts)",
+			user.Username, exportCount(auditExportFilter{Type: exportBotForensic}, fx.PostCount), fx.PostCount),
+	})
+	writeJSON(w, fx)
 }
 
 // handleAuditRequest returns one request's whole history for the webapp,

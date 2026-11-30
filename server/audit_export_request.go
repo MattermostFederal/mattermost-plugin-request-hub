@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/http"
 	"slices"
+	"sort"
 	"strings"
 	"time"
 
@@ -515,7 +516,11 @@ func (p *Plugin) deliverAuditExport(req *auditExportRequest) (fileID string, exp
 	if appErr != nil {
 		return "", nil, errors.Wrap(appErr, "failed to upload the export")
 	}
-	msg := fmt.Sprintf("📎 **Audit export: %s** (%s, %s). %s. %s Keep it secure.", exportLabel(req.Filter), strings.ToUpper(req.Filter.Format), exportCount(req.Filter, export.count), p.describeExportFilter(req.Filter), auditExportTypeAbout(req.Filter))
+	formatLabel := strings.ToUpper(req.Filter.Format)
+	if req.Filter.exportType() == exportBotForensic && req.Filter.Format == "csv" {
+		formatLabel = "ZIP"
+	}
+	msg := fmt.Sprintf("📎 **Audit export: %s** (%s, %s). %s. %s Keep it secure.", exportLabel(req.Filter), formatLabel, exportCount(req.Filter, export.count), p.describeExportFilter(req.Filter), auditExportTypeAbout(req.Filter))
 	if export.detail != nil {
 		if truncated, _ := export.detail["truncated"].(bool); truncated {
 			switch req.Filter.exportType() {
@@ -609,4 +614,94 @@ func (p *Plugin) handleSubmitAuditExportWebapp(w http.ResponseWriter, r *http.Re
 		return
 	}
 	writeJSON(w, map[string]string{"message": msg})
+}
+
+const botAutocompleteLimit = 20
+
+// handleBotAutocomplete lists bots for the forensic export picker. Security
+// approvers and System Admins may use it; usernames are intentional for that
+// audience. Results prefer Request Hub–indexed bots, then other instance bots
+// from GetBots. Empty q returns the first matches (browse); non-empty q
+// filters by username or display name.
+func (p *Plugin) handleBotAutocomplete(w http.ResponseWriter, r *http.Request) {
+	userID, ok := requireUserID(w, r)
+	if !ok {
+		return
+	}
+	if r.Method != http.MethodGet {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	user, appErr := p.API.GetUser(userID)
+	if appErr != nil || user == nil {
+		http.Error(w, "unauthorized", http.StatusUnauthorized)
+		return
+	}
+	canView, canRequest := p.auditAccess(user)
+	if !canView && !canRequest {
+		http.Error(w, "forbidden", http.StatusForbidden)
+		return
+	}
+
+	q := strings.ToLower(strings.TrimPrefix(strings.TrimSpace(r.URL.Query().Get("q")), "@"))
+	type botDTO struct {
+		ID       string `json:"id"`
+		Username string `json:"username"`
+		Nickname string `json:"nickname,omitempty"`
+	}
+	match := func(username, display string) bool {
+		if q == "" {
+			return true
+		}
+		return strings.Contains(strings.ToLower(username), q) || strings.Contains(strings.ToLower(display), q)
+	}
+	seen := map[string]bool{}
+	out := make([]botDTO, 0, botAutocompleteLimit)
+
+	entries, err := p.listBotIndex()
+	if err != nil {
+		p.API.LogWarn("bot autocomplete: failed to list the bot index", "error", err.Error())
+	} else {
+		sort.Slice(entries, func(i, j int) bool { return entries[i].Username < entries[j].Username })
+		for _, e := range entries {
+			if e.BotUserID == "" || seen[e.BotUserID] || !match(e.Username, "") {
+				continue
+			}
+			seen[e.BotUserID] = true
+			out = append(out, botDTO{ID: e.BotUserID, Username: e.Username, Nickname: e.Username})
+			if len(out) >= botAutocompleteLimit {
+				writeJSON(w, out)
+				return
+			}
+		}
+	}
+
+	for page := 0; page < 10 && len(out) < botAutocompleteLimit; page++ {
+		bots, appErr := p.API.GetBots(&model.BotGetOptions{Page: page, PerPage: 50, IncludeDeleted: false})
+		if appErr != nil {
+			p.API.LogWarn("bot autocomplete: GetBots failed", "page", fmt.Sprint(page), "error", appErr.Error())
+			break
+		}
+		if len(bots) == 0 {
+			break
+		}
+		for _, b := range bots {
+			if b == nil || b.UserId == "" || seen[b.UserId] || !match(b.Username, b.DisplayName) {
+				continue
+			}
+			seen[b.UserId] = true
+			nick := b.DisplayName
+			if nick == "" {
+				nick = b.Username
+			}
+			out = append(out, botDTO{ID: b.UserId, Username: b.Username, Nickname: nick})
+			if len(out) >= botAutocompleteLimit {
+				break
+			}
+		}
+		if len(bots) < 50 {
+			break
+		}
+	}
+	writeJSON(w, out)
 }

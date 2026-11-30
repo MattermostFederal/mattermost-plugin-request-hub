@@ -1143,8 +1143,8 @@ var (
 	// untoggledSubmitRoutes take requests of a type with no admin toggle.
 	untoggledSubmitRoutes = []string{routeSubmitAuditExportWebapp}
 	lookupRoutes          = []string{
-		routePrefixes, routeTeams, routeChannels, routeUserAutocomplete,
-		routeSidebarCategories, routeConfig, routeBotForm, routeAuditExport, routeAuditRequests, routeAuditRequest, routeAuditAccess,
+		routePrefixes, routeTeams, routeChannels, routeUserAutocomplete, routeBotAutocomplete,
+		routeSidebarCategories, routeConfig, routeBotForm, routeAuditExport, routeAuditRequests, routeAuditRequest, routeAuditBotForensic, routeAuditAccess,
 		routeMyRequests, routeTransferableAssets,
 	}
 	actionRoutes = []string{
