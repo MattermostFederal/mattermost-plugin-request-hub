@@ -73,7 +73,7 @@ jobs:
       # for GitHub code scanning. `make sbom-scan` emits table output
       # only — useful for humans, not for the code scanning API.
       - name: Scan server SBOM with Grype (SARIF output)
-        uses: anchore/scan-action@27805bf3b4e84b4a5c980df22ed233c00390a439 # v6.7.0
+        uses: anchore/scan-action@11983a512817154c80a9db660c1a184be7513ed6 # v6.7.0
         id: grype-server
         with:
           sbom: dist/sbom/server-sbom.json
@@ -84,7 +84,7 @@ jobs:
       # Runs even when the server scan fails, so both results are reported.
       - name: Scan webapp SBOM with Grype (SARIF output)
         if: ${{ !cancelled() && hashFiles('dist/sbom/webapp-sbom.json') != '' }}
-        uses: anchore/scan-action@27805bf3b4e84b4a5c980df22ed233c00390a439 # v6.7.0
+        uses: anchore/scan-action@11983a512817154c80a9db660c1a184be7513ed6 # v6.7.0
         id: grype-webapp
         with:
           sbom: dist/sbom/webapp-sbom.json
@@ -103,7 +103,7 @@ jobs:
       - name: Upload server Grype SARIF to code scanning
         if: always() && steps.grype-server.outputs.sarif != ''
         continue-on-error: true
-        uses: github/codeql-action/upload-sarif@1bd86f2fdb4b86187fa4059f16f31a3202acc9ea # v4.39.4
+        uses: github/codeql-action/upload-sarif@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
         with:
           sarif_file: ${{ steps.grype-server.outputs.sarif }}
           category: grype
@@ -111,7 +111,7 @@ jobs:
       - name: Upload webapp Grype SARIF to code scanning
         if: always() && steps.grype-webapp.outputs.sarif != ''
         continue-on-error: true
-        uses: github/codeql-action/upload-sarif@1bd86f2fdb4b86187fa4059f16f31a3202acc9ea # v4.39.4
+        uses: github/codeql-action/upload-sarif@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
         with:
           sarif_file: ${{ steps.grype-webapp.outputs.sarif }}
           category: grype-webapp
@@ -151,7 +151,7 @@ jobs:
         run: go run ./build/manifest apply
 
       - name: Initialize CodeQL
-        uses: github/codeql-action/init@1bd86f2fdb4b86187fa4059f16f31a3202acc9ea # v4.39.4
+        uses: github/codeql-action/init@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
         with:
           languages: go
           # Index from repo root so root-package files (main.go,
@@ -160,14 +160,14 @@ jobs:
           # package inside it, not a separate module.
 
       - name: Autobuild
-        uses: github/codeql-action/autobuild@1bd86f2fdb4b86187fa4059f16f31a3202acc9ea # v4.39.4
+        uses: github/codeql-action/autobuild@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
 
       # Split analysis from upload so each step's success/failure has
       # one clear meaning. `upload: never` writes SARIF locally; the
       # explicit security-gate step then enforces the finding threshold,
       # and the upload step pushes results to GitHub Code Scanning.
       - name: Perform CodeQL analysis
-        uses: github/codeql-action/analyze@1bd86f2fdb4b86187fa4059f16f31a3202acc9ea # v4.39.4
+        uses: github/codeql-action/analyze@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
         id: codeql-analyze
         with:
           category: codeql-go
@@ -190,7 +190,7 @@ jobs:
       - name: Upload CodeQL SARIF to code scanning
         if: always()
         continue-on-error: true
-        uses: github/codeql-action/upload-sarif@1bd86f2fdb4b86187fa4059f16f31a3202acc9ea # v4.39.4
+        uses: github/codeql-action/upload-sarif@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
         with:
           sarif_file: codeql-results
           category: codeql-go
