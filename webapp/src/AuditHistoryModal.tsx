@@ -301,6 +301,7 @@ export const AuditHistoryModal = () => {
     const [forensic, setForensic] = useState<BotForensic | null>(null);
     const [forensicError, setForensicError] = useState('');
     const [forensicLoading, setForensicLoading] = useState(false);
+
     // detailGeneration drops late openDetail / forensic results after close
     // or "← All requests".
     const detailGeneration = useRef(0);

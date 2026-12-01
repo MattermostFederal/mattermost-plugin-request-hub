@@ -293,6 +293,7 @@ export const MemberPicker: React.FC<Props> = ({value, disabled, onChange, placeh
                 return;
             }
             commit([parts[0]]);
+
             // Close after a single pick so Tab can leave the field instead
             // of completing the next empty-query candidate.
             setShowDropdown(false);
