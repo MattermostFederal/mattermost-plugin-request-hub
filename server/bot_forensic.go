@@ -983,9 +983,14 @@ scan:
 					continue
 				}
 				seen[post.Id] = true
+				// Clone + StripActionIntegrations drops button callback
+				// URLs and context so they never reach JSON / zip /
+				// live preview (same scrub Mattermost uses in Post.ToJSON).
+				safe := post.Clone()
+				safe.StripActionIntegrations()
 				fp := forensicPost{
-					ID: post.Id, ChannelID: post.ChannelId, RootID: post.RootId, CreateAt: post.CreateAt, UpdateAt: post.UpdateAt,
-					EditAt: post.EditAt, Type: post.Type, Message: post.Message, Props: post.GetProps(), FileIDs: post.FileIds,
+					ID: safe.Id, ChannelID: safe.ChannelId, RootID: safe.RootId, CreateAt: safe.CreateAt, UpdateAt: safe.UpdateAt,
+					EditAt: safe.EditAt, Type: safe.Type, Message: safe.Message, Props: safe.GetProps(), FileIDs: safe.FileIds,
 				}
 				if len(fp.Props) == 0 {
 					fp.Props = nil

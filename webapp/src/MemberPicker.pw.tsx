@@ -247,6 +247,40 @@ test.describe('MemberPicker', () => {
             await expect(page.getByText('@alice')).toBeVisible();
         });
 
+        test('closes the dropdown when the input blurs', async ({mount, page}) => {
+            await routeUsers(page);
+            await mount(<MemberPicker
+                teamId='team1'
+                value=''
+                onChange={() => undefined}
+                        />);
+            await input(page).fill('al');
+            await expect(page.getByText('@alice')).toBeVisible();
+            await input(page).evaluate((el: HTMLInputElement) => el.blur());
+            await expect(page.getByText('@alice')).toBeHidden();
+        });
+
+        test('botsOnly: Tab with an empty query closes suggestions and leaves the field', async ({mount, page}) => {
+            await routeBots(page);
+            await mount(
+                <div>
+                    <MemberPicker
+                        single={true}
+                        botsOnly={true}
+                        value=''
+                        onChange={() => undefined}
+                    />
+                    <input aria-label='next field'/>
+                </div>,
+            );
+            const picker = page.getByPlaceholder(PLACEHOLDER);
+            await picker.click();
+            await expect(page.getByText('@alerts-bot')).toBeVisible();
+            await picker.press('Tab');
+            await expect(page.getByText('@alerts-bot')).toBeHidden();
+            await expect(page.getByLabel('next field')).toBeFocused();
+        });
+
         test('falls back to initials when the avatar fails to load', async ({mount, page}) => {
             await routeUsers(page);
             await page.route('**/api/v4/users/*/image**', (route) => route.fulfill({status: 404, body: ''}));

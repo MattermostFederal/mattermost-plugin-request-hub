@@ -75,9 +75,21 @@ func postsPage(posts ...*model.Post) *model.PostList {
 
 func TestBuildBotForensic(t *testing.T) {
 	p, api, _ := forensicPlugin(t)
+	actionPost := &model.Post{
+		Id: "p2", UserId: forensicBot, ChannelId: "c1", CreateAt: 1_500_000, Message: "second", FileIds: []string{"f1", "f2"},
+	}
+	actionPost.AddProp(model.PostPropsAttachments, []*model.MessageAttachment{{
+		Actions: []*model.PostAction{{
+			Id: "approve", Name: "Approve",
+			Integration: &model.PostActionIntegration{
+				URL:     "https://hooks.example/secret-callback",
+				Context: map[string]any{"token": "secret"},
+			},
+		}},
+	}})
 	api.On("GetPostsForChannel", "c1", 0, forensicPageSize).Return(postsPage(
 		&model.Post{Id: "late", UserId: forensicBot, ChannelId: "c1", CreateAt: forensicUntil + 1},
-		&model.Post{Id: "p2", UserId: forensicBot, ChannelId: "c1", CreateAt: 1_500_000, Message: "second", FileIds: []string{"f1", "f2"}},
+		actionPost,
 		&model.Post{Id: "human", UserId: "u_req", ChannelId: "c1", CreateAt: 1_400_000},
 		&model.Post{Id: "p1", UserId: forensicBot, ChannelId: "c1", CreateAt: 1_100_000, Message: "first"},
 		&model.Post{Id: "early", UserId: forensicBot, ChannelId: "c1", CreateAt: forensicSince - 1},
@@ -105,6 +117,19 @@ func TestBuildBotForensic(t *testing.T) {
 	}
 	require.Equal(t, []string{"p1", "hook", "p2"}, ids, "the bot's posts in the range, oldest first")
 	require.Equal(t, 3, fx.PostCount)
+	var p2 forensicPost
+	for _, post := range fx.Posts {
+		if post.ID == "p2" {
+			p2 = post
+			break
+		}
+	}
+	require.NotNil(t, p2.Props)
+	raw, err := json.Marshal(p2.Props)
+	require.NoError(t, err)
+	require.NotContains(t, string(raw), "secret-callback")
+	require.NotContains(t, string(raw), `"token"`)
+	require.NotContains(t, string(raw), "secret")
 	require.NotNil(t, fx.DriftSummary)
 	require.True(t, fx.DriftSummary.NeedsReview, "webhook channel left is missing_approved")
 	require.Equal(t, 1, fx.DriftSummary.OK)

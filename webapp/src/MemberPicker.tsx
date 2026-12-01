@@ -442,6 +442,7 @@ export const MemberPicker: React.FC<Props> = ({value, disabled, onChange, placeh
                         setShowDropdown(true);
                     }}
                     onFocus={() => setShowDropdown(true)}
+                    onBlur={() => setShowDropdown(false)}
                     onKeyDown={handleKeyDown}
                 />
             </div>
