@@ -117,8 +117,14 @@ test.describe('RequestAuditExportModal', () => {
         const submit = page.getByRole('button', {name: 'Submit request'});
         await page.getByLabel('Reason').fill('incident 42');
         await expect(submit).toBeDisabled();
-        await page.getByPlaceholder('Search @bot-username').click();
+        const botInput = page.locator('#rae-bot');
+        await botInput.click();
         await page.getByText('@alerts-bot').click();
+        await expect(page.locator('span', {hasText: '@alerts-bot'}).filter({has: page.getByRole('button', {name: '×'})})).toBeVisible();
+        await botInput.focus();
+        await botInput.press('Tab');
+        await expect(page.locator('span', {hasText: '@alerts-bot'}).filter({has: page.getByRole('button', {name: '×'})})).toBeVisible();
+        await expect(page.getByLabel('Posted from')).toBeFocused();
         await expect(submit).toBeDisabled();
         await page.getByLabel('Posted from').fill('2026-10-01');
         await expect(submit).toBeDisabled();

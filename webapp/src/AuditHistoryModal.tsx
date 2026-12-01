@@ -1,4 +1,4 @@
-import React, {useEffect, useState} from 'react';
+import React, {useEffect, useRef, useState} from 'react';
 import {useDispatch, useSelector} from 'react-redux';
 
 import {auditExportURL, fetchAuditAccess, fetchAuditHistory, fetchAuditRequests, fetchBotForensic} from './client';
@@ -301,6 +301,9 @@ export const AuditHistoryModal = () => {
     const [forensic, setForensic] = useState<BotForensic | null>(null);
     const [forensicError, setForensicError] = useState('');
     const [forensicLoading, setForensicLoading] = useState(false);
+    // detailGeneration drops late openDetail / forensic results after close
+    // or "← All requests".
+    const detailGeneration = useRef(0);
 
     // inventoryLayout chooses Security sheet orientation for bot inventory
     // CSV/PDF downloads. JSON is always typed rows.
@@ -326,11 +329,16 @@ export const AuditHistoryModal = () => {
         };
     }, [isOpen]);
 
-    const close = () => {
+    const clearDetail = () => {
+        detailGeneration.current += 1;
         setDetail(null);
         setForensic(null);
         setForensicError('');
         setForensicLoading(false);
+    };
+
+    const close = () => {
+        clearDetail();
         setSearch('');
         setQuery('');
         setKind('');
@@ -386,65 +394,73 @@ export const AuditHistoryModal = () => {
         setPage(0);
     }, [query, kind, status]);
 
-    // Bot request detail loads live membership/posts only while direct
-    // export is on (same dual-control gate as /audit/export).
+    // Drop detail / forensic state when the modal closes so a late
+    // openDetail result cannot start a scan nobody asked for.
     useEffect(() => {
-        if (!detail || directExport !== true) {
-            setForensic(null);
-            setForensicError('');
-            setForensicLoading(false);
-            return undefined;
+        if (!isOpen) {
+            clearDetail();
         }
-        const requestKind = detail.summary.kind;
-        if (requestKind !== 'bot' && requestKind !== 'bot_transfer') {
-            setForensic(null);
-            setForensicError('');
-            setForensicLoading(false);
-            return undefined;
-        }
-        const botId = botUserIdFromHistory(detail.history);
-        if (!botId) {
-            setForensic(null);
-            setForensicError('This ticket has no bot user ID yet (not approved, or the bot was never created).');
-            setForensicLoading(false);
-            return undefined;
-        }
-        const {since, until} = forensicWindow(detail.summary.created_at);
-        let cancelled = false;
-        setForensicLoading(true);
-        setForensicError('');
-        setForensic(null);
-        fetchBotForensic(botId, since, until).then((fx) => {
-            if (!cancelled) {
-                setForensic(fx);
-            }
-        }).catch((err: Error) => {
-            if (!cancelled) {
-                setForensicError(err.message);
-            }
-        }).finally(() => {
-            if (!cancelled) {
-                setForensicLoading(false);
-            }
-        });
-        return () => {
-            cancelled = true;
-        };
-    }, [detail, directExport]);
+    }, [isOpen]);
 
     if (!isOpen) {
         return null;
     }
 
     const openDetail = async (requestId: string) => {
+        const generation = ++detailGeneration.current;
         setError('');
         setForensic(null);
         setForensicError('');
+        setForensicLoading(false);
         try {
-            setDetail(await fetchAuditHistory(requestId));
+            const next = await fetchAuditHistory(requestId);
+            if (generation !== detailGeneration.current) {
+                return;
+            }
+            setDetail(next);
         } catch (err) {
-            setError(`Could not load that request's history: ${(err as Error).message}`);
+            if (generation === detailGeneration.current) {
+                setError(`Could not load that request's history: ${(err as Error).message}`);
+            }
         }
+    };
+
+    // Live membership/posts only on demand (same dual-control gate as
+    // /audit/export). Avoids auto-scanning 200k posts and writing
+    // audit_bot_forensic_viewed when the admin only opened the ticket.
+    const loadBotActivity = () => {
+        if (!detail || directExport !== true || !isOpen) {
+            return;
+        }
+        const requestKind = detail.summary.kind;
+        if (requestKind !== 'bot' && requestKind !== 'bot_transfer') {
+            return;
+        }
+        const botId = botUserIdFromHistory(detail.history);
+        if (!botId) {
+            setForensic(null);
+            setForensicError('This ticket has no bot user ID yet (not approved, or the bot was never created).');
+            setForensicLoading(false);
+            return;
+        }
+        const generation = detailGeneration.current;
+        const {since, until} = forensicWindow(detail.summary.created_at);
+        setForensicLoading(true);
+        setForensicError('');
+        setForensic(null);
+        fetchBotForensic(botId, since, until).then((fx) => {
+            if (generation === detailGeneration.current) {
+                setForensic(fx);
+            }
+        }).catch((err: Error) => {
+            if (generation === detailGeneration.current) {
+                setForensicError(err.message);
+            }
+        }).finally(() => {
+            if (generation === detailGeneration.current) {
+                setForensicLoading(false);
+            }
+        });
     };
 
     const forensicBotId = detail ? botUserIdFromHistory(detail.history) : undefined;
@@ -494,11 +510,7 @@ export const AuditHistoryModal = () => {
                     <div style={{marginTop: 16}}>
                         <button
                             style={linkButtonStyle}
-                            onClick={() => {
-                                setDetail(null);
-                                setForensic(null);
-                                setForensicError('');
-                            }}
+                            onClick={clearDetail}
                         >{'← All requests'}</button>
                         <h4 style={{margin: '12px 0 4px'}}>
                             {`${detail.summary.kind_label} request${detail.summary.title ? `: ${detail.summary.title}` : ''}`}
@@ -544,6 +556,18 @@ export const AuditHistoryModal = () => {
                             <p style={{marginTop: 16, ...mutedStyle}}>
                                 {'Bot activity preview and forensic downloads need Allow direct audit export. Request a Bot forensics export instead.'}
                             </p>
+                        ) : null}
+                        {directExport === true && forensicBotId && !forensic && !forensicLoading && !forensicError ? (
+                            <div style={{marginTop: 16}}>
+                                <button
+                                    type='button'
+                                    className='btn btn-tertiary btn-sm'
+                                    onClick={loadBotActivity}
+                                >{'Load bot activity'}</button>
+                                <p style={{margin: '8px 0 0', ...mutedStyle}}>
+                                    {'Reads live membership and posts for this bot, and records a viewed audit event.'}
+                                </p>
+                            </div>
                         ) : null}
                         {forensicLoading ? (
                             <p style={{marginTop: 16, ...mutedStyle}}>{'Loading bot activity…'}</p>

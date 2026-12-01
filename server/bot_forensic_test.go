@@ -322,6 +322,80 @@ func TestBuildBotForensic_TeamDefaultDrift(t *testing.T) {
 	require.Equal(t, driftCauseTeamDefault, byID["ot"].LikelyCause)
 }
 
+// Team join lands a few ms before eventApproved is recorded (fulfillBotRequest
+// adds the bot, then writes the approved event). Grace must be two-sided.
+func TestBuildBotForensic_TeamDefaultDrift_JoinBeforeApproval(t *testing.T) {
+	p, api, store := forensicPlugin(t)
+	approvedAt := forensicSince
+	teamJoin := approvedAt - 2_000
+	store[kvHistoryPrefix+"r1"] = recordJSON(t, requestHistory{
+		RequestID: "r1", Kind: pendingKindBot, RequesterID: "u_req", Status: historyApproved,
+		Request: recordJSON(t, botRequest{ID: "r1", HomeChannelID: "c1"}),
+		Events:  []auditEvent{{At: approvedAt, Event: eventApproved, Outcome: "success"}},
+	})
+	api.On("GetTeamMember", "t1", forensicBot).Unset()
+	api.On("GetTeamMember", "t1", forensicBot).Return(&model.TeamMember{
+		TeamId: "t1", UserId: forensicBot, CreateAt: teamJoin,
+	}, nil)
+	api.On("GetChannelsForTeamForUser", "t1", forensicBot, true).Unset()
+	api.On("GetChannelsForTeamForUser", "t1", forensicBot, true).Return([]*model.Channel{
+		{Id: "c1", TeamId: "t1", Name: "alerts", DisplayName: "Alerts", Type: model.ChannelTypeOpen},
+		{Id: "ts", TeamId: "t1", Name: model.DefaultChannelName, DisplayName: "Town Square", Type: model.ChannelTypeOpen},
+		{Id: "ot", TeamId: "t1", Name: "off-topic", DisplayName: "Off-Topic", Type: model.ChannelTypeOpen},
+	}, nil)
+	for _, id := range []string{"c1", "ts", "ot"} {
+		api.On("GetPostsForChannel", id, 0, forensicPageSize).Return(postsPage(), nil)
+	}
+
+	fx, err := p.buildBotForensic(forensicBot, forensicSince, forensicUntil, 42)
+	require.NoError(t, err)
+	byID := map[string]forensicDriftRow{}
+	for _, row := range fx.MembershipDrift {
+		byID[row.ChannelID] = row
+	}
+	require.Equal(t, driftCauseTeamDefault, byID["ts"].LikelyCause)
+	require.Equal(t, driftCauseTeamDefault, byID["ot"].LikelyCause)
+	require.Contains(t, fx.DriftSummary.Headline, "team defaults")
+}
+
+func TestApplyForensicJoinHints_IgnoresAddToChannel(t *testing.T) {
+	p, _, _ := forensicPlugin(t)
+	addAt := int64(1_500_000)
+	fx := &forensicExport{
+		BotID: forensicBot,
+		Posts: []forensicPost{{
+			ID: "add1", ChannelID: "c9", CreateAt: addAt, Type: model.PostTypeAddToChannel,
+		}},
+		Teams: []forensicTeam{{
+			ID:       "t1",
+			Channels: []forensicChannel{{ID: "c9", TeamID: "t1", Name: "extra", Why: "member"}},
+		}},
+		Scanned: []forensicChannel{{ID: "c9", TeamID: "t1", Name: "extra", Why: "member"}},
+	}
+	p.applyForensicJoinHints(fx, nil)
+	require.Equal(t, int64(0), fx.Teams[0].Channels[0].JoinAt)
+	require.Equal(t, int64(0), fx.Scanned[0].JoinAt)
+}
+
+func TestApplyForensicJoinHints_UsesJoinChannel(t *testing.T) {
+	p, _, _ := forensicPlugin(t)
+	joinAt := int64(1_500_000)
+	fx := &forensicExport{
+		BotID: forensicBot,
+		Posts: []forensicPost{{
+			ID: "join1", ChannelID: "c9", CreateAt: joinAt, Type: model.PostTypeJoinChannel,
+		}},
+		Teams: []forensicTeam{{
+			ID:       "t1",
+			Channels: []forensicChannel{{ID: "c9", TeamID: "t1", Name: "extra", Why: "member"}},
+		}},
+		Scanned: []forensicChannel{{ID: "c9", TeamID: "t1", Name: "extra", Why: "member"}},
+	}
+	p.applyForensicJoinHints(fx, nil)
+	require.Equal(t, joinAt, fx.Teams[0].Channels[0].JoinAt)
+	require.Equal(t, joinAt, fx.Scanned[0].JoinAt)
+}
+
 func zipCSVFiles(t *testing.T, data []byte) map[string]string {
 	t.Helper()
 	zr, err := zip.NewReader(bytes.NewReader(data), int64(len(data)))

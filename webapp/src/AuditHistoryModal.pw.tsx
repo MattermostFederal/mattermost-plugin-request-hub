@@ -186,6 +186,8 @@ headline: 'live membership matches the RH approved set',
         expect(zipHref).toMatch(/since=\d+/);
         expect(zipHref).toMatch(/until=\d+/);
         await expect(page.getByRole('link', {name: 'Download forensic JSON'})).toBeVisible();
+        await expect(page.getByText('Bot activity (live)')).toBeHidden();
+        await page.getByRole('button', {name: 'Load bot activity'}).click();
         await expect(page.getByText('Bot activity (live)')).toBeVisible();
         await expect(page.getByText('In sync')).toBeVisible();
         await expect(page.getByRole('list', {name: 'Bot posts'}).getByRole('listitem')).toContainText('hello from svcbot');

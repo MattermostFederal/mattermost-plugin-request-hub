@@ -184,11 +184,17 @@ export const MemberPicker: React.FC<Props> = ({value, disabled, onChange, placeh
 
     // Debounced autocomplete fetch. User mode is scoped via ?team_id or
     // ?not_in_team_id. Bot mode hits bot_autocomplete with no team scope
-    // and allows an empty query so Security can browse. Strips leading @ —
-    // MM usernames don't contain @, so "@cfi" would never match.
+    // and allows an empty query so Security can browse — but only while the
+    // dropdown is open, so a single-mode pick does not reopen the list and
+    // steal the next Tab. Strips leading @ — MM usernames don't contain @,
+    // so "@cfi" would never match.
     useEffect(() => {
         const q = query.trim().replace(/^@+/, '').trim();
         if (!botsOnly && !q) {
+            setCandidates([]);
+            return undefined;
+        }
+        if (botsOnly && !q && !showDropdown) {
             setCandidates([]);
             return undefined;
         }
@@ -259,7 +265,7 @@ export const MemberPicker: React.FC<Props> = ({value, disabled, onChange, placeh
             cancelled = true;
             window.clearTimeout(timer);
         };
-    }, [query, selected, teamId, notInTeamId, botsOnly]);
+    }, [query, selected, teamId, notInTeamId, botsOnly, showDropdown]);
 
     // Close dropdown when clicking outside.
     useEffect(() => {
@@ -287,6 +293,9 @@ export const MemberPicker: React.FC<Props> = ({value, disabled, onChange, placeh
                 return;
             }
             commit([parts[0]]);
+            // Close after a single pick so Tab can leave the field instead
+            // of completing the next empty-query candidate.
+            setShowDropdown(false);
         } else {
             commit([...selected, username]);
         }
@@ -332,10 +341,16 @@ export const MemberPicker: React.FC<Props> = ({value, disabled, onChange, placeh
         } else if (e.key === 'ArrowUp') {
             e.preventDefault();
             setHighlightIndex((i) => Math.max(i - 1, 0));
-        } else if (e.key === 'Enter' || e.key === 'Tab') {
-            // Tab completes the currently highlighted candidate — same
-            // behavior as Enter. Prevents Tab from bouncing focus out
-            // of the picker mid-selection.
+        } else if (e.key === 'Enter') {
+            e.preventDefault();
+            const u = orderedCandidates[highlightIndex];
+            if (u) {
+                addUser(u.username);
+            }
+        } else if (e.key === 'Tab' && !e.shiftKey && query.trim()) {
+            // Tab completes only while the user is typing a query. Empty
+            // query + Tab must move focus (and never replace a single pick).
+            // Shift+Tab always leaves focus alone.
             e.preventDefault();
             const u = orderedCandidates[highlightIndex];
             if (u) {

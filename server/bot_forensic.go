@@ -29,9 +29,10 @@ const (
 	// bot's, so a busy channel can't make the export run for minutes.
 	forensicMaxScanned = 200000
 	forensicPageSize   = 200
-	// forensicTeamDefaultGrace is how long after approval a join into a
-	// Mattermost team default may still be tagged team_default (not
-	// joined_after_approval). Defaults still need an RH ticket.
+	// forensicTeamDefaultGrace is how close a join into a Mattermost team
+	// default may be to approval and still be tagged team_default (not
+	// joined_after_approval). Team join can land a few ms before the
+	// approved event is recorded. Defaults still need an RH ticket.
 	forensicTeamDefaultGrace = 5 * time.Minute
 )
 
@@ -667,15 +668,15 @@ func forensicChannelOf(ch *model.Channel, why string) forensicChannel {
 	}
 }
 
-// applyForensicJoinHints fills JoinAt from system join posts when the
-// membership stamp was missing (ChannelMember has no create_at in the API).
+// applyForensicJoinHints fills JoinAt from system_join_channel posts when
+// the membership stamp was missing (ChannelMember has no create_at in the
+// API). Only PostTypeJoinChannel counts: system_add_to_* is authored by
+// whoever did the adding, so a bot-owned add_to post means the bot added
+// someone else and must not become the bot's own join time.
 func (p *Plugin) applyForensicJoinHints(fx *forensicExport, teamJoinedAt map[string]int64) {
 	earliestJoin := map[string]int64{}
 	for _, post := range fx.Posts {
-		if !isForensicSystemPost(post) {
-			continue
-		}
-		if !strings.Contains(post.Type, "join") && !strings.Contains(post.Type, "add_to") {
+		if post.Type != model.PostTypeJoinChannel {
 			continue
 		}
 		if prev, ok := earliestJoin[post.ChannelID]; !ok || post.CreateAt < prev {
@@ -875,9 +876,7 @@ func (p *Plugin) buildForensicDrift(fx *forensicExport, req botRequest, homeID s
 
 func forensicLikelyCause(ch forensicChannel, approvedAt int64) (cause, note string) {
 	defaultish := isTeamDefaultChannelName(ch.Name)
-	withinGrace := approvedAt > 0 && ch.JoinAt > 0 &&
-		ch.JoinAt >= approvedAt &&
-		ch.JoinAt-approvedAt <= forensicTeamDefaultGrace.Milliseconds()
+	withinGrace := forensicJoinWithinGrace(ch.JoinAt, approvedAt)
 	switch {
 	case defaultish && (withinGrace || ch.JoinAt == 0 || approvedAt == 0):
 		note = "team default; needs RH ticket"
@@ -892,6 +891,20 @@ func forensicLikelyCause(ch forensicChannel, approvedAt int64) (cause, note stri
 	default:
 		return driftCauseUnspecified, "live channel with no RH ticket"
 	}
+}
+
+// forensicJoinWithinGrace is true when join and approval are within the
+// team-default grace window on either side (team join can precede the
+// approved event by a few ms).
+func forensicJoinWithinGrace(joinAt, approvedAt int64) bool {
+	if approvedAt <= 0 || joinAt <= 0 {
+		return false
+	}
+	diff := joinAt - approvedAt
+	if diff < 0 {
+		diff = -diff
+	}
+	return diff <= forensicTeamDefaultGrace.Milliseconds()
 }
 
 func forensicDriftHeadline(summary *forensicDriftSummary, rows []forensicDriftRow) string {
