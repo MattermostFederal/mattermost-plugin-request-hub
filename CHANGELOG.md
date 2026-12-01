@@ -5,6 +5,25 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.7.1](https://github.com/MattermostFederal/mattermost-plugin-request-hub/compare/v0.7.0...v0.7.1) (2026-12-01)
+
+
+### Bug Fixes
+
+* don't treat a failed /config load as "channel requests on" in the sidebar readiness check ([4d08930](https://github.com/MattermostFederal/mattermost-plugin-request-hub/commit/4d08930b6255247711667dbee81c0f50823cff24))
+* only take over the sidebar "Create new channel" when a channel request can be submitted ([83a3f23](https://github.com/MattermostFederal/mattermost-plugin-request-hub/commit/83a3f23cac3bac4029be624472ed0ba365d0f85d))
+* only take over the sidebar "Create new channel" when a channel request can be submitted ([9779acd](https://github.com/MattermostFederal/mattermost-plugin-request-hub/commit/9779acd9d3778b8e6d65be6083179da73806fbfd))
+* Security spreadsheet bot inventory export (0.7.1) ([#106](https://github.com/MattermostFederal/mattermost-plugin-request-hub/issues/106)) ([0741964](https://github.com/MattermostFederal/mattermost-plugin-request-hub/commit/074196477de1dfbb8dde7d26af54ab84b0093710))
+
+
+### Dependencies
+
+* **actions:** bump the actions-minor-patch group with 6 updates ([#110](https://github.com/MattermostFederal/mattermost-plugin-request-hub/issues/110)) ([7802df0](https://github.com/MattermostFederal/mattermost-plugin-request-hub/commit/7802df0d41374f25616bba7b123d23ede6c3caa7))
+* **e2e:** bump @types/node in /e2e in the e2e-minor-patch group ([#111](https://github.com/MattermostFederal/mattermost-plugin-request-hub/issues/111)) ([ed2e52e](https://github.com/MattermostFederal/mattermost-plugin-request-hub/commit/ed2e52ec1c3cac13b17f43ef1cd3e5e3d020b6c0))
+* **go:** bump github.com/mattermost/mattermost/server/public ([#108](https://github.com/MattermostFederal/mattermost-plugin-request-hub/issues/108)) ([ac125ec](https://github.com/MattermostFederal/mattermost-plugin-request-hub/commit/ac125ecc5bfa771c828034c1d851f87e2d515cda))
+* **go:** bump github.com/modelcontextprotocol/go-sdk ([#107](https://github.com/MattermostFederal/mattermost-plugin-request-hub/issues/107)) ([97363c8](https://github.com/MattermostFederal/mattermost-plugin-request-hub/commit/97363c849880c0e10d80dbd14bb00166c03d139c))
+* **npm:** bump the npm-minor-patch group in /webapp with 4 updates ([#109](https://github.com/MattermostFederal/mattermost-plugin-request-hub/issues/109)) ([6ccaa88](https://github.com/MattermostFederal/mattermost-plugin-request-hub/commit/6ccaa88a89aca71b2e4f72e1ca070bae0a5f7b6c))
+
 ## [0.7.0](https://github.com/MattermostFederal/mattermost-plugin-request-hub/compare/v0.6.2...v0.7.0) (2026-11-23)
 
 
