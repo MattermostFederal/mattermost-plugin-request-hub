@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/http"
 	"slices"
+	"sort"
 	"strings"
 	"time"
 
@@ -40,7 +41,11 @@ func (r *auditExportRequest) pendingFields() (string, string, *int64) {
 // pendingKey refuses a second pending request for the same export.
 func (r *auditExportRequest) pendingKey() string {
 	f := r.Filter
-	return fmt.Sprintf("%s/%s/%s/%s/%s/%s/%s/%d/%d", f.exportType(), f.Format, f.RequestID, f.Kind, f.HostingEnv, f.BotID, f.Requester, f.Since, f.Until)
+	verbose := "0"
+	if f.Verbose {
+		verbose = "1"
+	}
+	return fmt.Sprintf("%s/%s/%s/%s/%s/%s/%s/%s/%s/%d/%d", f.exportType(), f.Format, f.RequestID, f.Kind, f.HostingEnv, f.BotID, f.Requester, verbose, inventoryLayout(f), f.Since, f.Until)
 }
 
 const (
@@ -103,7 +108,7 @@ func checkExportFilter(f auditExportFilter) error {
 func checkExportScope(f auditExportFilter) error {
 	switch f.exportType() {
 	case exportBotForensic:
-		if f.Kind != "" || f.RequestID != "" || f.HostingEnv != "" || f.Requester != "" {
+		if f.Kind != "" || f.RequestID != "" || f.HostingEnv != "" || f.Requester != "" || f.Verbose || f.Layout != "" {
 			return errors.New("a bot forensic export is narrowed only by the bot and dates")
 		}
 		if f.BotID == "" {
@@ -123,6 +128,9 @@ func checkExportScope(f auditExportFilter) error {
 		if f.Kind != "" || f.RequestID != "" {
 			return errors.New("the bot inventory can't be narrowed by request or request type; use the environment, requester or dates")
 		}
+		if err := checkInventoryLayout(f.Layout); err != nil {
+			return err
+		}
 		return checkTextLen("environment", f.HostingEnv, maxHostingEnvLen)
 	default:
 		if f.HostingEnv != "" {
@@ -131,7 +139,22 @@ func checkExportScope(f auditExportFilter) error {
 		if f.BotID != "" {
 			return errors.New("only a bot forensic export names a bot")
 		}
+		if f.Verbose {
+			return errors.New("only the bot inventory has a verbose mode")
+		}
+		if f.Layout != "" {
+			return errors.New("only the bot inventory has a row/column layout")
+		}
 		return nil
+	}
+}
+
+func checkInventoryLayout(layout string) error {
+	switch strings.ToLower(strings.TrimSpace(layout)) {
+	case "", inventoryLayoutColumn, inventoryLayoutRow:
+		return nil
+	default:
+		return errors.New("layout is `column` (one bot per column) or `row` (one bot per row)")
 	}
 }
 
@@ -196,11 +219,24 @@ func (p *Plugin) describeExportFilter(f auditExportFilter) string {
 	case f.Until > 0:
 		parts = append(parts, when+" until "+day(f.Until))
 	}
+	baseEmpty := len(parts) == 0
+	if inventory && f.Verbose {
+		parts = append(parts, "with recommended-extra columns")
+	}
+	if inventory && inventoryLayout(f) == inventoryLayoutRow {
+		parts = append(parts, "one bot per row (CSV/PDF)")
+	} else if inventory && strings.TrimSpace(f.Layout) != "" {
+		parts = append(parts, "one bot per column (CSV/PDF)")
+	}
 	if len(parts) == 0 {
 		if inventory {
 			return "Every bot Request Hub created"
 		}
 		return "The whole audit history"
+	}
+	// Verbose/layout alone still describe the whole fleet, not a narrowed set.
+	if baseEmpty && inventory {
+		return "Every bot Request Hub created, " + strings.Join(parts, ", ")
 	}
 	return "Only " + strings.Join(parts, ", ")
 }
@@ -481,7 +517,11 @@ func (p *Plugin) deliverAuditExport(req *auditExportRequest) (fileID string, exp
 	if appErr != nil {
 		return "", nil, errors.Wrap(appErr, "failed to upload the export")
 	}
-	msg := fmt.Sprintf("📎 **Audit export: %s** (%s, %s). %s. %s Keep it secure.", exportLabel(req.Filter), strings.ToUpper(req.Filter.Format), exportCount(req.Filter, export.count), p.describeExportFilter(req.Filter), auditExportTypeAbout(req.Filter))
+	formatLabel := strings.ToUpper(req.Filter.Format)
+	if req.Filter.exportType() == exportBotForensic && req.Filter.Format == "csv" {
+		formatLabel = "ZIP"
+	}
+	msg := fmt.Sprintf("📎 **Audit export: %s** (%s, %s). %s. %s Keep it secure.", exportLabel(req.Filter), formatLabel, exportCount(req.Filter, export.count), p.describeExportFilter(req.Filter), auditExportTypeAbout(req.Filter))
 	if export.detail != nil {
 		if truncated, _ := export.detail["truncated"].(bool); truncated {
 			switch req.Filter.exportType() {
@@ -544,6 +584,8 @@ func (p *Plugin) handleSubmitAuditExportWebapp(w http.ResponseWriter, r *http.Re
 		Env       string `json:"env"`
 		Bot       string `json:"bot"`       // a bot username, for bot_forensic
 		Requester string `json:"requester"` // a username, optional
+		Verbose   bool   `json:"verbose"`
+		Layout    string `json:"layout"`
 		Since     int64  `json:"since"`
 		Until     int64  `json:"until"`
 		Reason    string `json:"reason"`
@@ -552,7 +594,7 @@ func (p *Plugin) handleSubmitAuditExportWebapp(w http.ResponseWriter, r *http.Re
 		http.Error(w, "invalid request body", http.StatusBadRequest)
 		return
 	}
-	f := auditExportFilter{Type: payload.Type, Format: payload.Format, Kind: payload.Kind, HostingEnv: strings.TrimSpace(payload.Env), Since: payload.Since, Until: payload.Until}
+	f := auditExportFilter{Type: payload.Type, Format: payload.Format, Kind: payload.Kind, HostingEnv: strings.TrimSpace(payload.Env), Verbose: payload.Verbose, Layout: strings.ToLower(strings.TrimSpace(payload.Layout)), Since: payload.Since, Until: payload.Until}
 	botID, botErr := p.resolveExportBot(payload.Bot)
 	if botErr != nil {
 		writeJSON(w, map[string]string{"error": botErr.Error()})
@@ -573,4 +615,94 @@ func (p *Plugin) handleSubmitAuditExportWebapp(w http.ResponseWriter, r *http.Re
 		return
 	}
 	writeJSON(w, map[string]string{"message": msg})
+}
+
+const botAutocompleteLimit = 20
+
+// handleBotAutocomplete lists bots for the forensic export picker. Security
+// approvers and System Admins may use it; usernames are intentional for that
+// audience. Results prefer Request Hub–indexed bots, then other instance bots
+// from GetBots. Empty q returns the first matches (browse); non-empty q
+// filters by username or display name.
+func (p *Plugin) handleBotAutocomplete(w http.ResponseWriter, r *http.Request) {
+	userID, ok := requireUserID(w, r)
+	if !ok {
+		return
+	}
+	if r.Method != http.MethodGet {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	user, appErr := p.API.GetUser(userID)
+	if appErr != nil || user == nil {
+		http.Error(w, "unauthorized", http.StatusUnauthorized)
+		return
+	}
+	canView, canRequest := p.auditAccess(user)
+	if !canView && !canRequest {
+		http.Error(w, "forbidden", http.StatusForbidden)
+		return
+	}
+
+	q := strings.ToLower(strings.TrimPrefix(strings.TrimSpace(r.URL.Query().Get("q")), "@"))
+	type botDTO struct {
+		ID       string `json:"id"`
+		Username string `json:"username"`
+		Nickname string `json:"nickname,omitempty"`
+	}
+	match := func(username, display string) bool {
+		if q == "" {
+			return true
+		}
+		return strings.Contains(strings.ToLower(username), q) || strings.Contains(strings.ToLower(display), q)
+	}
+	seen := map[string]bool{}
+	out := make([]botDTO, 0, botAutocompleteLimit)
+
+	entries, err := p.listBotIndex()
+	if err != nil {
+		p.API.LogWarn("bot autocomplete: failed to list the bot index", "error", err.Error())
+	} else {
+		sort.Slice(entries, func(i, j int) bool { return entries[i].Username < entries[j].Username })
+		for _, e := range entries {
+			if e.BotUserID == "" || seen[e.BotUserID] || !match(e.Username, "") {
+				continue
+			}
+			seen[e.BotUserID] = true
+			out = append(out, botDTO{ID: e.BotUserID, Username: e.Username, Nickname: e.Username})
+			if len(out) >= botAutocompleteLimit {
+				writeJSON(w, out)
+				return
+			}
+		}
+	}
+
+	for page := 0; page < 10 && len(out) < botAutocompleteLimit; page++ {
+		bots, appErr := p.API.GetBots(&model.BotGetOptions{Page: page, PerPage: 50, IncludeDeleted: false})
+		if appErr != nil {
+			p.API.LogWarn("bot autocomplete: GetBots failed", "page", fmt.Sprint(page), "error", appErr.Error())
+			break
+		}
+		if len(bots) == 0 {
+			break
+		}
+		for _, b := range bots {
+			if b == nil || b.UserId == "" || seen[b.UserId] || !match(b.Username, b.DisplayName) {
+				continue
+			}
+			seen[b.UserId] = true
+			nick := b.DisplayName
+			if nick == "" {
+				nick = b.Username
+			}
+			out = append(out, botDTO{ID: b.UserId, Username: b.Username, Nickname: nick})
+			if len(out) >= botAutocompleteLimit {
+				break
+			}
+		}
+		if len(bots) < 50 {
+			break
+		}
+	}
+	writeJSON(w, out)
 }

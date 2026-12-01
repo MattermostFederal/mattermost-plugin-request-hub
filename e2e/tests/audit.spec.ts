@@ -232,8 +232,9 @@ test.describe('audit trail', () => {
             const pdf = Buffer.from(await file.arrayBuffer()).toString('latin1');
             expect(pdf.startsWith('%PDF-1.4')).toBe(true);
             expect(pdf.trimEnd().endsWith('%%EOF')).toBe(true);
-            expect(pdf).toContain(`(@${username}`);
-            expect(pdf).toContain(`(${bot.id}) Tj`);
+            // Default column PDF: bot username as a table header, bot ID as a cell.
+            expect(pdf).toContain(`(${username})`);
+            expect(pdf).toContain(`(${bot.id})`);
         });
     });
 

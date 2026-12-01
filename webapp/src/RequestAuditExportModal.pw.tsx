@@ -76,8 +76,15 @@ test.describe('RequestAuditExportModal', () => {
 
         await page.getByLabel('Request type (optional)').selectOption('bot');
         await page.getByLabel('Bot inventory').check();
-        await expect(page.getByLabel('CSV (one row per bot)')).toBeChecked();
+
+        // Format carries over when the new type also offers it (histories default CSV).
+        await expect(page.getByLabel('CSV (Security sheet)')).toBeChecked();
+        await expect(page.getByLabel(/Columns — one bot per column/)).toBeChecked();
+        await page.getByLabel(/Rows — one bot per row/).check();
+        await page.getByLabel(/Include recommended-extra columns/).check();
         await page.getByLabel('PDF (for reading)').check();
+        await expect(page.getByLabel('PDF (for reading)')).toBeChecked();
+        await page.getByLabel('CSV (Security sheet)').check();
         await expect(page.getByLabel('Request type (optional)')).toHaveCount(0);
         await expect(page.getByLabel('Approved from (optional)')).toBeVisible();
         await page.getByLabel('Hosting environment (optional)').selectOption('cloud_or_k8s');
@@ -85,11 +92,15 @@ test.describe('RequestAuditExportModal', () => {
         await page.getByRole('button', {name: 'Submit request'}).click();
 
         await expect(page.getByText('ok', {exact: true})).toBeVisible();
-        expect(body).toEqual({type: 'bot_inventory', format: 'pdf', env: 'cloud_or_k8s', reason: 'fleet review'});
+        expect(body).toEqual({type: 'bot_inventory', format: 'csv', env: 'cloud_or_k8s', layout: 'row', verbose: true, reason: 'fleet review'});
     });
 
     test('asks for one bot\'s forensics, which needs the bot and both dates', async ({mount, page}) => {
         let body: Record<string, unknown> = {};
+        await page.route(`${API}/bot_autocomplete**`, (route) => route.fulfill({
+            contentType: 'application/json',
+            body: JSON.stringify([{id: 'b1', username: 'alerts-bot', nickname: 'Alerts Bot'}]),
+        }));
         await page.route(`${API}/submit_audit_export_request`, (route) => {
             body = route.request().postDataJSON();
             route.fulfill({contentType: 'application/json', body: JSON.stringify({message: 'ok'})});
@@ -98,14 +109,22 @@ test.describe('RequestAuditExportModal', () => {
 
         await page.getByLabel('Requested by (optional username)').fill('@alice');
         await page.getByLabel('Bot forensics').check();
-        await expect(page.getByLabel('JSON', {exact: true})).toBeChecked();
+        await expect(page.getByLabel(/CSV zip/)).toBeChecked();
+        await page.getByLabel(/JSON \(full nested document\)/).check();
         await expect(page.getByLabel('Requested by (optional username)')).toHaveCount(0);
         await expect(page.getByLabel('Request type (optional)')).toHaveCount(0);
         await expect(page.getByLabel('Hosting environment (optional)')).toHaveCount(0);
         const submit = page.getByRole('button', {name: 'Submit request'});
         await page.getByLabel('Reason').fill('incident 42');
         await expect(submit).toBeDisabled();
-        await page.getByLabel('Bot', {exact: true}).fill(' @alerts-bot ');
+        const botInput = page.locator('#rae-bot');
+        await botInput.click();
+        await page.getByText('@alerts-bot').click();
+        await expect(page.locator('span', {hasText: '@alerts-bot'}).filter({has: page.getByRole('button', {name: '×'})})).toBeVisible();
+        await botInput.focus();
+        await botInput.press('Tab');
+        await expect(page.locator('span', {hasText: '@alerts-bot'}).filter({has: page.getByRole('button', {name: '×'})})).toBeVisible();
+        await expect(page.getByLabel('Posted from')).toBeFocused();
         await expect(submit).toBeDisabled();
         await page.getByLabel('Posted from').fill('2026-10-01');
         await expect(submit).toBeDisabled();
@@ -134,13 +153,13 @@ test.describe('RequestAuditExportModal', () => {
         await mount(<StoreHarness pluginState={open}><RequestAuditExportModal/></StoreHarness>);
 
         await page.getByLabel('Bot inventory').check();
-        await page.getByLabel('JSON (one object per bot)').check();
+        await page.getByLabel('JSON (typed rows)').check();
         await page.getByLabel('Hosting environment (optional)').fill(' lab ');
         await page.getByLabel('Reason').fill('why');
         await page.getByRole('button', {name: 'Submit request'}).click();
 
         await expect(page.getByText('ok', {exact: true})).toBeVisible();
-        expect(body).toEqual({type: 'bot_inventory', format: 'json', env: 'lab', reason: 'why'});
+        expect(body).toEqual({type: 'bot_inventory', format: 'json', env: 'lab', layout: 'column', reason: 'why'});
     });
 
     test('refuses dates out of order before sending', async ({mount, page}) => {

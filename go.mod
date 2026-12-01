@@ -4,8 +4,8 @@ go 1.27.4
 
 require (
 	github.com/mattermost/mattermost-plugin-agents/v2 v2.13.0
-	github.com/mattermost/mattermost/server/public v0.6.1-0.20261025013445-80c85f72c5f4
-	github.com/modelcontextprotocol/go-sdk v1.8.0
+	github.com/mattermost/mattermost/server/public v0.6.1
+	github.com/modelcontextprotocol/go-sdk v1.9.0
 	github.com/pkg/errors v0.9.1
 	github.com/stretchr/testify v1.12.1
 )

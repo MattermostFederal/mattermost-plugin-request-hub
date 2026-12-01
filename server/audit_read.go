@@ -141,14 +141,14 @@ func flagDay(flags map[string][]string, flag string) (int64, error) {
 	return t.UnixMilli(), nil
 }
 
-const auditExportArgsHint = "[type] [format] [--request ID] [--kind kind] [--env name] [--bot @name] [--requester @name] [--since YYYY-MM-DD] [--until YYYY-MM-DD] [--reason text]"
+const auditExportArgsHint = "[type] [format] [--request ID] [--kind kind] [--env name] [--bot @name] [--requester @name] [--since YYYY-MM-DD] [--until YYYY-MM-DD] [--verbose] [--layout column|row] [--reason text]"
 
 // parseAuditExportArgs reads `audit export` arguments: an export type and
 // a format in either order, then filters. The format is left empty when
 // not given.
 func (p *Plugin) parseAuditExportArgs(params []commandArg) (auditExportFilter, string, error) {
 	var f auditExportFilter
-	positional, flags, err := readArgs(params, "--request", "--kind", "--env", "--bot", "--requester", "--since", "--until", "--reason")
+	positional, flags, err := readArgs(params, "--request", "--kind", "--env", "--bot", "--requester", "--since", "--until", "--verbose", "--layout", "--reason")
 	if err != nil {
 		return f, "", err
 	}
@@ -201,6 +201,13 @@ func (p *Plugin) parseAuditExportArgs(params []commandArg) (auditExportFilter, s
 	if f.Until > 0 {
 		f.Until += (24 * time.Hour).Milliseconds() - 1
 	}
+	if f.Verbose, err = flagBool(flags, "--verbose"); err != nil {
+		return f, "", err
+	}
+	if f.Layout, err = flagOne(flags, "--layout"); err != nil {
+		return f, "", err
+	}
+	f.Layout = strings.ToLower(strings.TrimSpace(f.Layout))
 	reason, err := flagText(flags, "--reason", "a reason")
 	if err != nil {
 		return f, "", err
@@ -416,11 +423,13 @@ var auditExportTypes = []auditExportType{
 		Narrow: "`env`, `requester` (a user ID), `since` or `until` (Unix milliseconds, on the approval date)",
 	},
 	{
-		Type: exportBotForensic, Label: "Bot forensics", Formats: []string{"json"},
+		Type: exportBotForensic, Label: "Bot forensics", Formats: []string{"csv", "json"},
 		About: fmt.Sprintf("The file traces one bot over at most %d days: its Request Hub request and history when Request Hub created it, "+
-			"its bot record, the teams and channels it is in now, and the posts it made in those channels and in its home and webhook "+
-			"channels, with their file details, up to %d posts or %d MB. Channels it has left, direct and group messages, and deleted "+
-			"posts are not scanned, and calls made with its token are in the server audit log, not here.",
+			"its bot record, the teams and channels it is in now, approved-vs-live membership drift (needs_review when undeclared or missing), "+
+			"and the posts it made in those channels and in its home and webhook channels, with their file details, up to %d posts or %d MB. "+
+			"CSV is a zip of dense sheets (summary, approved, live membership, drift, history, posts, files, limitations) plus forensic.json; "+
+			"JSON is the full nested document. Channels it has left, direct and group messages, and deleted posts are not scanned, and calls "+
+			"made with its token are in the server audit log, not here.",
 			forensicMaxDays, forensicMaxPosts, forensicMaxBytes>>20),
 		Unit:   "posts",
 		Narrow: "`since` and `until` (Unix milliseconds, at most 90 days apart)",
@@ -457,6 +466,10 @@ type auditExportFilter struct {
 	Kind      string `json:"kind,omitempty"`
 	// HostingEnv narrows the bot inventory to one hosting environment.
 	HostingEnv string `json:"env,omitempty"`
+	// Verbose adds recommended-extra Security columns on the bot inventory.
+	Verbose bool `json:"verbose,omitempty"`
+	// Layout is column (default, one bot per column) or row (one bot per row).
+	Layout string `json:"layout,omitempty"`
 	// BotID is the bot user a forensic export traces.
 	BotID     string `json:"bot_id,omitempty"`
 	Requester string `json:"requester,omitempty"` // a user ID
@@ -472,11 +485,12 @@ func (f auditExportFilter) exportType() string {
 	return f.Type
 }
 
-// withDefaults normalises f: the type and format lowercased, and the
-// type's default format when none is given.
+// withDefaults normalises f: the type and format lowercased, layout for
+// the inventory trimmed, and the type's default format when none is given.
 func (f auditExportFilter) withDefaults() auditExportFilter {
 	f.Type = strings.ToLower(strings.TrimSpace(f.Type))
 	f.Format = strings.ToLower(strings.TrimSpace(f.Format))
+	f.Layout = strings.ToLower(strings.TrimSpace(f.Layout))
 	if f.Format == "" {
 		if et, ok := findExportType(f.exportType()); ok {
 			f.Format = et.Formats[0]
@@ -502,6 +516,12 @@ func (f auditExportFilter) query() string {
 	add("env", f.HostingEnv)
 	add("bot", f.BotID)
 	add("requester", f.Requester)
+	if f.Verbose {
+		add("verbose", "1")
+	}
+	if f.exportType() == exportBotInventory && inventoryLayout(f) == inventoryLayoutRow {
+		add("layout", inventoryLayoutRow)
+	}
 	if f.Since > 0 {
 		add("since", strconv.FormatInt(f.Since, 10))
 	}
@@ -513,7 +533,7 @@ func (f auditExportFilter) query() string {
 
 // detail is the filter as audit event detail.
 func (f auditExportFilter) detail() map[string]any {
-	return map[string]any{"type": f.exportType(), "format": f.Format, "request": f.RequestID, "kind": f.Kind, "env": f.HostingEnv, "bot_id": f.BotID, "requester": f.Requester, "since": f.Since, "until": f.Until}
+	return map[string]any{"type": f.exportType(), "format": f.Format, "request": f.RequestID, "kind": f.Kind, "env": f.HostingEnv, "bot_id": f.BotID, "requester": f.Requester, "verbose": f.Verbose, "layout": f.Layout, "since": f.Since, "until": f.Until}
 }
 
 // auditExport is a built export file.
@@ -680,7 +700,15 @@ func capHistoriesEvents(in []requestHistory, f auditExportFilter, maxEvents int)
 
 // parseExportFilter reads an export filter from query parameters.
 func parseExportFilter(q url.Values) (auditExportFilter, error) {
-	f := auditExportFilter{Type: q.Get("type"), Format: q.Get("format"), RequestID: q.Get("request"), Kind: q.Get("kind"), HostingEnv: q.Get("env"), BotID: q.Get("bot"), Requester: q.Get("requester")}
+	f := auditExportFilter{Type: q.Get("type"), Format: q.Get("format"), RequestID: q.Get("request"), Kind: q.Get("kind"), HostingEnv: q.Get("env"), BotID: q.Get("bot"), Requester: q.Get("requester"), Layout: q.Get("layout")}
+	switch verbose := strings.ToLower(strings.TrimSpace(q.Get("verbose"))); verbose {
+	case "", "0", "false", "no":
+		f.Verbose = false
+	case "1", "true", "yes":
+		f.Verbose = true
+	default:
+		return f, errors.New("verbose is 1 or 0")
+	}
 	// The API has always given JSON when no format is named.
 	if et, ok := findExportType(f.exportType()); ok && f.Format == "" && slices.Contains(et.Formats, "json") {
 		f.Format = "json"
@@ -880,6 +908,59 @@ func (p *Plugin) handleAuditRequests(w http.ResponseWriter, r *http.Request) {
 		rows[i].RequesterUsername = username(rows[i].RequesterID)
 	}
 	writeJSON(w, map[string]any{"total": total, "requests": rows})
+}
+
+// handleAuditBotForensic returns the live bot forensic document for the
+// Audit history UI (membership, drift, posts). Same gates as a direct
+// export: System Admin only and AllowDirectAuditExport on. Records
+// requesthub_audit_bot_forensic_viewed (counts only, never post bodies).
+// Use /audit/export for the zip/JSON file download.
+func (p *Plugin) handleAuditBotForensic(w http.ResponseWriter, r *http.Request) {
+	user, ok := p.requireAuditReader(w, r)
+	if !ok {
+		return
+	}
+	if !p.getConfiguration().AllowDirectAuditExport {
+		http.Error(w, "Direct export is off. Request an export instead.", http.StatusForbidden)
+		return
+	}
+	botID := strings.TrimSpace(r.URL.Query().Get("bot"))
+	if !model.IsValidId(botID) {
+		http.Error(w, "bot must be a bot user ID", http.StatusBadRequest)
+		return
+	}
+	since, sinceErr := parseMillisParam(r.URL.Query().Get("since"))
+	until, untilErr := parseMillisParam(r.URL.Query().Get("until"))
+	if sinceErr != nil || untilErr != nil {
+		http.Error(w, "since and until are Unix times in milliseconds", http.StatusBadRequest)
+		return
+	}
+	if since <= 0 || until <= 0 {
+		http.Error(w, "a bot forensic view needs a start and an end date", http.StatusBadRequest)
+		return
+	}
+	fx, err := p.buildBotForensic(botID, since, until, time.Now().UnixMilli())
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	detail := map[string]any{
+		"bot_id": botID, "since": since, "until": until,
+		"posts": fx.PostCount, "truncated": fx.Truncated, "channels_scanned": len(fx.Scanned),
+		"rh_managed": fx.RHManaged,
+	}
+	if fx.DriftSummary != nil {
+		detail["needs_review"] = fx.DriftSummary.NeedsReview
+		detail["undeclared"] = fx.DriftSummary.Undeclared
+		detail["missing_approved"] = fx.DriftSummary.MissingApproved
+		detail["posts_in_undeclared"] = fx.DriftSummary.PostsInUndeclared
+	}
+	p.recordEvent(auditEntry{
+		Event: eventAuditBotForensicViewed, ActorID: user.Id, ActorName: user.Username, Detail: detail,
+		Note: fmt.Sprintf("@%s viewed bot forensics in Audit history (%s, %d posts)",
+			user.Username, exportCount(auditExportFilter{Type: exportBotForensic}, fx.PostCount), fx.PostCount),
+	})
+	writeJSON(w, scrubForensicExportURLs(fx))
 }
 
 // handleAuditRequest returns one request's whole history for the webapp,

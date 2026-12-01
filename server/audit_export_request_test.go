@@ -50,6 +50,46 @@ func withDirectExport(p *Plugin) {
 	p.setConfiguration(&c)
 }
 
+func TestHandleBotAutocomplete(t *testing.T) {
+	p, api, store := auditExportPlugin(t)
+	store[kvBotIndexPrefix+"bot-indexed"] = recordJSON(t, botIndexEntry{
+		BotUserID: "bot-indexed", Username: "alpha-bot", RequesterID: "u_req", CreatedAt: 1,
+	})
+	api.On("GetBots", mock.Anything).Return([]*model.Bot{
+		{UserId: "bot-indexed", Username: "alpha-bot", DisplayName: "Alpha"},
+		{UserId: "bot-other", Username: "zeta-bot", DisplayName: "Zeta"},
+	}, nil).Maybe()
+
+	t.Run("forbidden for non-security", func(t *testing.T) {
+		w := callHandler(p.handleBotAutocomplete, http.MethodGet, routeBotAutocomplete+"?q=bot", "u_plain", "")
+		require.Equal(t, http.StatusForbidden, w.Code)
+	})
+
+	t.Run("security browses with empty q", func(t *testing.T) {
+		w := callHandler(p.handleBotAutocomplete, http.MethodGet, routeBotAutocomplete, "u_sec", "")
+		require.Equal(t, http.StatusOK, w.Code)
+		var got []map[string]any
+		require.NoError(t, json.Unmarshal(w.Body.Bytes(), &got))
+		require.GreaterOrEqual(t, len(got), 1)
+		require.Equal(t, "alpha-bot", got[0]["username"], "indexed bots come first")
+	})
+
+	t.Run("filters by username", func(t *testing.T) {
+		w := callHandler(p.handleBotAutocomplete, http.MethodGet, routeBotAutocomplete+"?q=zeta", "u_sec", "")
+		require.Equal(t, http.StatusOK, w.Code)
+		var got []map[string]any
+		require.NoError(t, json.Unmarshal(w.Body.Bytes(), &got))
+		require.Len(t, got, 1)
+		require.Equal(t, "zeta-bot", got[0]["username"])
+	})
+
+	t.Run("system admin with direct export can still search", func(t *testing.T) {
+		withDirectExport(p)
+		w := callHandler(p.handleBotAutocomplete, http.MethodGet, routeBotAutocomplete+"?q=alpha", "admin1", "")
+		require.Equal(t, http.StatusOK, w.Code)
+	})
+}
+
 func TestAuditAccess(t *testing.T) {
 	p, _, _ := auditExportPlugin(t)
 

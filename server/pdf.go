@@ -93,6 +93,51 @@ func (d *pdfDoc) rule() {
 	d.y -= 2
 }
 
+// tableRow writes cells across the page, each wrapped to colW so a long
+// value grows the row height instead of the column width. When the row is
+// taller than the remaining page, lines continue on the next page.
+func (d *pdfDoc) tableRow(cells []string, colW, size float64, bold bool) {
+	d.tableRowContinuing(cells, nil, colW, size, bold)
+}
+
+// tableRowContinuing is tableRow; when header is set, each new page caused
+// by a tall data row reprints those column headers first.
+func (d *pdfDoc) tableRowContinuing(cells, header []string, colW, size float64, bold bool) {
+	if len(cells) == 0 {
+		return
+	}
+	wrapped := make([][][]byte, len(cells))
+	maxLines := 1
+	for i, cell := range cells {
+		lines := wrapPDF(pdfEncode(cell), size, bold, colW-4, colW-4)
+		if len(lines) == 0 {
+			lines = [][]byte{nil}
+		}
+		wrapped[i] = lines
+		if len(lines) > maxLines {
+			maxLines = len(lines)
+		}
+	}
+	lineH := size * pdfLeading
+	for line := 0; line < maxLines; line++ {
+		if d.y-lineH-2 < pdfBottom {
+			d.newPage()
+			if len(header) > 0 && !bold {
+				d.tableRow(header, colW, size, true)
+				d.rule()
+			}
+		}
+		d.y -= lineH
+		for i, lines := range wrapped {
+			if line >= len(lines) {
+				continue
+			}
+			d.draw(pdfMargin+float64(i)*colW+2, d.y, lines[line], size, bold)
+		}
+	}
+	d.y -= 2
+}
+
 func (d *pdfDoc) line(x float64, encoded []byte, size float64, bold bool) {
 	d.ensure(size * pdfLeading)
 	d.y -= size * pdfLeading
