@@ -3,8 +3,9 @@ import {useDispatch, useSelector} from 'react-redux';
 
 import {KIND_OPTIONS} from './AuditHistoryModal';
 import {fetchBotForm, submitAuditExportRequest} from './client';
-import type {AuditExportFormat} from './client';
+import type {AuditExportFormat, InventoryLayout} from './client';
 import {useDialogFocusTrap} from './dialogA11y';
+import {MemberPicker} from './MemberPicker';
 import {closeAuditExportRequestModal, isAuditExportRequestModalOpen} from './store';
 
 const overlayStyle: React.CSSProperties = {
@@ -60,14 +61,17 @@ export const EXPORT_TYPES: ExportType[] = [
     {
         value: 'bot_inventory',
         label: 'Bot inventory',
-        formats: [['pdf', 'PDF (for reading)'], ['csv', 'CSV (one row per bot)'], ['json', 'JSON (one object per bot)']],
+        formats: [['pdf', 'PDF (for reading)'], ['csv', 'CSV (Security sheet)'], ['json', 'JSON (typed rows)']],
         narrow: 'env',
         dates: 'Approved',
     },
     {
         value: 'bot_forensic',
         label: 'Bot forensics',
-        formats: [['json', 'JSON']],
+        formats: [
+            ['csv', 'CSV zip (summary, drift, posts, …)'],
+            ['json', 'JSON (full nested document)'],
+        ],
         narrow: 'bot',
         dates: 'Posted',
         datesRequired: true,
@@ -93,6 +97,8 @@ export const RequestAuditExportModal = () => {
     const [bot, setBot] = useState('');
     const [envs, setEnvs] = useState<Array<{value: string; label: string}>>([]);
     const [requester, setRequester] = useState('');
+    const [verbose, setVerbose] = useState(false);
+    const [layout, setLayout] = useState<InventoryLayout>('column');
     const [since, setSince] = useState('');
     const [until, setUntil] = useState('');
     const [reason, setReason] = useState('');
@@ -107,6 +113,8 @@ export const RequestAuditExportModal = () => {
         setEnv('');
         setBot('');
         setRequester('');
+        setVerbose(false);
+        setLayout('column');
         setSince('');
         setUntil('');
         setReason('');
@@ -166,6 +174,8 @@ export const RequestAuditExportModal = () => {
                 env: currentType.narrow === 'env' ? env.trim() || undefined : undefined,
                 bot: byBot ? bot.trim().replace(/^@/, '') : undefined,
                 requester: byBot ? undefined : requester.trim().replace(/^@/, '') || undefined,
+                verbose: currentType.narrow === 'env' && verbose ? true : undefined,
+                layout: currentType.narrow === 'env' ? layout : undefined,
                 since: dayStart(since),
                 until: dayEnd(until),
                 reason: reason.trim(),
@@ -258,50 +268,93 @@ export const RequestAuditExportModal = () => {
                         {byBot ? (
                             <div style={fieldStyle}>
                                 <label htmlFor='rae-bot'>{'Bot'}</label>
-                                <input
-                                    id='rae-bot'
-                                    className='form-control'
-                                    placeholder='@bot-username'
-                                    required={true}
+                                <MemberPicker
+                                    inputId='rae-bot'
+                                    single={true}
+                                    botsOnly={true}
+                                    placeholder='Search @bot-username'
                                     value={bot}
-                                    onChange={(e) => setBot(e.target.value)}
+                                    onChange={setBot}
                                     disabled={submitting}
                                 />
                                 <div style={{fontSize: 12, opacity: 0.7, marginTop: 4}}>
-                                    {'Covers at most 90 days, up to 5,000 posts. Channels the bot has left, direct messages and deleted posts are not included.'}
+                                    {'Type to search, or open the field to browse bots. Covers at most 90 days, up to 5,000 posts. Channels the bot has left, direct messages and deleted posts are not included.'}
                                 </div>
                             </div>
                         ) : null}
                         {currentType.narrow === 'env' ? (
-                            <div style={fieldStyle}>
-                                <label htmlFor='rae-env'>{'Hosting environment (optional)'}</label>
-                                {envs.length > 0 ? (
-                                    <select
-                                        id='rae-env'
-                                        className='form-control'
-                                        value={env}
-                                        onChange={(e) => setEnv(e.target.value)}
-                                        disabled={submitting}
+                            <>
+                                <div style={fieldStyle}>
+                                    <label htmlFor='rae-env'>{'Hosting environment (optional)'}</label>
+                                    {envs.length > 0 ? (
+                                        <select
+                                            id='rae-env'
+                                            className='form-control'
+                                            value={env}
+                                            onChange={(e) => setEnv(e.target.value)}
+                                            disabled={submitting}
+                                        >
+                                            <option value=''>{'All environments'}</option>
+                                            {envs.map((opt) => (
+                                                <option
+                                                    key={opt.value}
+                                                    value={opt.value}
+                                                >{opt.label}</option>
+                                            ))}
+                                        </select>
+                                    ) : (
+                                        <input
+                                            id='rae-env'
+                                            className='form-control'
+                                            placeholder='All environments'
+                                            value={env}
+                                            onChange={(e) => setEnv(e.target.value)}
+                                            disabled={submitting}
+                                        />
+                                    )}
+                                </div>
+                                <fieldset style={fieldStyle}>
+                                    <legend style={legendStyle}>{'CSV/PDF layout'}</legend>
+                                    <p style={{margin: '0 0 8px', fontSize: 12, opacity: 0.72}}>
+                                        {'JSON is always one typed object per bot. Layout only changes CSV and PDF.'}
+                                    </p>
+                                    <label style={{marginRight: 16, fontWeight: 'normal'}}>
+                                        <input
+                                            type='radio'
+                                            name='rae-layout'
+                                            checked={layout === 'column'}
+                                            onChange={() => setLayout('column')}
+                                            disabled={submitting}
+                                        />
+                                        {' Columns — one bot per column (Security sheet; long purpose wraps)'}
+                                    </label>
+                                    <label style={{fontWeight: 'normal'}}>
+                                        <input
+                                            type='radio'
+                                            name='rae-layout'
+                                            checked={layout === 'row'}
+                                            onChange={() => setLayout('row')}
+                                            disabled={submitting}
+                                        />
+                                        {' Rows — one bot per row'}
+                                    </label>
+                                </fieldset>
+                                <div style={fieldStyle}>
+                                    <label
+                                        htmlFor='rae-verbose'
+                                        style={{fontWeight: 'normal'}}
                                     >
-                                        <option value=''>{'All environments'}</option>
-                                        {envs.map((opt) => (
-                                            <option
-                                                key={opt.value}
-                                                value={opt.value}
-                                            >{opt.label}</option>
-                                        ))}
-                                    </select>
-                                ) : (
-                                    <input
-                                        id='rae-env'
-                                        className='form-control'
-                                        placeholder='All environments'
-                                        value={env}
-                                        onChange={(e) => setEnv(e.target.value)}
-                                        disabled={submitting}
-                                    />
-                                )}
-                            </div>
+                                        <input
+                                            id='rae-verbose'
+                                            type='checkbox'
+                                            checked={verbose}
+                                            onChange={(e) => setVerbose(e.target.checked)}
+                                            disabled={submitting}
+                                        />
+                                        {' Include recommended-extra columns (requester, owner, approver, T&Cs)'}
+                                    </label>
+                                </div>
+                            </>
                         ) : null}
                         {currentType.narrow === 'request' ? (<div style={fieldStyle}>
                             <label htmlFor='rae-kind'>{'Request type (optional)'}</label>

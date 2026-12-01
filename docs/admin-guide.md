@@ -227,14 +227,14 @@ Changes to these settings need a server restart. Every record from the plugin ha
 
 ### Audit history in the Request Hub
 
-System Admins see an **Audit history** card in the Request Hub. It lists every request, newest activity first, and can be searched by request ID, name or requester and filtered by type and status. Opening a request shows its timeline: every event, who did it and when, the text of ticket thread messages, and each event's details. When **Allow direct audit export** is on, download buttons give the whole history, every request of one type, or one request, as CSV or JSON, and the [bot inventory](#bot-inventory) as PDF, CSV or JSON. When it is off (the default), the window has a **Request an export** button instead.
+System Admins see an **Audit history** card in the Request Hub. It lists every request, newest activity first, and can be searched by request ID, name or requester and filtered by type and status. Opening a request shows its timeline: every event, who did it and when, the text of ticket thread messages, and each event's details. When **Allow direct audit export** is on, download buttons give the whole history, every request of one type (including Bot account ticket events), or one request, as CSV or JSON, and the [bot inventory](#bot-inventory) as PDF, CSV or JSON. Bot ticket-event downloads are labelled separately from the inventory so they are not mistaken for the Security sheet. When it is off (the default), the window has a **Request an export** button instead.
 
 ### Audit export requests
 
 Security approvers (the security group or attribute set under **Two-step approvers**) who aren't System Admins see **Request Audit Export** in the Request Hub instead. While **Allow direct audit export** is off, System Admins request exports too, from **Request an export** in Audit history or with the slash command, and a different System Admin must approve them. The slash command is:
 
 ```
-/mattermost-request-hub audit export [type] [format] [--request ID] [--kind kind] [--env name] [--bot @name] [--requester @name] [--since YYYY-MM-DD] [--until YYYY-MM-DD] --reason text
+/mattermost-request-hub audit export [type] [format] [--request ID] [--kind kind] [--env name] [--bot @name] [--requester @name] [--since YYYY-MM-DD] [--until YYYY-MM-DD] [--verbose] [--layout column|row] --reason text
 ```
 
 The requester picks the export type and a format that type comes in:
@@ -243,7 +243,7 @@ The requester picks the export type and a format that type comes in:
 |------|-------------------------|-------------|
 | `full_histories` | CSV, JSON | Request, request type, requester, dates the request was active |
 | `bot_inventory` | PDF, CSV, JSON | Hosting environment (`--env`), requester, dates the bot was approved |
-| `bot_forensic` | JSON | One bot (`--bot`, required) and the dates it posted (`--since` and `--until`, both required, at most 90 days apart) |
+| `bot_forensic` | CSV (zip of sheets), JSON | One bot (`--bot`, required) and the dates it posted (`--since` and `--until`, both required, at most 90 days apart) |
 
 They must give a reason. The approval card shows the export type, format, what it covers and the reason. The request goes to `mattermost-audit-requests` (or to System Admins by direct message when there is no audit channel), and only a System Admin can approve or deny it, with the card's buttons or `approve`/`deny` by ID. Nobody can approve their own export request. Approving builds the export as asked and posts it as a file in the requester's request thread with the Request Hub bot. If the file can't be sent, the request stays pending. The request has no on/off setting: who may ask is decided by the security approver pool, and it expires like other requests. A single histories export is capped at **500** matching requests and **20 000** events so one download cannot load the whole node; when a cap is hit the delivery message (and the `X-Request-Hub-Export-Truncated` header on direct download) says so: narrow the filter and request again for a complete copy.
 
@@ -254,12 +254,14 @@ While **Allow direct audit export** is on, System Admins can download exports fr
 | Parameter | Values |
 |-----------|--------|
 | `type` | `full_histories` (default), `bot_inventory` or `bot_forensic` |
-| `format` | `json` (default). For `full_histories`: `json` gives one object per request, with its events, and `csv` one row per event, with the ticket thread message text and the event's other details (as JSON) in their own columns. For `bot_inventory`: `json`, `csv` or `pdf`, one entry per bot. For `bot_forensic`: `json` only. |
+| `format` | Prefer the type’s first format when omitted. For `full_histories`: `csv` (default) one row per event; `json` one object per request. For `bot_inventory`: `pdf` (default) for reading; `csv` is the Security sheet; `json` is one typed object per bot (snake_case fields). For `bot_forensic`: `csv` downloads a **zip** of dense sheets (`00-summary` … `07-limitations`, plus `forensic.json`); `json` is the full nested document. |
 | `request` | One request ID (`full_histories` only) |
 | `kind` | One request kind: `channel`, `admin` (Channel Admin), `team`, `team_admin`, `team_member`, `team_guest`, `bot`, `webhook`, `audit_export` (`full_histories` only) |
 | `env` | One hosting code: `ci_cd`, `on_prem_server`, `cloud_or_k8s`, `workstation`, `external_saas` or `other`. A bot requested before these codes keeps the environment it was requested with (such as `mattermost-prod`), which also works here. (`bot_inventory` only) |
 | `bot` | The bot's user ID (`bot_forensic` only, and required there) |
 | `requester` | A requester's user ID (not for `bot_forensic`) |
+| `verbose` | `1` / `true` / `yes` adds recommended-extra Security columns on `bot_inventory` CSV and PDF (requester, owner, approver, T&Cs). Default export omits them. JSON always includes the typed fields. Slash: `--verbose`. |
+| `layout` | `column` (default) or `row` for `bot_inventory` CSV and PDF only. Column is the Security sheet (field rows, one bot per column). JSON ignores layout. Slash: `--layout column\|row`. |
 | `since`, `until` | Unix time in milliseconds. For `bot_inventory`, the date the bot was approved. For `bot_forensic`, when the bot posted: both are required and at most 90 days apart. |
 
 Each export is itself recorded in the server audit log as `requesthub_audit_exported`.
@@ -270,7 +272,9 @@ If the history can't be saved for an event, the server log has `failed to save r
 
 ### Bot inventory
 
-The `bot_inventory` export lists every bot Request Hub created, oldest first, for Security to review the fleet. Each bot has:
+The `bot_inventory` export lists every bot Request Hub created, oldest first, for Security to review the fleet.
+
+**JSON** is one typed object per bot (snake_case), with:
 
 - its user ID, username and display name, and its status as of the export: `active`, `deactivated`, `deleted`, or `unknown` when the server could not be asked
 - its home team and channel, by ID and by their current display names
@@ -280,22 +284,41 @@ The `bot_inventory` export lists every bot Request Hub created, oldest first, fo
 - whether the requester accepted the bot compliance statement, when, and the SHA-256 of the statement's text
 - `rh_managed: true` and the time of the export (`as_of`)
 
-The PDF is for reading: a title, what it covers and one block per bot. The CSV and JSON have the same fields for tooling, and the CSV guards against formulas as above.
+**CSV and PDF** use the Security spreadsheet field names. Default (core) fields: Requester, Bot name, Status, Request ID, Bot ID, Approved, Mattermost team, Channel, Purpose, Authentication method, Privilege level, Data ingestion / capabilities, Integration endpoint, Hosting env, Data transit security, Activity logs. `Activity logs` is `true` for every bot Request Hub lists. With `--verbose` / `verbose=1`, recommended-extra columns add requester/owner/approver identity and T&Cs acceptance. Layout `column` (default) is one field per row and one bot per column; `layout=row` is one bot per data row. Long purpose text soft-wraps in column CSV; hashes, IDs and URLs do not. Integration endpoints (and architecture links in forensic JSON) drop userinfo, query and fragment in every format, including typed JSON. JSON ignores layout and verbose.
+
+The PDF is for reading. The CSV guards against formulas as above.
 
 The inventory is built from the bot index Request Hub writes when it creates a bot, so it lists only bots created after the index was added. Bots created outside Request Hub are not listed. The declared fields are the requester's word: they do not limit what the bot's token can do.
 
 ### Bot forensics
 
-The `bot_forensic` export traces one bot over at most 90 days, for Security to answer "what did this bot do". It is one JSON document with:
+The `bot_forensic` export traces one bot over at most 90 days, for Security to answer "what did this bot do". The **JSON** is one nested document with:
 
 - `rh_managed`, and when Request Hub created the bot, its bot index entry (`index`) and the full history of the request that created it (`history`)
 - the bot record and its status (`active`, `deactivated` or `deleted`)
 - `teams`: the teams the bot is in now, each with the channels it is in now (direct and group messages left out)
+- `approved`, `membership_live`, `membership_drift`, and `drift_summary` (`needs_review`, counts, `review_reasons`, headline)
 - `scanned_channels`: every channel searched, and why: `member`, `home` or `webhook`. The home channel and the channels its webhooks post to are searched even when the bot has left them.
 - `posts`: every post the bot made in those channels in the date range, oldest first, with its message, props and file IDs. This includes system posts made as the bot, such as joining a channel.
 - `files`: the name, size and type of each file attached to those posts
 - `post_count`, `truncated` and, when it is cut short, `truncated_reason`
 - `limitations`: what the export can't show
+
+The **CSV** option downloads a **zip** of dense sheets (same for Security-approved exports and System Admin direct download):
+
+- `00-summary.csv`: one row with `needs_review`, undeclared / missing counts, and a headline
+- `01-approved.csv`: RH home / webhook channels from the ticket
+- `02-membership-live.csv`: public/private channels the bot is in now
+- `03-membership-drift.csv`: approved-vs-live diff (`ok` / `undeclared` / `missing_approved`, `likely_cause` such as `team_default`)
+- `04-history.csv`: Request Hub lifecycle events
+- `05-posts.csv`: bot posts in-window, with `channel_drift_status`
+- `06-files.csv`: attached files (omitted when empty)
+- `07-limitations.txt`: what the pack cannot prove
+- `forensic.json`: full nested document for tooling
+
+Team default channels (Town Square / Off-Topic) without an RH ticket set `needs_review=true`; joins within 5 minutes of approval are tagged `likely_cause=team_default` (explanation only; they still need a ticket). Non-system posts in undeclared channels also flip `needs_review` via `posts_in_undeclared`.
+
+In **Request Audit Export**, Security approvers (and System Admins who request exports) pick the bot with an autocomplete that lists Request Hub–indexed bots first, then other bots on the instance, by `@username`. Slash `--bot @name` is unchanged.
 
 It stops at 5,000 posts or 20 MB of posts, whichever comes first, or after reading 200,000 posts in the scanned channels without reaching the start date. It then sets `truncated: true`; ask for a shorter date range to see the rest.
 

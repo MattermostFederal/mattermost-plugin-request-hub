@@ -67,6 +67,9 @@ const (
 	eventExerciseRemoved     = "exercise_removed"
 	eventMigrated            = "migrated"
 	eventAuditExported       = "audit_exported"
+	// eventAuditBotForensicViewed is a SysAdmin live preview in Audit history
+	// (same data class as an export, without post bodies in the audit detail).
+	eventAuditBotForensicViewed = "audit_bot_forensic_viewed"
 )
 
 // History statuses: where a request ended up, or pending while it is open.
@@ -102,31 +105,32 @@ type auditEventSpec struct {
 }
 
 var auditEventSpecs = map[string]auditEventSpec{
-	eventSubmitted:           {status: historyPending, card: auditSubmitted, level: auditLevelLifecycle},
-	eventSubmitFailed:        {status: historyFailed, card: auditFailed, level: auditLevelLifecycle, failed: true},
-	eventSubmitRefused:       {level: auditNever, failed: true},
-	eventStepApproved:        {card: auditStepApproved, level: auditLevelLifecycle},
-	eventApproved:            {status: historyApproved, card: auditApproved, level: auditLevelDecisions},
-	eventApprovedPartial:     {status: historyApproved, card: auditPartial, level: auditLevelDecisions},
-	eventDenied:              {status: historyDenied, card: auditDenied, level: auditLevelDecisions},
-	eventWithdrawn:           {status: historyWithdrawn, card: auditWithdrawn, level: auditLevelDecisions},
-	eventAcknowledged:        {status: historyAcknowledged, card: auditAcknowledged, level: auditLevelDecisions},
-	eventExpired:             {status: historyExpired, card: auditExpired, level: auditLevelDecisions},
-	eventApproveFailed:       {card: auditFailed, level: auditLevelLifecycle, failed: true},
-	eventLost:                {status: historyLost, card: auditFailed, level: auditLevelLifecycle, failed: true},
-	eventUndelivered:         {status: historyFailed, card: auditFailed, level: auditLevelLifecycle, failed: true},
-	eventClosedAfterTeardown: {status: historyClosed, card: auditNote, level: auditLevelLifecycle},
-	eventReconciled:          {status: historyClosed, card: auditNote, level: auditLevelDecisions},
-	eventDecisionRefused:     {card: auditRefused, level: auditLevelAll, failed: true, existingOnly: true},
-	eventMessageRelayed:      {card: auditMessage, level: auditLevelAll},
-	eventMessageDropped:      {card: auditRefused, level: auditLevelAll, failed: true},
-	eventTokenReminder:       {card: auditNote, level: auditLevelLifecycle},
-	eventTokenTrackingEnded:  {card: auditNote, level: auditLevelLifecycle},
-	eventTokenPostDeleted:    {card: auditNote, level: auditLevelLifecycle},
-	eventExerciseSeeded:      {status: historyPending, level: auditNever},
-	eventExerciseRemoved:     {status: historyClosed, level: auditNever},
-	eventMigrated:            {level: auditNever},
-	eventAuditExported:       {level: auditNever},
+	eventSubmitted:              {status: historyPending, card: auditSubmitted, level: auditLevelLifecycle},
+	eventSubmitFailed:           {status: historyFailed, card: auditFailed, level: auditLevelLifecycle, failed: true},
+	eventSubmitRefused:          {level: auditNever, failed: true},
+	eventStepApproved:           {card: auditStepApproved, level: auditLevelLifecycle},
+	eventApproved:               {status: historyApproved, card: auditApproved, level: auditLevelDecisions},
+	eventApprovedPartial:        {status: historyApproved, card: auditPartial, level: auditLevelDecisions},
+	eventDenied:                 {status: historyDenied, card: auditDenied, level: auditLevelDecisions},
+	eventWithdrawn:              {status: historyWithdrawn, card: auditWithdrawn, level: auditLevelDecisions},
+	eventAcknowledged:           {status: historyAcknowledged, card: auditAcknowledged, level: auditLevelDecisions},
+	eventExpired:                {status: historyExpired, card: auditExpired, level: auditLevelDecisions},
+	eventApproveFailed:          {card: auditFailed, level: auditLevelLifecycle, failed: true},
+	eventLost:                   {status: historyLost, card: auditFailed, level: auditLevelLifecycle, failed: true},
+	eventUndelivered:            {status: historyFailed, card: auditFailed, level: auditLevelLifecycle, failed: true},
+	eventClosedAfterTeardown:    {status: historyClosed, card: auditNote, level: auditLevelLifecycle},
+	eventReconciled:             {status: historyClosed, card: auditNote, level: auditLevelDecisions},
+	eventDecisionRefused:        {card: auditRefused, level: auditLevelAll, failed: true, existingOnly: true},
+	eventMessageRelayed:         {card: auditMessage, level: auditLevelAll},
+	eventMessageDropped:         {card: auditRefused, level: auditLevelAll, failed: true},
+	eventTokenReminder:          {card: auditNote, level: auditLevelLifecycle},
+	eventTokenTrackingEnded:     {card: auditNote, level: auditLevelLifecycle},
+	eventTokenPostDeleted:       {card: auditNote, level: auditLevelLifecycle},
+	eventExerciseSeeded:         {status: historyPending, level: auditNever},
+	eventExerciseRemoved:        {status: historyClosed, level: auditNever},
+	eventMigrated:               {level: auditNever},
+	eventAuditExported:          {level: auditNever},
+	eventAuditBotForensicViewed: {level: auditNever},
 }
 
 // auditEntry is one event as the code that saw it reports it.

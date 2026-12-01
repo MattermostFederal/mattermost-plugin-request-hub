@@ -62,7 +62,7 @@ func TestEveryAuditEventHasASpec(t *testing.T) {
 		eventApprovedPartial, eventDenied, eventWithdrawn, eventAcknowledged, eventExpired, eventApproveFailed, eventLost, eventUndelivered,
 		eventClosedAfterTeardown, eventDecisionRefused, eventMessageRelayed, eventMessageDropped,
 		eventTokenReminder, eventTokenTrackingEnded, eventTokenPostDeleted, eventExerciseSeeded,
-		eventExerciseRemoved, eventMigrated, eventAuditExported,
+		eventExerciseRemoved, eventMigrated, eventAuditExported, eventAuditBotForensicViewed,
 	} {
 		_, ok := auditEventSpecs[event]
 		require.True(t, ok, event)

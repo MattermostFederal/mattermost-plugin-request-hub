@@ -6,6 +6,7 @@ import {MemberPicker} from './MemberPicker';
 import {expect, test} from '../playwright/ct-coverage';
 
 const AUTOCOMPLETE = '**/plugins/com.mattermostfederal.mattermost-plugin-request-hub/api/v1/user_autocomplete**';
+const BOT_AUTOCOMPLETE = '**/plugins/com.mattermostfederal.mattermost-plugin-request-hub/api/v1/bot_autocomplete**';
 
 const users = [
     {id: 'u1', username: 'alice', first_name: 'Alice', last_name: 'Adams'},
@@ -13,9 +14,23 @@ const users = [
     {id: 'u3', username: 'alex'},
 ];
 
+const bots = [
+    {id: 'b1', username: 'alerts-bot', nickname: 'Alerts Bot'},
+    {id: 'b2', username: 'pager-bot'},
+];
+
 async function routeUsers(page: Page, body: unknown = users, status = 200) {
     const queries: URLSearchParams[] = [];
     await page.route(AUTOCOMPLETE, (route) => {
+        queries.push(new URL(route.request().url()).searchParams);
+        return route.fulfill({status, contentType: 'application/json', body: JSON.stringify(body)});
+    });
+    return queries;
+}
+
+async function routeBots(page: Page, body: unknown = bots, status = 200) {
+    const queries: URLSearchParams[] = [];
+    await page.route(BOT_AUTOCOMPLETE, (route) => {
         queries.push(new URL(route.request().url()).searchParams);
         return route.fulfill({status, contentType: 'application/json', body: JSON.stringify(body)});
     });
@@ -232,6 +247,40 @@ test.describe('MemberPicker', () => {
             await expect(page.getByText('@alice')).toBeVisible();
         });
 
+        test('closes the dropdown when the input blurs', async ({mount, page}) => {
+            await routeUsers(page);
+            await mount(<MemberPicker
+                teamId='team1'
+                value=''
+                onChange={() => undefined}
+                        />);
+            await input(page).fill('al');
+            await expect(page.getByText('@alice')).toBeVisible();
+            await input(page).evaluate((el: HTMLInputElement) => el.blur());
+            await expect(page.getByText('@alice')).toBeHidden();
+        });
+
+        test('botsOnly: Tab with an empty query closes suggestions and leaves the field', async ({mount, page}) => {
+            await routeBots(page);
+            await mount(
+                <div>
+                    <MemberPicker
+                        single={true}
+                        botsOnly={true}
+                        value=''
+                        onChange={() => undefined}
+                    />
+                    <input aria-label='next field'/>
+                </div>,
+            );
+            const picker = page.getByPlaceholder(PLACEHOLDER);
+            await picker.click();
+            await expect(page.getByText('@alerts-bot')).toBeVisible();
+            await picker.press('Tab');
+            await expect(page.getByText('@alerts-bot')).toBeHidden();
+            await expect(page.getByLabel('next field')).toBeFocused();
+        });
+
         test('falls back to initials when the avatar fails to load', async ({mount, page}) => {
             await routeUsers(page);
             await page.route('**/api/v4/users/*/image**', (route) => route.fulfill({status: 404, body: ''}));
@@ -444,6 +493,42 @@ test.describe('MemberPicker', () => {
                         />);
             await expect(pill(page, 'alice')).toBeVisible();
             await expect(pill(page, 'bob')).toBeHidden();
+        });
+
+        test('botsOnly: Tab after a pick keeps that bot and does not swap', async ({mount, page}) => {
+            await routeBots(page);
+            const changes: string[] = [];
+            await mount(<MemberPicker
+                single={true}
+                botsOnly={true}
+                value=''
+                onChange={(v) => changes.push(v)}
+                        />);
+            await input(page).click();
+            await expect(page.getByText('@alerts-bot')).toBeVisible();
+            await page.getByText('@alerts-bot').click();
+            await expect(pill(page, 'alerts-bot')).toBeVisible();
+            expect(changes).toEqual(['alerts-bot']);
+            await input(page).press('Tab');
+            await expect(pill(page, 'alerts-bot')).toBeVisible();
+            await expect(pill(page, 'pager-bot')).toBeHidden();
+            expect(changes).toEqual(['alerts-bot']);
+        });
+
+        test('botsOnly: Shift+Tab does not pick a highlighted bot', async ({mount, page}) => {
+            await routeBots(page);
+            const changes: string[] = [];
+            await mount(<MemberPicker
+                single={true}
+                botsOnly={true}
+                value=''
+                onChange={(v) => changes.push(v)}
+                        />);
+            await input(page).click();
+            await expect(page.getByText('@alerts-bot')).toBeVisible();
+            await input(page).press('Shift+Tab');
+            expect(changes).toEqual([]);
+            await expect(pill(page, 'alerts-bot')).toBeHidden();
         });
     });
 });

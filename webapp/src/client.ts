@@ -673,8 +673,95 @@ export type AuditExportFormat = 'csv' | 'json' | 'pdf';
 // histories by default, narrowed to one request or one kind when given, or
 // another type such as bot_inventory. It works only while direct export is
 // on.
-export function auditExportURL(format: AuditExportFormat, filter: {type?: string; request?: string; kind?: string} = {}): string {
-    return `/plugins/${manifest.id}/api/v1/audit/export${auditQuery({type: filter.type, format, request: filter.request, kind: filter.kind})}`;
+export type InventoryLayout = 'column' | 'row';
+
+export function auditExportURL(format: AuditExportFormat, filter: {
+    type?: string;
+    request?: string;
+    kind?: string;
+    layout?: InventoryLayout;
+    verbose?: boolean;
+    bot?: string;
+    since?: number;
+    until?: number;
+} = {}): string {
+    return `/plugins/${manifest.id}/api/v1/audit/export${auditQuery({
+        type: filter.type,
+        format,
+        request: filter.request,
+        kind: filter.kind,
+        layout: filter.layout,
+        verbose: filter.verbose ? '1' : undefined,
+        bot: filter.bot,
+        since: filter.since,
+        until: filter.until,
+    })}`;
+}
+
+export type BotForensicDriftSummary = {
+    ok: number;
+    undeclared: number;
+    missing_approved: number;
+    posts_in_undeclared: number;
+    needs_review: boolean;
+    review_reasons?: string[];
+    headline: string;
+};
+
+export type BotForensicLiveChannel = {
+    team_name?: string;
+    channel_name?: string;
+    channel_id: string;
+    channel_type?: string;
+    joined_at?: number;
+};
+
+export type BotForensicDriftRow = {
+    channel_name?: string;
+    team_name?: string;
+    channel_id: string;
+    in_approved: boolean;
+    in_live: boolean;
+    approved_role?: string;
+    status: string;
+    likely_cause?: string;
+    join_at?: number;
+    minutes_after_approval?: number;
+    posts_in_window: number;
+    evidence_note?: string;
+};
+
+export type BotForensicPost = {
+    id: string;
+    channel_id: string;
+    create_at: number;
+    type?: string;
+    message: string;
+    file_ids?: string[];
+};
+
+export type BotForensic = {
+    bot_id: string;
+    since: number;
+    until: number;
+    bot_status: string;
+    rh_managed: boolean;
+    post_count: number;
+    truncated?: boolean;
+    truncated_reason?: string;
+    bot?: {username?: string};
+    membership_live?: BotForensicLiveChannel[];
+    membership_drift?: BotForensicDriftRow[];
+    drift_summary?: BotForensicDriftSummary;
+    posts?: BotForensicPost[];
+    limitations?: string[];
+};
+
+// fetchBotForensic loads live bot activity for the Audit history detail
+// pane. System Admin + Allow direct audit export only; server records
+// requesthub_audit_bot_forensic_viewed (counts, not post bodies).
+export function fetchBotForensic(botId: string, since: number, until: number): Promise<BotForensic> {
+    return getAuditJSON(`/api/v1/audit/bot_forensic${auditQuery({bot: botId, since, until})}`);
 }
 
 export type AuditExportRequestPayload = {
@@ -686,6 +773,12 @@ export type AuditExportRequestPayload = {
     // bot is a bot's username, for bot_forensic.
     bot?: string;
     requester?: string;
+
+    // verbose adds recommended-extra Security columns on bot_inventory.
+    verbose?: boolean;
+
+    // layout: column = one bot per column (default); row = one bot per row.
+    layout?: InventoryLayout;
     since?: number;
     until?: number;
     reason: string;
