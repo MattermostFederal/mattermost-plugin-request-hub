@@ -33,6 +33,19 @@ export async function routeConfig(page: Page, overrides: Record<string, boolean>
     }));
 }
 
+// routePrefixes answers /prefixes with `prefixes`: one configured prefix by
+// default, which (with channel requests on) makes channel requests ready
+// for the sidebar override. Pass [] for an unconfigured plugin.
+export async function routePrefixes(
+    page: Page,
+    prefixes: Array<{prefix: string; description?: string}> = [{prefix: 'team-', description: 'Team channels'}],
+) {
+    await page.route(`${API}/prefixes`, (route) => route.fulfill({
+        contentType: 'application/json',
+        body: JSON.stringify(prefixes),
+    }));
+}
+
 // countConfigLoads counts /config bodies the page has parsed, in
 // window.__configLoads. Call it before mount.
 export async function countConfigLoads(page: Page) {

@@ -6,7 +6,7 @@ import type {HarnessRecord} from './DomInjectorHarness';
 import {OPEN_REQUEST_MODAL} from './store';
 
 import {expect, test} from '../playwright/ct-coverage';
-import {frame, harnessInstalled} from '../playwright/ct-helpers';
+import {API, configLoaded, frame, harnessInstalled, routeConfig, routePrefixes} from '../playwright/ct-helpers';
 
 const member = {entities: {users: {currentUserId: 'me', profiles: {me: {roles: 'system_user'}}}}};
 const admin = {entities: {users: {currentUserId: 'me', profiles: {me: {roles: 'system_user system_admin'}}}}};
@@ -41,7 +41,153 @@ async function recorded(page: Page): Promise<HarnessRecord> {
     return page.evaluate(() => ({actions: window.__harness!.actions, escapes: window.__harness!.escapes}));
 }
 
+// settled waits until the override has answered its first readiness check
+// (both /config and /prefixes) and scanned, so a test can assert that it
+// left the menu alone.
+async function settled(page: Page, prefixes: Promise<unknown>) {
+    await configLoaded(page);
+    await prefixes;
+    await frame(page);
+    await frame(page);
+}
+
 test.describe('channelCreationOverride', () => {
+    // Channel requests on with one prefix configured: the override is ready.
+    // Tests that need it not ready re-route after this; the later route wins.
+    test.beforeEach(async ({page}) => {
+        await routeConfig(page);
+        await routePrefixes(page);
+    });
+
+    test.describe('only while a channel request can be submitted', () => {
+        test('leaves the native item alone while channel requests are off', async ({mount, page}) => {
+            await routeConfig(page, {channel: false});
+            const prefixes = page.waitForResponse(`${API}/prefixes`);
+            await mount(<DomInjectorHarness
+                injector='channelCreation'
+                markup={menuWithNativeById}
+                state={member}
+                        />);
+            await harnessInstalled(page);
+            await settled(page, prefixes);
+            const item = page.locator('#createNewChannelMenuItem');
+            await expect(item).toHaveText('Create new channel');
+            await item.click();
+            expect(await recorded(page)).toEqual({actions: [], escapes: 0});
+        });
+
+        test('leaves the native item alone until a prefix is configured', async ({mount, page}) => {
+            await routePrefixes(page, []);
+            const prefixes = page.waitForResponse(`${API}/prefixes`);
+            await mount(<DomInjectorHarness
+                injector='channelCreation'
+                markup={menuWithNativeById}
+                state={member}
+                        />);
+            await harnessInstalled(page);
+            await settled(page, prefixes);
+            const item = page.locator('#createNewChannelMenuItem');
+            await expect(item).toHaveText('Create new channel');
+            await item.click();
+            expect(await recorded(page)).toEqual({actions: [], escapes: 0});
+        });
+
+        test('injects nothing into a menu without the native item until a prefix is configured', async ({mount, page}) => {
+            await routePrefixes(page, []);
+            const prefixes = page.waitForResponse(`${API}/prefixes`);
+            await mount(<DomInjectorHarness
+                injector='channelCreation'
+                markup={menuWithoutNative}
+                state={member}
+                        />);
+            await harnessInstalled(page);
+            await settled(page, prefixes);
+            await expect(page.locator('[data-mm-plugin-channel-requests-injected]')).toHaveCount(0);
+        });
+
+        test('leaves the native item alone when the prefix check fails', async ({mount, page}) => {
+            await page.route(`${API}/prefixes`, (route) => route.fulfill({status: 500, body: 'boom'}));
+            const prefixes = page.waitForResponse(`${API}/prefixes`);
+            await mount(<DomInjectorHarness
+                injector='channelCreation'
+                markup={menuWithNativeById}
+                state={member}
+                        />);
+            await harnessInstalled(page);
+            await settled(page, prefixes);
+            await expect(page.locator('#createNewChannelMenuItem')).toHaveText('Create new channel');
+        });
+
+        test('leaves the native item alone when the config check fails', async ({mount, page}) => {
+            // A prefix is configured, but /config fails. The readiness check
+            // must not fall back to "channel requests on".
+            await page.route(`${API}/config`, (route) => route.fulfill({status: 500, body: 'boom'}));
+            const config = page.waitForResponse(`${API}/config`);
+            const prefixes = page.waitForResponse(`${API}/prefixes`);
+            await mount(<DomInjectorHarness
+                injector='channelCreation'
+                markup={menuWithNativeById}
+                state={member}
+                        />);
+            await harnessInstalled(page);
+            await config;
+            await prefixes;
+            await frame(page);
+            await frame(page);
+            const item = page.locator('#createNewChannelMenuItem');
+            await expect(item).toHaveText('Create new channel');
+            await item.click();
+            expect(await recorded(page)).toEqual({actions: [], escapes: 0});
+        });
+
+        test('keeps a ready menu when a later check fails', async ({mount, page}) => {
+            await page.clock.install();
+            await mount(<DomInjectorHarness
+                injector='channelCreation'
+                markup={menuWithNativeById}
+                state={member}
+                        />);
+            await harnessInstalled(page);
+            const item = page.locator('#createNewChannelMenuItem');
+            await expect(item).toHaveText('Request new channel');
+
+            // /config starts failing. The re-check after the answer goes stale
+            // fails, so the previous answer (ready) stands.
+            await page.route(`${API}/config`, (route) => route.fulfill({status: 500, body: 'boom'}));
+            const failed = page.waitForResponse(`${API}/config`);
+            await page.clock.runFor(61_000);
+            await page.evaluate(() => window.__harness!.addMarkup('<p>menu re-rendered</p>'));
+            await page.clock.runFor(100);
+            await failed;
+            await page.clock.runFor(100);
+            await expect(item).toHaveText('Request new channel');
+            await item.click();
+            expect(await recorded(page)).toEqual({actions: [{type: OPEN_REQUEST_MODAL}], escapes: 1});
+        });
+
+        test('restores the native item when channel requests stop being ready', async ({mount, page}) => {
+            await page.clock.install();
+            await mount(<DomInjectorHarness
+                injector='channelCreation'
+                markup={menuWithNativeById}
+                state={member}
+                        />);
+            await harnessInstalled(page);
+            const item = page.locator('#createNewChannelMenuItem');
+            await expect(item).toHaveText('Request new channel');
+
+            // The admin clears the prefixes. The next "+" menu scan after the
+            // answer goes stale re-checks and puts the native item back.
+            await routePrefixes(page, []);
+            await page.clock.runFor(61_000);
+            await page.evaluate(() => window.__harness!.addMarkup('<p>menu re-rendered</p>'));
+            await page.clock.runFor(100);
+            await expect(item).toHaveText('Create new channel');
+            await item.click();
+            expect(await recorded(page)).toEqual({actions: [], escapes: 0});
+        });
+    });
+
     test.describe('with the native item', () => {
         test('relabels it by id and opens the request modal on click', async ({mount, page}) => {
             await mount(<DomInjectorHarness
