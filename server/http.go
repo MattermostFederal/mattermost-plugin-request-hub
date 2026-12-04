@@ -44,6 +44,9 @@ const (
 	routeBotDialog          = "/api/v1/bot_dialog"
 	routeApproveBot         = "/api/v1/approve_bot"
 	routeDenyBot            = "/api/v1/deny_bot"
+	// routeBotRequestIcon serves a pending bot avatar for approval-card ImageURL
+	// (GET /api/v1/bot_request_icon/<requestID>). Matched by prefix, not switch.
+	routeBotRequestIcon = "/api/v1/bot_request_icon"
 
 	routeIncomingWebhookDialog = "/api/v1/incoming_webhook_dialog"
 	routeOutgoingWebhookDialog = "/api/v1/outgoing_webhook_dialog"
@@ -127,7 +130,16 @@ func (p *Plugin) ServeHTTP(_ *plugin.Context, w http.ResponseWriter, r *http.Req
 	if p.serveMCPIfMatch(w, r) {
 		return
 	}
-	r.Body = http.MaxBytesReader(w, r.Body, maxRequestBodyBytes)
+	// Pending bot profile images are served by path prefix (request ID suffix).
+	if r.URL.Path == routeBotRequestIcon || strings.HasPrefix(r.URL.Path, routeBotRequestIcon+"/") {
+		p.handleBotRequestIcon(w, r)
+		return
+	}
+	bodyLimit := int64(maxRequestBodyBytes)
+	if r.URL.Path == routeSubmitBotWebapp {
+		bodyLimit = maxBotSubmitBodyBytes
+	}
+	r.Body = http.MaxBytesReader(w, r.Body, bodyLimit)
 
 	switch r.URL.Path {
 	case routeAuditExport:
@@ -1909,24 +1921,26 @@ func (p *Plugin) handleSubmitBotWebapp(w http.ResponseWriter, r *http.Request) {
 	}
 
 	var payload struct {
-		Username                   string `json:"username"`
-		DisplayName                string `json:"display_name"`
-		BotOwner                   string `json:"bot_owner"`
-		Purpose                    string `json:"purpose"`
-		ArchitectureURL            string `json:"architecture_url"`
-		IntegrationURL             string `json:"integration_endpoint"`
-		HostingEnv                 string `json:"hosting_env"`
-		HostingOtherDetail         string `json:"hosting_other_detail"`
-		HomeTeamID                 string `json:"home_team_id"`
-		HomeChannelID              string `json:"home_channel_id"`
-		RequestToken               bool   `json:"request_token"`
-		IncomingWebhookChannelID   string `json:"incoming_webhook_channel_id"`
-		IncomingWebhookDisplayName string `json:"incoming_webhook_display_name"`
-		OutgoingWebhookChannelID   string `json:"outgoing_webhook_channel_id"`
-		OutgoingWebhookDisplayName string `json:"outgoing_webhook_display_name"`
-		OutgoingWebhookCallbackURL string `json:"outgoing_webhook_callback_url"`
-		ComplianceAccepted         bool   `json:"compliance_accepted"`
-		ComplianceTextHash         string `json:"compliance_text_hash"`
+		Username                   string   `json:"username"`
+		DisplayName                string   `json:"display_name"`
+		BotOwner                   string   `json:"bot_owner"`
+		Purpose                    string   `json:"purpose"`
+		ArchitectureURL            string   `json:"architecture_url"`
+		IntegrationURL             string   `json:"integration_endpoint"`
+		HostingEnv                 string   `json:"hosting_env"`
+		HostingOtherDetail         string   `json:"hosting_other_detail"`
+		HomeTeamID                 string   `json:"home_team_id"`
+		HomeChannelID              string   `json:"home_channel_id"`
+		JoinChannelIDs             []string `json:"join_channel_ids"`
+		ProfileImage               string   `json:"profile_image"`
+		RequestToken               bool     `json:"request_token"`
+		IncomingWebhookChannelID   string   `json:"incoming_webhook_channel_id"`
+		IncomingWebhookDisplayName string   `json:"incoming_webhook_display_name"`
+		OutgoingWebhookChannelID   string   `json:"outgoing_webhook_channel_id"`
+		OutgoingWebhookDisplayName string   `json:"outgoing_webhook_display_name"`
+		OutgoingWebhookCallbackURL string   `json:"outgoing_webhook_callback_url"`
+		ComplianceAccepted         bool     `json:"compliance_accepted"`
+		ComplianceTextHash         string   `json:"compliance_text_hash"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&payload); err != nil {
 		http.Error(w, "invalid request body", http.StatusBadRequest)
@@ -1946,6 +1960,8 @@ func (p *Plugin) handleSubmitBotWebapp(w http.ResponseWriter, r *http.Request) {
 		HostingOtherDetail:         payload.HostingOtherDetail,
 		HomeTeamID:                 payload.HomeTeamID,
 		HomeChannelID:              payload.HomeChannelID,
+		JoinChannelIDs:             payload.JoinChannelIDs,
+		ProfileImage:               payload.ProfileImage,
 		RequestToken:               payload.RequestToken,
 		IncomingWebhookChannelID:   payload.IncomingWebhookChannelID,
 		IncomingWebhookDisplayName: payload.IncomingWebhookDisplayName,

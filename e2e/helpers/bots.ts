@@ -27,6 +27,7 @@ export type BotRequestBody = {
     hosting_other_detail?: string;
     home_team_id?: string;
     home_channel_id?: string;
+    join_channel_ids?: string[];
 };
 
 export type SubmitReply = {message?: string; error?: string};

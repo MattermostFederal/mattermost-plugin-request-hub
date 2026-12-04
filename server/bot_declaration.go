@@ -239,9 +239,9 @@ func (p *Plugin) requireBotHome(requester *model.User, teamID, channelID string)
 	return nil
 }
 
-// botHomeBlocker re-checks the home team and channel before an approval
-// step, as teamGuestApprovalBlocker does for a guest's channels. Requests
-// submitted before homes existed have none and skip it.
+// botHomeBlocker re-checks the home team, home channel, and extra join
+// channels before an approval step. Requests submitted before homes existed
+// have none and skip it.
 func (p *Plugin) botHomeBlocker(req *botRequest, requester *model.User) string {
 	if req.HomeTeamID == "" || req.HomeChannelID == "" {
 		return ""
@@ -253,14 +253,31 @@ func (p *Plugin) botHomeBlocker(req *botRequest, requester *model.User) string {
 	if msg := p.requesterTeamBlocker(req.HomeTeamID, requester); msg != "" {
 		return msg
 	}
-	channel, appErr := p.API.GetChannel(req.HomeChannelID)
-	if msg := p.channelBlocker(req.HomeChannelID, channel, appErr); msg != "" {
+	if msg := p.botChannelStillValid(req.HomeTeamID, req.HomeChannelID, requester); msg != "" {
 		return msg
 	}
-	if channel.TeamId != req.HomeTeamID {
+	for _, channelID := range req.JoinChannelIDs {
+		channelID = strings.TrimSpace(channelID)
+		if channelID == "" || channelID == req.HomeChannelID {
+			continue
+		}
+		if msg := p.botChannelStillValid(req.HomeTeamID, channelID, requester); msg != "" {
+			return msg
+		}
+	}
+	return ""
+}
+
+// botChannelStillValid checks one home/join channel is still usable for approve.
+func (p *Plugin) botChannelStillValid(homeTeamID, channelID string, requester *model.User) string {
+	channel, appErr := p.API.GetChannel(channelID)
+	if msg := p.channelBlocker(channelID, channel, appErr); msg != "" {
+		return msg
+	}
+	if channel.TeamId != homeTeamID {
 		return fmt.Sprintf("~%s is no longer in the bot's home team. Deny this request instead.", channel.Name)
 	}
-	return p.requesterChannelBlocker(req.HomeChannelID, requester)
+	return p.requesterChannelBlocker(channelID, requester)
 }
 
 // botIndexEntry links a bot Request Hub created to its request, and keeps

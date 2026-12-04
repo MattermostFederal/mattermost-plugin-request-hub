@@ -34,7 +34,7 @@ func declared(in botRequestInput) botRequestInput {
 func stubBotHome(api *plugintest.API) {
 	api.On("GetTeamMember", "team1", mock.Anything).Return(&model.TeamMember{TeamId: "team1"}, nil).Maybe()
 	api.On("GetChannel", testHomeChannelID).
-		Return(&model.Channel{Id: testHomeChannelID, Name: "builds", TeamId: "team1", Type: model.ChannelTypeOpen}, nil).Maybe()
+		Return(&model.Channel{Id: testHomeChannelID, Name: "builds", DisplayName: "Builds", TeamId: "team1", Type: model.ChannelTypeOpen}, nil).Maybe()
 	api.On("GetChannelMember", testHomeChannelID, mock.Anything).Return(&model.ChannelMember{}, nil).Maybe()
 	api.On("GetTeam", "team1").Return(&model.Team{Id: "team1", DisplayName: "Ops"}, nil).Maybe()
 }
@@ -142,15 +142,72 @@ func TestBotApprovalAttachment_ShowsTheDeclarationAndHome(t *testing.T) {
 	att := p.botApprovalAttachment(req, &model.User{Username: "reqer"})
 
 	for _, line := range []string{
-		"**Purpose:** Posts CI results",
 		"**Architecture link:** " + escapeMarkdown(testBotArchURL),
 		"**Integration endpoint:** " + escapeMarkdown(testBotIntegURL),
 		"**Mattermost role:** Regular user (member); never Team Admin or System Admin",
 		"**Script / service runs from:** CI/CD pipeline",
-		"**Home:** #builds (Team: Ops)",
 	} {
 		require.Contains(t, att.Text, line)
 	}
+	require.NotContains(t, att.Text, "**Home:**", "home belongs in Fields, not under Show more")
+	require.NotContains(t, att.Text, "**Purpose:**", "purpose belongs in Fields")
+
+	fieldByTitle := map[string]string{}
+	for _, f := range att.Fields {
+		v, _ := f.Value.(string)
+		fieldByTitle[f.Title] = v
+	}
+	require.Equal(t, "Ops", fieldByTitle["Home team"])
+	require.Equal(t, escapeMarkdown("Builds (builds)"), fieldByTitle["Home channel"])
+	require.Equal(t, "Posts CI results", fieldByTitle["Purpose"])
+}
+
+func TestBotHomeFields_EmptyAndFallback(t *testing.T) {
+	api := &plugintest.API{}
+	p := newTestPlugin(api)
+
+	require.Nil(t, p.botHomeFields(&botRequest{}))
+
+	api.On("GetChannel", "gone").Return(nil, testAppErr("missing"))
+	api.On("GetTeam", "team1").Return(&model.Team{Id: "team1", DisplayName: "Ops"}, nil)
+	fields := p.botHomeFields(&botRequest{HomeTeamID: "team1", HomeChannelID: "gone"})
+	require.Len(t, fields, 2)
+	require.Equal(t, "Home team", fields[0].Title)
+	require.Equal(t, "Ops", fields[0].Value)
+	require.Equal(t, "Home channel", fields[1].Title)
+	require.Equal(t, "gone", fields[1].Value)
+}
+
+func TestBotHomeFields_AlsoJoin(t *testing.T) {
+	api := &plugintest.API{}
+	stubBotHome(api)
+	api.On("GetChannel", "alerts").Return(&model.Channel{Id: "alerts", Name: "alerts", DisplayName: "Alerts", TeamId: "team1"}, nil)
+	p := newTestPlugin(api)
+
+	fields := p.botHomeFields(&botRequest{
+		HomeTeamID: "team1", HomeChannelID: testHomeChannelID, JoinChannelIDs: []string{"alerts", testHomeChannelID, "alerts"},
+	})
+	byTitle := map[string]string{}
+	for _, f := range fields {
+		v, _ := f.Value.(string)
+		byTitle[f.Title] = v
+	}
+	require.Equal(t, "Ops", byTitle["Home team"])
+	require.Equal(t, escapeMarkdown("Builds (builds)"), byTitle["Home channel"])
+	require.Equal(t, "• Alerts (~alerts)", byTitle["Also join"])
+}
+
+func TestNormalizeBotJoinChannels(t *testing.T) {
+	api := &plugintest.API{}
+	stubBotHome(api)
+	api.On("GetChannel", "alerts").Return(&model.Channel{Id: "alerts", Name: "alerts", TeamId: "team1", Type: model.ChannelTypeOpen}, nil).Maybe()
+	api.On("GetChannelMember", "alerts", "u_req").Return(&model.ChannelMember{}, nil).Maybe()
+	p := newTestPlugin(api)
+	requester := &model.User{Id: "u_req", Username: "reqer"}
+
+	got, err := p.normalizeBotJoinChannels(requester, "team1", testHomeChannelID, []string{testHomeChannelID, "alerts", "alerts", ""})
+	require.NoError(t, err)
+	require.Equal(t, []string{"alerts"}, got)
 }
 
 func TestBotRequestDialog_HasTheDeclarationAndHome(t *testing.T) {

@@ -157,10 +157,22 @@ func (p *Plugin) ensureRootApprovalChannel() *model.Channel {
 	if _, postErr := p.API.CreatePost(&model.Post{
 		UserId:    p.botUserID,
 		ChannelId: ch.Id,
-		Message: "This channel was created automatically by the Mattermost Request Hub plugin. " +
-			"It is the global approval channel for channel creation and Channel Admin requests. " +
-			"Team Admin and team creation requests go to mattermost-team-requests. " +
-			"Configure team-specific routing in System Console → Plugins → Mattermost Request Hub.",
+		Message: "### Mattermost Request Hub — Channel Requests\n\n" +
+			"This private channel was created by the **Mattermost Request Hub** plugin.\n\n" +
+			"**What lands here**\n" +
+			"• Channel creation requests (new channels in this workspace)\n" +
+			"• Channel Admin promotion requests\n\n" +
+			"**How to act**\n" +
+			"• Use **Approve** / **Deny** on each card\n" +
+			"• Reply in the request thread to ask the requester for more detail\n" +
+			"• Cards list every nominated member and Channel Admin up front\n\n" +
+			"**Related channels**\n" +
+			"• Team creation / Team Admin → `mattermost-team-requests`\n" +
+			"• Bot accounts → `mattermost-bot-requests`\n" +
+			"• Webhooks → `mattermost-webhook-requests`\n" +
+			"• Audit trail → `mattermost-audit-requests`\n\n" +
+			"Configure routing in **System Console → Plugins → Mattermost Request Hub**. " +
+			"Open the channel bookmark for the full admin guide.",
 	}); postErr != nil {
 		p.API.LogWarn("failed to post welcome message in root approval channel",
 			"channel_id", ch.Id, "error", postErr.Error())
@@ -334,10 +346,17 @@ func (p *Plugin) ensureNamedApprovalChannel(name, displayName, purpose string) *
 		UserId:    p.botUserID,
 		ChannelId: ch.Id,
 		Message: fmt.Sprintf(
-			"This channel was created automatically by the Mattermost Request Hub plugin. "+
-				"**%s** requests are posted here for System Admin review. "+
-				"Reply to any request thread to ask the requester for more information.",
-			displayName,
+			"### %s\n\n"+
+				"This private channel was created by the **Mattermost Request Hub** plugin.\n\n"+
+				"**What lands here**\n"+
+				"• %s tickets for System Admin (and security-pool) review\n\n"+
+				"**How to act**\n"+
+				"• Use **Approve** / **Deny** on each card (two-step types need security then system)\n"+
+				"• Reply in the request thread to ask the requester for more detail\n"+
+				"• Placement and nominated people stay visible on the card without opening Show more\n\n"+
+				"Open the channel bookmark for guides. Configure pools and toggles in "+
+				"**System Console → Plugins → Mattermost Request Hub**.",
+			displayName, displayName,
 		),
 	})
 
@@ -554,11 +573,17 @@ func (p *Plugin) addTeamApproversToChannel(teamID, channelID string) {
 // per-team approval channel so Team Admins know what it's for.
 func (p *Plugin) postChannelWelcomeMessage(ch *model.Channel, team *model.Team) {
 	msg := fmt.Sprintf(
-		"This channel was created automatically by the Mattermost Request Hub plugin. "+
-			"Channel creation and Channel Admin promotion requests for the **%s** team are posted here for review.\n\n"+
-			"Team Admins will receive new-request notifications and can use the **Approve** / **Deny** buttons. "+
-			"Reply to any request thread to ask the requester for more information.",
-		escapeMarkdown(team.DisplayName),
+		"### Mattermost Request Hub — %s\n\n"+
+			"This private channel was created by the **Mattermost Request Hub** plugin for the **%s** team.\n\n"+
+			"**What lands here**\n"+
+			"• Channel creation requests for this team\n"+
+			"• Channel Admin promotion requests for this team\n\n"+
+			"**How to act**\n"+
+			"• Team Admins and System Admins use **Approve** / **Deny** on each card\n"+
+			"• Reply in the request thread to ask the requester for more detail\n"+
+			"• Cards list every nominated member and Channel Admin up front\n\n"+
+			"Open the channel bookmark for the channel-request guide.",
+		escapeMarkdown(team.DisplayName), escapeMarkdown(team.DisplayName),
 	)
 	if _, appErr := p.API.CreatePost(&model.Post{
 		UserId:    p.botUserID,
@@ -680,6 +705,48 @@ func (p *Plugin) requestChannels() []*model.Channel {
 		out = append(out, ch)
 	}
 	return out
+}
+
+// reconcileManagedSidebarCategoriesLight re-places Request Hub channels into
+// the managed sidebar category for System Admins and two-step pool members.
+// Unlike the one-shot migration, it does not page every channel member — only
+// the known approver sets — so the 2m reconciler stays cheap.
+func (p *Plugin) reconcileManagedSidebarCategoriesLight() {
+	team, err := p.approvalTeam()
+	if err != nil || team == nil {
+		return
+	}
+	users := map[string]struct{}{}
+	for id := range p.systemAdminIDSet() {
+		if id != "" && id != p.botUserID {
+			users[id] = struct{}{}
+		}
+	}
+	for _, id := range p.listTwoStepApproverUserIDs() {
+		if id != "" && id != p.botUserID {
+			users[id] = struct{}{}
+		}
+	}
+	if len(users) == 0 {
+		return
+	}
+
+	names := []string{
+		p.getConfiguration().TeamChannelName(),
+		"mattermost-bot-requests",
+		"mattermost-webhook-requests",
+		"mattermost-team-requests",
+		"mattermost-audit-requests",
+	}
+	for _, name := range names {
+		ch, appErr := p.API.GetChannelByName(team.Id, name, false)
+		if appErr != nil || ch == nil || ch.TeamId == "" {
+			continue
+		}
+		for userID := range users {
+			p.addChannelToPermissionsCategory(userID, ch.TeamId, ch.Id)
+		}
+	}
 }
 
 // placeChannelMembersInManagedCategory walks channel members and ensures each

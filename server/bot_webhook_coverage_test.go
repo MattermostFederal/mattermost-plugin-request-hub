@@ -216,7 +216,12 @@ func TestBotApprovalAttachment_OwnerAndDefaultWebhookNames(t *testing.T) {
 		OutgoingWebhookCallbackURL: "https://example.com/hook",
 	}, &model.User{Username: "reqer"})
 
-	require.Contains(t, att.Text, "**Owner:** @owner")
+	fieldByTitle := map[string]string{}
+	for _, f := range att.Fields {
+		v, _ := f.Value.(string)
+		fieldByTitle[f.Title] = v
+	}
+	require.Equal(t, "@owner", fieldByTitle["Owner"])
 	require.Contains(t, att.Text, "**Incoming webhook:** incoming webhook → in-ch")
 	require.Contains(t, att.Text, "**Outgoing webhook:** outgoing webhook → out-ch")
 	require.Contains(t, att.Text, "**Webhook owner:** @ci-bot (bot owned by @owner)")

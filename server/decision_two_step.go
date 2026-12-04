@@ -218,6 +218,7 @@ func (p *Plugin) decideBotRequest(actingUserID, requestID, clickedPostID string,
 		if res, ok := p.claimRecord(key, rawReq, cards, "bot request"); !ok {
 			return res
 		}
+		p.deleteBotProfileImage(req.ID)
 		p.releasePending(pendingKindBot, req.RequesterID, req.ID)
 		outcome := fmt.Sprintf("❌ Denied by @%s for %s. Bot **@%s**.", actingUser.Username, requesterUsername(requester, req.RequesterID), req.Username)
 		p.decisionEvent(cards, eventDenied, fmt.Sprintf("@%s denied a bot request for @%s",
@@ -288,6 +289,11 @@ func (p *Plugin) decideBotRequest(actingUserID, requestID, clickedPostID string,
 		return result
 	}
 	p.releasePending(pendingKindBot, req.RequesterID, req.ID)
+	if req.HasProfileImage {
+		p.applyBotProfileImage(req.ID, bot.UserId)
+	} else {
+		p.deleteBotProfileImage(req.ID)
+	}
 	return p.fulfillBotRequest(req, bot, actingUser, requester, cards)
 }
 
@@ -323,14 +329,36 @@ func (p *Plugin) fulfillBotRequest(req *botRequest, bot *model.Bot, actingUser, 
 	var outgoingWebhookCreated bool
 	var partialErrors []string
 
-	// The bot joins its home channel even without a webhook, so it is
-	// visible where its requester said it belongs.
+	// The bot joins its home channel and any extra join channels even without
+	// a webhook, so it is visible where its requester said it belongs.
 	homeJoined := false
+	joinIDs := make([]string, 0, 1+len(req.JoinChannelIDs))
 	if req.HomeChannelID != "" {
-		if joinErr := p.addBotToChannel(bot.UserId, req.HomeChannelID); joinErr != nil {
-			partialErrors = append(partialErrors, fmt.Sprintf("adding the bot to its home channel failed: %s", joinErr.Error()))
-			p.API.LogError("failed to add bot to its home channel", "bot_user_id", bot.UserId, "channel_id", req.HomeChannelID, "error", joinErr.Error())
-		} else {
+		joinIDs = append(joinIDs, req.HomeChannelID)
+	}
+	seenJoin := map[string]bool{}
+	for _, id := range joinIDs {
+		seenJoin[id] = true
+	}
+	for _, id := range req.JoinChannelIDs {
+		id = strings.TrimSpace(id)
+		if id == "" || seenJoin[id] {
+			continue
+		}
+		seenJoin[id] = true
+		joinIDs = append(joinIDs, id)
+	}
+	for _, channelID := range joinIDs {
+		if joinErr := p.addBotToChannel(bot.UserId, channelID); joinErr != nil {
+			label := "channel"
+			if channelID == req.HomeChannelID {
+				label = "home channel"
+			}
+			partialErrors = append(partialErrors, fmt.Sprintf("adding the bot to its %s failed: %s", label, joinErr.Error()))
+			p.API.LogError("failed to add bot to a requested channel", "bot_user_id", bot.UserId, "channel_id", channelID, "error", joinErr.Error())
+			continue
+		}
+		if channelID == req.HomeChannelID {
 			homeJoined = true
 		}
 	}

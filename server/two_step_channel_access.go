@@ -47,6 +47,10 @@ func (p *Plugin) startTwoStepChannelReconciler() {
 		p.reconcileTwoStepApproverChannels()
 		p.evictStalePrimaryTeamAdminChannelMembers()
 		p.evictStalePerTeamApprovalChannelMembers()
+		// Light managed-category pass: known approver sets only (no
+		// GetUsersInChannel paging). Keeps RH channels in the sidebar
+		// category if a user cleared them without a heavy member walk.
+		p.reconcileManagedSidebarCategoriesLight()
 	}
 	// Immediate pass on every node at activation (Schedule waits for the first
 	// interval). Overlap with the cluster job and OnActivate sync is intentional:

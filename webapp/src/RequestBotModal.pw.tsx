@@ -63,6 +63,12 @@ test.describe('RequestBotModal', () => {
         await expect(page.getByRole('alert')).toHaveText('A bot username is required.');
     });
 
+    test('shows optional profile image upload', async ({mount, page}) => {
+        await mount(<StoreHarness pluginState={open}><RequestBotModal/></StoreHarness>);
+        await expect(page.getByLabel('Profile image (optional)')).toBeVisible();
+        await expect(page.getByText('PNG or JPEG, resized to fit under 512 KB')).toBeVisible();
+    });
+
     test('optional architecture confirm then requires integration URL', async ({mount, page}) => {
         await mount(<StoreHarness pluginState={open}><RequestBotModal/></StoreHarness>);
         await page.getByLabel('Bot username').fill('helper-bot');
