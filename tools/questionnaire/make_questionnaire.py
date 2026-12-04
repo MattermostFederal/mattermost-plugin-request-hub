@@ -28,7 +28,6 @@ from reportlab.pdfgen import canvas
 
 from layout import Layout
 
-ONE_WAY = ("One-way", "Interactive")
 # The hosting labels the plugin knows (validHostingEnvs in
 # server/bot_declaration.go): an answer that matches one keeps its code.
 HOSTING = ("CI/CD pipeline", "On-prem server / VM", "Cloud VM / Kubernetes",
@@ -37,9 +36,7 @@ HOSTING = ("CI/CD pipeline", "On-prem server / VM", "Cloud VM / Kubernetes",
 DOC = dict(
     title="Bot Request Questionnaire",
     subtitle="For bots, webhooks and slash commands that connect to Mattermost.",
-    intro=("Answer these questions so the people approving your request know what the bot "
-           "does, what it can reach and who looks after it. Details you entered in the Request "
-           "a Bot form are already filled in. Save the completed PDF and attach it to your request."),
+    intro="Request details are filled in from the bot form. Answer the questions, save and attach to your request.",
     footer="Bot Request Questionnaire  |  Attach the completed form to your bot request",
 )
 
@@ -54,50 +51,30 @@ DETAILS = [
     ("backup_owner", "Backup owner", "text", True),
     ("home_team", "Home team", "text", True),
     ("home_channel", "Home channel", "text", True),
-    ("mattermost_role", "Mattermost role", "text", False),
-    ("integration_type", "Requested", "text", False),
+    ("mattermost_role", "Mattermost role", "text", True),
+    ("integration_type", "Requested", "text", True),
     ("purpose", "Purpose", "multi", False),
 ]
 
-# (number, title, [(number, question, kind, field name, required)])
-SECTIONS = [
-    ("1", "What the bot does", [
-        ("1.1", "Does the bot only post messages (one-way), or does it also respond to people (interactive)?",
-         ONE_WAY, "interaction", True),
-        ("1.2", "Besides its home channel, which teams, channels or direct messages will it post in, "
-         "and roughly how often?", "multi", "channels", True),
-        ("1.3", "If it is interactive, what can people ask it to do? Mention anything that changes or deletes data.",
-         "multi", "actions", False),
-    ]),
-    ("2", "Where it runs and what it connects to", [
-        ("2.1", "Where does the script or service that drives the bot run?", HOSTING, "hosting", True),
-        ("2.2", "What is the URL of the integration that drives the bot (https)?",
-         "text", "integration_endpoint", True),
-        ("2.3", "Link to an architecture or design review, if there is one.",
-         "text", "architecture_link", False),
-        ("2.4", "Which other systems outside Mattermost does it connect to, and does data flow in, out or both?",
-         "multi", "external_systems", True),
-        ("2.5", "What information will the bot post or read? Note anything sensitive, such as personal, "
-         "confidential or regulated data.", "multi", "data", True),
-    ]),
-    ("3", "Looking after it", [
-        ("3.1", "Where is the bot's token or webhook URL stored, and who can see it?",
-         "multi", "credentials", True),
-        ("3.2", "If the bot misbehaves, who should people contact, and how is it switched off?",
-         "multi", "support", True),
-        ("3.3", "When should it be reviewed again or retired? Give a date or an event.",
-         "text", "review_or_end", True),
-    ]),
+# (number, question, kind, field name, required)
+QUESTIONS = [
+    ("1", "Where does the script or service that drives the bot run?", HOSTING, "hosting", True),
+    ("2", "What is the URL of the integration that drives the bot (https)?",
+     "text", "integration_endpoint", True),
+    ("3", "What data will it post or read, and what outside systems does it connect to?",
+     "multi", "data", True),
+    ("4", "Link to an architecture or design review, if there is one.",
+     "text", "architecture_link", False),
 ]
+
 
 def build(c, total):
     L = Layout(c, total, DOC)
     L.section_header("", "Request details")
     L.grid(DETAILS)
-    for num, title, qs in SECTIONS:
-        L.section_header(num, title)
-        for qnum, text, kind, name, required in qs:
-            L.question(qnum, text, kind, name=name, required=required, tooltip=text)
+    L.section_header("", "Questions")
+    for qnum, text, kind, name, required in QUESTIONS:
+        L.question(qnum, text, kind, name=name, required=required, tooltip=text)
     L.footer()
     return L.page
 

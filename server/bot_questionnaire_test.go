@@ -56,8 +56,7 @@ func TestBuiltinTemplate_ReadsItsOwnSchema(t *testing.T) {
 	require.Equal(t, sha256Hex(defaultQuestionnairePDF), tmpl.SHA256)
 
 	require.Equal(t, []string{
-		"interaction", "channels", "actions", "hosting", "integration_endpoint", "architecture_link",
-		"external_systems", "data", "credentials", "support", "review_or_end",
+		"hosting", "integration_endpoint", "data", "architecture_link",
 	}, fieldNames(tmpl.questions()), "questions in page order; the reserved fields are prefilled, not asked")
 	byName := map[string]templateField{}
 	for _, f := range tmpl.Fields {
@@ -73,12 +72,9 @@ func TestBuiltinTemplate_ReadsItsOwnSchema(t *testing.T) {
 		require.Contains(t, byName, f, "the built-in template prefills every reserved field")
 	}
 	require.True(t, byName["data"].Required)
-	require.False(t, byName["actions"].Required)
 	require.True(t, byName["hosting"].Required)
-	require.Equal(t, fieldKindChoice, byName["interaction"].Kind)
-	require.Equal(t, []string{"One-way", "Interactive"}, byName["interaction"].Options)
 	require.Equal(t, fieldKindMulti, byName["data"].Kind)
-	require.Contains(t, byName["data"].Label, "What information will the bot post or read?")
+	require.Contains(t, byName["data"].Label, "What data will it post or read")
 	require.Equal(t, "prefill", byName[qfBotUsername].role())
 }
 
@@ -159,14 +155,14 @@ func TestParseQuestionnaire_Complete(t *testing.T) {
 	require.Equal(t, "https://ci.example/hooks/mm", endpoint.Value)
 	require.Contains(t, endpoint.Label, "URL of the integration")
 	data, _ := q.value("data")
-	require.Equal(t, "Build status only.\nSecond line.", data.Value)
-	interaction, _ := q.value("interaction")
-	require.Equal(t, "Interactive", interaction.Value)
+	require.Equal(t, "Build status only.\nSecond line.\n@channel never; see [docs](https://evil.example) **bold**", data.Value)
+	hosting, _ := q.value(qfHosting)
+	require.Equal(t, "Cloud VM / Kubernetes", hosting.Value)
 	_, kept := q.value(qfBotUsername)
 	require.False(t, kept, "locked prefill fields are on the request already")
 	answered, total := q.answered()
-	require.Equal(t, 11, total)
-	require.Equal(t, 11, answered)
+	require.Equal(t, 4, total)
+	require.Equal(t, 4, answered)
 }
 
 func TestParseQuestionnaire_EncryptedWithoutAnOpenPassword(t *testing.T) {
@@ -181,8 +177,8 @@ func TestParseQuestionnaire_OptionalMayBeBlank(t *testing.T) {
 	q, err := parseQuestionnaire(questionnaireFixture(t, "optional_blank.pdf"), builtinTemplate(t))
 	require.NoError(t, err)
 	answered, total := q.answered()
-	require.Equal(t, 10, answered)
-	require.Equal(t, 11, total)
+	require.Equal(t, 3, answered)
+	require.Equal(t, 4, total)
 }
 
 func TestParseQuestionnaire_CustomTemplate(t *testing.T) {
@@ -241,10 +237,9 @@ func TestParseQuestionnaire_Refusals(t *testing.T) {
 	_, err := parseQuestionnaire(questionnaireFixture(t, "missing.pdf"), tmpl)
 	var qe *questionnaireError
 	require.ErrorAs(t, err, &qe)
-	require.Len(t, qe.Missing, 3)
+	require.Len(t, qe.Missing, 2)
 	require.Contains(t, qe.Missing[0], "URL of the integration")
-	require.Contains(t, qe.Missing[1], "What information will the bot post or read?")
-	require.Contains(t, qe.Missing[2], "If the bot misbehaves")
+	require.Contains(t, qe.Missing[1], "What data will it post or read")
 }
 
 func TestWithPDFTimeout_RecoversAndTimesOut(t *testing.T) {
@@ -416,8 +411,8 @@ func TestHandleBotQuestionnaireUpload(t *testing.T) {
 	out := uploadQuestionnaire(p, questionnaireFixture(t, "complete.pdf"))
 	require.Nil(t, out["error"])
 	require.True(t, model.IsValidId(out["id"].(string)))
-	require.EqualValues(t, 11, out["answered"])
-	require.EqualValues(t, 11, out["total"])
+	require.EqualValues(t, 4, out["answered"])
+	require.EqualValues(t, 4, out["total"])
 	var st questionnaireStage
 	require.NoError(t, json.Unmarshal(staged, &st))
 	require.Equal(t, "u_req", st.UserID)
@@ -427,7 +422,7 @@ func TestHandleBotQuestionnaireUpload(t *testing.T) {
 
 	out = uploadQuestionnaire(p, questionnaireFixture(t, "missing.pdf"))
 	require.Contains(t, out["error"], "Answer these")
-	require.Len(t, out["missing"], 3)
+	require.Len(t, out["missing"], 2)
 
 	// Bigger than the questionnaire limit.
 	out = uploadQuestionnaire(p, append([]byte("%PDF-1.7\n"), make([]byte, maxQuestionnaireBytes+10)...))
@@ -785,10 +780,10 @@ func TestSubmitBotRequest_Questionnaire(t *testing.T) {
 		require.Equal(t, "reply-1", a.final.QuestionnairePostID)
 		require.NotNil(t, a.reply)
 		require.Equal(t, []string{"file-1"}, []string(a.reply.FileIds))
-		require.Contains(t, a.reply.Message, "Bot Request Questionnaire, 11/11 answered")
+		require.Contains(t, a.reply.Message, "Bot Request Questionnaire, 4/4 answered")
 		require.NotNil(t, a.card)
 		text := a.card.Attachments()[0].Text
-		require.Contains(t, text, "**Questionnaire:** Bot Request Questionnaire, 11/11 answered")
+		require.Contains(t, text, "**Questionnaire:** Bot Request Questionnaire, 4/4 answered")
 		require.Contains(t, text, "**Backup owner:** @backup")
 		require.Contains(t, text, "**Integration endpoint:** "+escapeMarkdown("https://ci.example/hooks/mm"))
 		require.Contains(t, text, "**Script / service runs from:** Cloud VM / Kubernetes")
@@ -803,8 +798,8 @@ func TestSubmitBotRequest_Questionnaire(t *testing.T) {
 		require.Equal(t, q.PDFSHA256, submitted.Detail["questionnaire_pdf_sha256"])
 		require.Equal(t, q.TemplateSHA256, submitted.Detail["questionnaire_template_sha256"])
 		require.Equal(t, q.Fingerprint, submitted.Detail["questionnaire_template_fingerprint"])
-		require.Equal(t, 11, submitted.Detail["questionnaire_answered"])
-		require.Contains(t, submitted.Note, "attached the bot questionnaire (Bot Request Questionnaire, 11/11 answered, sha256 "+q.PDFSHA256[:8]+")")
+		require.Equal(t, 4, submitted.Detail["questionnaire_answered"])
+		require.Contains(t, submitted.Note, "attached the bot questionnaire (Bot Request Questionnaire, 4/4 answered, sha256 "+q.PDFSHA256[:8]+")")
 
 		att := find(*a.events, eventQuestionnaireAttached)
 		require.NotNil(t, att, "the attach step is in the request's history")
@@ -851,8 +846,8 @@ func TestExerciseQuestionnaire_AnswersTheActiveTemplate(t *testing.T) {
 	q := p.exerciseQuestionnaire()
 	require.NotNil(t, q)
 	require.Empty(t, q.missing())
-	interaction, _ := q.value("interaction")
-	require.Equal(t, "One-way", interaction.Value)
+	data, _ := q.value("data")
+	require.Contains(t, data.Value, "Build status only")
 	require.Equal(t, sha256Hex(defaultQuestionnairePDF), q.TemplateSHA256)
 }
 

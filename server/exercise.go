@@ -925,9 +925,7 @@ func (p *Plugin) exerciseQuestionnaire() *questionnaireAnswers {
 	known := map[string]string{
 		qfHosting:             hostingEnvLabel(hostingCICD),
 		qfIntegrationEndpoint: "https://exercise.example/hooks/mm",
-		"interaction":         "One-way",
-		"data":                "Build status only. Nothing sensitive.",
-		"external_systems":    "None. Posts stay in this Mattermost instance.",
+		"data":                "Build status only. Nothing sensitive. Connects to no other system.",
 	}
 	q := &questionnaireAnswers{Template: tmpl.Name, TemplateSHA256: tmpl.SHA256, Fingerprint: tmpl.Fingerprint, Answers: []questionnaireAnswer{}}
 	for _, f := range tmpl.questions() {

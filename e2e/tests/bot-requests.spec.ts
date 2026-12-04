@@ -508,7 +508,7 @@ test.describe('bot questionnaire', () => {
 
             expect((await upload(hub, requester.username, 'flattened.pdf')).error).toContain('no fillable fields');
             const missing = await upload(hub, requester.username, 'missing.pdf');
-            expect(missing.missing).toHaveLength(3);
+            expect(missing.missing).toHaveLength(2);
             expect(missing.missing?.[0]).toBe('What is the URL of the integration that drives the bot (https)?');
             expect((await upload(hub, requester.username, 'reworded.pdf')).error).toContain('changed since this copy was downloaded');
         });
@@ -518,26 +518,26 @@ test.describe('bot questionnaire', () => {
         const requester = await hub.createUser();
         await hub.withPluginConfig(REQUIRED, async () => {
             const staged = await upload(hub, requester.username, 'any_bot.pdf');
-            expect(staged).toMatchObject({answered: 11, total: 11});
+            expect(staged).toMatchObject({answered: 4, total: 4});
             expect(staged.error).toBeUndefined();
 
             const username = botName();
             const s = await submitOK(hub, requester, {username, questionnaire_id: staged.id});
             const text = attachmentOf(s.card)?.text ?? '';
-            expect(text).toContain('**Questionnaire:** Bot Request Questionnaire, 11/11 answered');
+            expect(text).toContain('**Questionnaire:** Bot Request Questionnaire, 4/4 answered');
             expect(text).toContain(`**Backup owner:** @${ADMIN}`);
             expect(text).toContain('**Integration endpoint:** https:\u200b//ci\\.example/hooks/mm');
             expect(text).toContain('**Script / service runs from:** Cloud VM / Kubernetes');
             expect(text).toContain('**Transit security:** ');
 
             const stored = await hub.kv<{questionnaire?: Answers; questionnaire_file_id?: string}>(`bot_request_${s.requestId}`);
-            expect(answer(stored?.questionnaire, 'data')).toBe('Build status only.\nSecond line.');
+            expect(answer(stored?.questionnaire, 'data')).toBe('Build status only.\nSecond line.\n@channel never; see [docs](https://evil.example) **bold**');
             expect(stored?.questionnaire?.pdf_sha256).toMatch(/^[0-9a-f]{64}$/);
             expect(stored?.questionnaire_file_id).toBeTruthy();
 
             const thread = await (await hub.client(ADMIN)).getPostThread(s.card.id);
             const reply = Object.values(thread.posts).find((p) => p.root_id === s.card.id && p.message.includes('Bot Request Questionnaire'));
-            expect(reply?.message).toContain('11/11 answered');
+            expect(reply?.message).toContain('4/4 answered');
             expect(reply?.message).toContain(stored?.questionnaire?.pdf_sha256);
             expect(reply?.file_ids).toEqual([stored?.questionnaire_file_id]);
 

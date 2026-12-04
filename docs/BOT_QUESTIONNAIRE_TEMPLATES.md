@@ -93,7 +93,7 @@ All answers together are limited to 64 KB.
 
 ## Approval card fields
 
-Approvers see every answer in the approval thread. The approval card shows only the answers named in **Bot questionnaire card fields**, at most 6, by field name. Pick the screening questions approvers decide on (for the built-in template: `data, external_systems`; the endpoint, hosting and architecture link are already on the card), and give the customer that list along with the PDF. A name the template doesn't have is ignored, with a warning in the setting.
+Approvers see every answer in the approval thread. The approval card shows only the answers named in **Bot questionnaire card fields**, at most 6, by field name. Pick the screening questions approvers decide on (for the built-in template: `data`; the endpoint, hosting and architecture link are already on the card), and give the customer that list along with the PDF. A name the template doesn't have is ignored, with a warning in the setting.
 
 ## Check the template before handing it over
 

@@ -20,7 +20,9 @@ CW = W - 2 * M
 TOP = H - 50
 BOTTOM = 60
 
-ANSWER_H = 56
+ANSWER_H = 48
+GRID_FIELD_H = 20
+GRID_MULTI_H = 36
 
 
 class Layout:
@@ -35,21 +37,21 @@ class Layout:
     # ---- page furniture ----
     def first_page(self):
         c = self.c
-        band = 128
+        band = 92
         c.setFillColor(NAVY)
         c.rect(0, H - band, W, band, stroke=0, fill=1)
         c.setFillColor(ACCENT)
         c.rect(0, H - band - 4, W, 4, stroke=0, fill=1)
         c.setFillColor(HexColor("#AFC3EE"))
         c.setFont("Helvetica-Bold", 9)
-        c.drawString(M, H - 42, "MATTERMOST  |  REQUEST HUB")
+        c.drawString(M, H - 26, "MATTERMOST  |  REQUEST HUB")
         c.setFillColor(white)
         c.setFont("Helvetica-Bold", 24)
-        c.drawString(M, H - 72, self.doc["title"])
+        c.drawString(M, H - 52, self.doc["title"])
         c.setFont("Helvetica", 10)
         c.setFillColor(HexColor("#DDE5F5"))
-        c.drawString(M, H - 92, self.doc["subtitle"])
-        self.y = H - band - 24
+        c.drawString(M, H - 70, self.doc["subtitle"])
+        self.y = H - band - 20
         self.para(self.doc["intro"], "Helvetica", 9.5, MUTED, CW, 13)
         self.y -= 6
 
@@ -105,7 +107,7 @@ class Layout:
     def section_header(self, num, title, note=None):
         need = 34 + (16 if note else 0) + ANSWER_H + 40  # keep header with first item
         self.ensure(need)
-        self.y -= 14
+        self.y -= 10
         c = self.c
         # number badge
         tx = M
@@ -142,8 +144,8 @@ class Layout:
         pad = 12
         gap = 14
         def row_h(r):
-            return 12 + (48 if any(f[2] == "multi" for f in r) else 22) + 8
-        total = sum(row_h(r) for r in rows) + pad * 2 - 8
+            return 12 + (GRID_MULTI_H if any(f[2] == "multi" for f in r) else GRID_FIELD_H) + 6
+        total = sum(row_h(r) for r in rows) + pad * 2 - 6
         self.ensure(total)
         c = self.c
         c.setFillColor(CARD)
@@ -159,7 +161,7 @@ class Layout:
                 c.setFont("Helvetica-Bold", 8.5)
                 c.setFillColor(MUTED)
                 c.drawString(x, yy - 9, label.upper())
-                fh = 48 if kind == "multi" else 22
+                fh = GRID_MULTI_H if kind == "multi" else GRID_FIELD_H
                 self.field(name, x, yy - 12 - fh, colw, fh, kind, label, bool(rest and rest[0]))
             yy -= rh
         self.y -= total + 6

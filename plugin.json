@@ -102,7 +102,7 @@
                 "key": "BotQuestionnaireCardFields",
                 "display_name": "Bot questionnaire card fields",
                 "type": "text",
-                "default": "data, external_systems",
+                "default": "data",
                 "help_text": "Field names from the questionnaire template whose answers are shown on the approval card and in the security spreadsheet export, separated by commas (at most 6). Every answer is always posted in the approval thread."
             },
             {

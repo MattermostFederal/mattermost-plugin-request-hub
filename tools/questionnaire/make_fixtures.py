@@ -16,22 +16,15 @@ from reportlab.pdfgen import canvas
 TEMPLATE, OUT = sys.argv[1], sys.argv[2]
 os.makedirs(OUT, exist_ok=True)
 
-QUESTIONS = ["channels", "actions", "data", "external_systems",
-             "credentials", "support", "review_or_end"]
-
 
 def complete():
-    v = {q: f"Answer to {q}." for q in QUESTIONS}
-    v.update({
-        "interaction": "Interactive",
-        "data": "Build status only.\nSecond line.",
-        "external_systems": "@channel never; see [docs](https://evil.example) **bold**",
+    return {
+        "data": "Build status only.\nSecond line.\n@channel never; see [docs](https://evil.example) **bold**",
         "bot_username": "svcbot",
         "hosting": "Cloud VM / Kubernetes",
         "integration_endpoint": "https://ci.example/hooks/mm",
         "architecture_link": "https://docs.example/arch",
-    })
-    return v
+    }
 
 
 def write(name, values, mutate=None, src=TEMPLATE):
@@ -51,11 +44,11 @@ optional["architecture_link"] = ""
 write("optional_blank.pdf", optional)
 
 missing = complete()
-missing.update({"integration_endpoint": "", "data": "", "support": ""})
+missing.update({"integration_endpoint": "", "data": ""})
 write("missing.pdf", missing)
 
 long_answer = complete()
-long_answer["channels"] = "x" * 4001
+long_answer["data"] = "x" * 4001
 write("long_answer.pdf", long_answer)
 
 # For end-to-end tests, which pick a fresh bot username each run.

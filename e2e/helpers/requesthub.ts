@@ -40,7 +40,7 @@ export const DEFAULT_PLUGIN_CONFIG: PluginConfig = {
     approvalteam: TEAM,
     // Specs submit bots over REST; the questionnaire spec turns it on.
     botquestionnairerequired: false,
-    botquestionnairecardfields: 'data, external_systems',
+    botquestionnairecardfields: 'data',
     channelnameprefixes: 'team-|Team channels|32\nproj-|Project channels|32',
 };
 
