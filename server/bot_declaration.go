@@ -32,11 +32,7 @@ const (
 	hostingExternalSaaS = "external_saas"
 	hostingOther        = "other"
 
-	fieldBotPurpose            = "bot_purpose"
-	fieldBotArchitectureURL    = "bot_architecture_url"
-	fieldBotIntegrationURL     = "bot_integration_endpoint"
-	fieldBotHostingEnv         = "bot_hosting_env"
-	fieldBotHostingOtherDetail = "bot_hosting_other_detail"
+	fieldBotPurpose = "bot_purpose"
 
 	maxBotPurposeLen      = 500
 	maxBotURLLen          = 500
@@ -104,26 +100,15 @@ func mmPrivilegeLabel(code string) string {
 
 // botDeclaration is what the requester declares about the bot.
 type botDeclaration struct {
-	Purpose            string
-	ArchitectureURL    string // optional https architecture / design review link
-	IntegrationURL     string // required https integration endpoint
-	PrivilegeLevel     string // always user_equivalent on new requests
-	MMPrivilege        string // always member_user_only on new requests
-	DataIngestion      string // policy note, not a form field
-	HostingEnv         string
-	HostingOtherDetail string
+	Purpose        string
+	PrivilegeLevel string // always user_equivalent on new requests
+	MMPrivilege    string // always member_user_only on new requests
+	DataIngestion  string // policy note, not a form field
 }
 
 func (d botDeclaration) normalize() botDeclaration {
 	out := d
 	out.Purpose = strings.TrimSpace(d.Purpose)
-	out.ArchitectureURL = strings.TrimSpace(d.ArchitectureURL)
-	out.IntegrationURL = strings.TrimSpace(d.IntegrationURL)
-	out.HostingEnv = strings.TrimSpace(d.HostingEnv)
-	out.HostingOtherDetail = strings.TrimSpace(d.HostingOtherDetail)
-	if out.HostingEnv != hostingOther {
-		out.HostingOtherDetail = ""
-	}
 	out.PrivilegeLevel = privilegeUserEquivalent
 	out.MMPrivilege = mmPrivilegeMemberUserOnly
 	out.DataIngestion = defaultChannelAccessNote
@@ -138,28 +123,6 @@ func checkBotDeclaration(_ *configuration, in botDeclaration) (botDeclaration, e
 	}
 	if err := checkTextLen("Purpose", out.Purpose, maxBotPurposeLen); err != nil {
 		return out, err
-	}
-	if out.ArchitectureURL != "" {
-		if err := checkSecureHTTPSURL("Architecture link", out.ArchitectureURL, maxBotURLLen); err != nil {
-			return out, err
-		}
-	}
-	if out.IntegrationURL == "" {
-		return out, errors.New("An integration endpoint is required (https URL).")
-	}
-	if err := checkSecureHTTPSURL("Integration endpoint", out.IntegrationURL, maxBotURLLen); err != nil {
-		return out, err
-	}
-	if _, ok := validHostingEnvs[out.HostingEnv]; !ok {
-		return out, errors.New("Pick where the integration script or service runs (CI/CD, on-prem, cloud, workstation, SaaS, or other).")
-	}
-	if out.HostingEnv == hostingOther {
-		if out.HostingOtherDetail == "" {
-			return out, errors.New("Specify where the script or service runs when Hosting is Other.")
-		}
-		if err := checkTextLen("Hosting detail", out.HostingOtherDetail, maxBotHostingOtherLen); err != nil {
-			return out, err
-		}
 	}
 	return out, nil
 }
@@ -267,12 +230,15 @@ func (p *Plugin) botHomeBlocker(req *botRequest, requester *model.User) string {
 // what was declared for it, so the bot can be listed and traced by its user
 // ID even after the request's history is gone.
 type botIndexEntry struct {
-	BotUserID          string `json:"bot_user_id"`
-	RequestID          string `json:"request_id"`
-	Username           string `json:"username"`
-	DisplayName        string `json:"display_name,omitempty"`
-	RequesterID        string `json:"requester_id"`
-	OwnerUserID        string `json:"owner_user_id,omitempty"`
+	BotUserID   string `json:"bot_user_id"`
+	RequestID   string `json:"request_id"`
+	Username    string `json:"username"`
+	DisplayName string `json:"display_name,omitempty"`
+	RequesterID string `json:"requester_id"`
+	OwnerUserID string `json:"owner_user_id,omitempty"`
+	// BackupOwnerUserID is the backup owner named on the request; empty
+	// for bots requested before there was one.
+	BackupOwnerUserID  string `json:"backup_owner_user_id,omitempty"`
 	CreatedAt          int64  `json:"created_at"`
 	RequestedAt        int64  `json:"requested_at,omitempty"`
 	ApprovedBy         string `json:"approved_by,omitempty"`
@@ -291,6 +257,11 @@ type botIndexEntry struct {
 	HasIncomingWebhook bool           `json:"has_incoming_webhook,omitempty"`
 	HasOutgoingWebhook bool           `json:"has_outgoing_webhook,omitempty"`
 	Compliance         *botCompliance `json:"compliance,omitempty"`
+	// Questionnaire is the bot questionnaire's answers and
+	// QuestionnaireFileID the PDF posted with them; empty when none was
+	// attached.
+	Questionnaire       *questionnaireAnswers `json:"questionnaire,omitempty"`
+	QuestionnaireFileID string                `json:"questionnaire_file_id,omitempty"`
 	// RetiredAt marks a bot retired by a transfer/retire ticket without
 	// dropping the index, so transfer pickers skip it. We keep the row
 	// (rather than deleting the key) so the inventory still shows a retired
@@ -400,16 +371,18 @@ func (p *Plugin) writeBotIndex(req *botRequest, bot *model.Bot, approverID strin
 	}
 	entry := botIndexEntry{
 		BotUserID: bot.UserId, RequestID: req.ID, Username: bot.Username, DisplayName: req.DisplayName,
-		RequesterID: req.RequesterID, OwnerUserID: ownerID,
+		RequesterID: req.RequesterID, OwnerUserID: ownerID, BackupOwnerUserID: req.BackupOwnerUserID,
 		CreatedAt: model.GetMillis(), RequestedAt: req.CreatedAt, ApprovedBy: approverID,
 		Purpose: req.Purpose, PrivilegeLevel: req.PrivilegeLevel, DataIngestion: req.DataIngestion,
 		HostingEnv: req.HostingEnv, HostingOtherDetail: req.HostingOtherDetail,
 		ArchitectureURL: req.ArchitectureURL, IntegrationURL: req.IntegrationURL,
 		HomeTeamID: req.HomeTeamID, HomeChannelID: req.HomeChannelID,
-		HasToken:           hasToken,
-		HasIncomingWebhook: hasIncoming,
-		HasOutgoingWebhook: hasOutgoing,
-		Compliance:         req.Compliance,
+		HasToken:            hasToken,
+		HasIncomingWebhook:  hasIncoming,
+		HasOutgoingWebhook:  hasOutgoing,
+		Compliance:          req.Compliance,
+		Questionnaire:       req.Questionnaire,
+		QuestionnaireFileID: req.QuestionnaireFileID,
 	}
 	if err := p.saveBotIndexEntry(entry); err != nil {
 		p.API.LogError("failed to write bot index entry", "bot_user_id", bot.UserId, "request_id", req.ID, "error", err.Error())

@@ -45,8 +45,7 @@ test('an approved bot token expires after the configured lifetime', async ({hub}
             compliance_accepted: true,
             compliance_text_hash: await complianceHash(hub, requester.username),
             purpose: 'e2e',
-            integration_endpoint: 'https://ci.example/hooks/e2e',
-            hosting_env: 'ci_cd',
+            backup_owner: ADMIN,
             home_team_id: hub.teamId,
             home_channel_id: await hub.channelId('town-square'),
         });

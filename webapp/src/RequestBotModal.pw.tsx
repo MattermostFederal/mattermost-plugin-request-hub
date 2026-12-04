@@ -36,20 +36,32 @@ async function mockHomeLists(page: import('@playwright/test').Page) {
     });
 }
 
+async function mockUsers(page: import('@playwright/test').Page) {
+    await page.route(`${API}/user_autocomplete**`, (route) => route.fulfill({
+        contentType: 'application/json',
+        body: JSON.stringify([{id: 'u-pat', username: 'pat'}]),
+    }));
+}
+
+async function pickBackupOwner(page: import('@playwright/test').Page) {
+    await page.getByLabel('Backup owner').fill('pa');
+    await page.getByText('@pat').click();
+}
+
 async function fillRequired(page: import('@playwright/test').Page, username = 'helper-bot', display = 'Helper Bot', purpose = 'CI notifier for builds') {
     await page.getByLabel('Bot username').fill(username);
     await page.getByLabel('Display name').fill(display);
     await page.getByLabel('Purpose').fill(purpose);
-    await page.getByLabel('Architecture link (optional)').fill('https://docs.example/arch');
-    await page.getByLabel('Integration endpoint').fill('https://ci.example/hooks/mm');
     await expect(page.getByLabel('Home team')).toHaveValue('team1');
     await expect(page.getByLabel('Home channel')).toHaveValue('chan1');
+    await pickBackupOwner(page);
 }
 
 test.describe('RequestBotModal', () => {
     test.beforeEach(async ({page}) => {
         await stubBotForm(page);
         await mockHomeLists(page);
+        await mockUsers(page);
     });
 
     test('renders nothing while closed', async ({mount, page}) => {
@@ -63,42 +75,25 @@ test.describe('RequestBotModal', () => {
         await expect(page.getByRole('alert')).toHaveText('A bot username is required.');
     });
 
-    test('optional architecture confirm then requires integration URL', async ({mount, page}) => {
+    test('requires a backup owner, searched among people on the home team', async ({mount, page}) => {
+        let search = '';
+        await page.unroute(`${API}/user_autocomplete**`);
+        await page.route(`${API}/user_autocomplete**`, async (route) => {
+            search = route.request().url();
+            await route.fulfill({contentType: 'application/json', body: JSON.stringify([{id: 'u-pat', username: 'pat'}])});
+        });
         await mount(<StoreHarness pluginState={open}><RequestBotModal/></StoreHarness>);
         await page.getByLabel('Bot username').fill('helper-bot');
         await page.getByLabel('Display name').fill('Helper Bot');
         await page.getByLabel('Purpose').fill('CI notifier');
+        await expect(page.getByLabel('Home channel')).toHaveValue('chan1');
         await page.getByRole('button', {name: 'Submit request'}).click();
-        await expect(page.getByRole('alert')).toHaveText('An integration endpoint is required (https URL).');
-        await page.getByLabel('Integration endpoint').fill('https://ci.example/hooks/mm');
-        await page.getByRole('button', {name: 'Submit request'}).click();
-        await expect(page.getByTestId('bot-arch-confirm')).toBeVisible();
-        await page.getByRole('button', {name: 'Go back'}).click();
-        await expect(page.getByTestId('bot-arch-confirm')).toHaveCount(0);
-    });
+        await expect(page.getByRole('alert')).toHaveText('Pick a backup owner: someone who can look after the bot when you can’t.');
 
-    test('the architecture confirm takes focus, traps Tab and closes alone on Escape', async ({mount, page}) => {
-        await mount(<StoreHarness pluginState={open}><RequestBotModal/></StoreHarness>);
-        await fillRequired(page);
-        await page.getByLabel('Architecture link (optional)').fill('');
-        const submit = page.getByRole('button', {name: 'Submit request'});
-        await submit.click();
-        await expect(page.getByTestId('bot-arch-confirm')).toBeVisible();
-
-        const goBack = page.getByRole('button', {name: 'Go back'});
-        const without = page.getByRole('button', {name: 'Submit without architecture link'});
-        await expect(goBack).toBeFocused();
-        await page.keyboard.press('Tab');
-        await expect(without).toBeFocused();
-        await page.keyboard.press('Tab');
-        await expect(goBack).toBeFocused();
-        await page.keyboard.press('Shift+Tab');
-        await expect(without).toBeFocused();
-
-        await page.keyboard.press('Escape');
-        await expect(page.getByTestId('bot-arch-confirm')).toHaveCount(0);
-        await expect(page.getByText(TITLE)).toBeVisible();
-        await expect(submit).toBeFocused();
+        await pickBackupOwner(page);
+        const params = new URL(search).searchParams;
+        expect(params.get('team_id')).toBe('team1');
+        expect(params.get('no_bots')).toBe('true');
     });
 
     test('the Terms can be accepted and submitted with the keyboard', async ({mount, page}) => {
@@ -134,26 +129,6 @@ test.describe('RequestBotModal', () => {
         expect(body).toMatchObject({compliance_accepted: true, compliance_text_hash: 'abc'});
     });
 
-    test('Other hosting requires a specify field', async ({mount, page}) => {
-        await mount(<StoreHarness pluginState={open}><RequestBotModal/></StoreHarness>);
-        await fillRequired(page);
-        await page.getByLabel('Other', {exact: true}).check();
-        await page.getByRole('button', {name: 'Submit request'}).click();
-        await expect(page.getByRole('alert')).toHaveText('Specify where the script or service runs when Hosting is Other.');
-        await page.getByLabel('Specify hosting').fill('air-gapped rack');
-        let sent: Record<string, unknown> = {};
-        await page.route(`${API}/submit_bot_request`, async (route) => {
-            sent = route.request().postDataJSON();
-            await route.fulfill({contentType: 'application/json', body: JSON.stringify({message: 'ok'})});
-        });
-        await page.getByRole('button', {name: 'Submit request'}).click();
-        await expect(page.getByText('ok', {exact: true})).toBeVisible();
-        expect(sent).toMatchObject({
-            hosting_env: 'other',
-            hosting_other_detail: 'air-gapped rack',
-        });
-    });
-
     test('cascading team/channel dropdowns and submit payload', async ({mount, page}) => {
         let sent: Record<string, unknown> = {};
         await page.route(`${API}/submit_bot_request`, async (route) => {
@@ -161,15 +136,15 @@ test.describe('RequestBotModal', () => {
             await route.fulfill({contentType: 'application/json', body: JSON.stringify({message: 'Sent for approval.'})});
         });
         await mount(<StoreHarness pluginState={open}><RequestBotModal/></StoreHarness>);
-        await expect(page.getByText('Regular user (member); never Team Admin or System Admin')).toBeVisible();
+        await expect(page.getByTestId('bot-mattermost-role')).toContainText('Regular user (member)');
+        await expect(page.getByTestId('bot-mattermost-role').locator('input, select, textarea')).toHaveCount(0);
         await expect(page.getByLabel('Home team')).toHaveValue('team1');
         await page.getByLabel('Home team').selectOption('team2');
         await expect(page.getByLabel('Home channel')).toHaveValue('chan9');
         await page.getByLabel('Bot username').fill(' helper-bot ');
         await page.getByLabel('Display name').fill(' Helper Bot ');
         await page.getByLabel('Purpose').fill('CI notifier for builds');
-        await page.getByLabel('Architecture link (optional)').fill('https://docs.example/arch');
-        await page.getByLabel('Integration endpoint').fill('https://ci.example/hooks/mm');
+        await pickBackupOwner(page);
         await page.getByLabel('Request an access token').uncheck();
         await page.getByRole('button', {name: 'Submit request'}).click();
 
@@ -179,13 +154,13 @@ test.describe('RequestBotModal', () => {
             display_name: 'Helper Bot',
             request_token: false,
             purpose: 'CI notifier for builds',
-            architecture_url: 'https://docs.example/arch',
-            integration_endpoint: 'https://ci.example/hooks/mm',
+            backup_owner: 'pat',
             home_team_id: 'team2',
             home_channel_id: 'chan9',
-            hosting_env: 'ci_cd',
         });
-        expect(sent).not.toHaveProperty('hosting_other_detail');
+        for (const gone of ['architecture_url', 'integration_endpoint', 'hosting_env', 'hosting_other_detail']) {
+            expect(sent).not.toHaveProperty(gone);
+        }
     });
 
     test('an outgoing webhook needs an http or https callback URL', async ({mount, page}) => {
@@ -244,5 +219,100 @@ test.describe('RequestBotModal', () => {
         await expect(page.getByLabel('Bot username')).toHaveValue('');
         await expect(page.getByLabel('Request an incoming webhook')).not.toBeChecked();
         await expect(page.getByLabel('Request an access token')).toBeChecked();
+    });
+
+    test.describe('bot questionnaire', () => {
+        test.beforeEach(async ({page}) => {
+            // Registered after the describe-level stub, so it answers first.
+            await page.route(`${API}/bot_form`, (route) => route.fulfill({
+                contentType: 'application/json',
+                body: JSON.stringify({compliance: {enabled: false}, questionnaire: {enabled: true, required: true}}),
+            }));
+        });
+
+        test('download link carries the form values and waits for the top fields', async ({mount, page}) => {
+            await mount(<StoreHarness pluginState={open}><RequestBotModal/></StoreHarness>);
+            const wait = page.getByText('Fill in the bot username, purpose, home team and channel, and backup owner to download the questionnaire.');
+            await expect(wait).toBeVisible();
+            await page.getByLabel('Bot username').fill('helper-bot');
+            await page.getByLabel('Purpose').fill('CI notifier for builds');
+            await expect(wait).toBeVisible();
+            await fillRequired(page);
+            await page.getByLabel('Request an incoming webhook').check();
+            const link = page.getByRole('link', {name: 'Download questionnaire'});
+            const href = await link.getAttribute('href');
+            expect(href).toContain('/api/v1/bot_questionnaire.pdf?');
+            const params = new URL(href as string, 'http://x').searchParams;
+            expect(params.get('username')).toBe('helper-bot');
+            expect(params.get('purpose')).toBe('CI notifier for builds');
+            expect(params.get('team_id')).toBe('team1');
+            expect(params.get('channel_id')).toBe('chan1');
+            expect(params.get('backup_owner')).toBe('pat');
+            expect(params.get('token')).toBe('true');
+            expect(params.get('incoming')).toBe('true');
+            expect(params.has('outgoing')).toBe(false);
+
+            // Changing what the PDF was filled with asks for a fresh copy,
+            // and changing it back clears the hint.
+            await link.evaluate((a) => a.addEventListener('click', (e) => e.preventDefault()));
+            await link.click();
+            const again = page.getByText('Download the questionnaire again so it matches.');
+            await expect(again).toBeHidden();
+            await page.getByLabel('Home channel').selectOption('chan2');
+            await expect(again).toBeVisible();
+            await page.getByLabel('Home channel').selectOption('chan1');
+            await expect(again).toBeHidden();
+            await page.getByLabel('Request an access token').uncheck();
+            await expect(again).toBeVisible();
+        });
+
+        test('submit needs an attached questionnaire and sends its id', async ({mount, page}) => {
+            let sent: Record<string, unknown> = {};
+            await page.route(`${API}/submit_bot_request`, async (route) => {
+                sent = route.request().postDataJSON();
+                await route.fulfill({contentType: 'application/json', body: JSON.stringify({message: 'Sent for approval.'})});
+            });
+            let uploads = 0;
+            await page.route(`${API}/bot_questionnaire`, async (route) => {
+                uploads++;
+                expect(route.request().headers()['content-type']).toBe('application/pdf');
+                const body = uploads === 1 ?
+                    {error: 'Answer these and attach the questionnaire again: Backup owner; Data', missing: ['Backup owner', 'Data']} :
+                    {id: 'stage-1', answered: 11, total: 11};
+                await route.fulfill({contentType: 'application/json', body: JSON.stringify(body)});
+            });
+            await mount(<StoreHarness pluginState={open}><RequestBotModal/></StoreHarness>);
+            await fillRequired(page);
+            await page.getByRole('button', {name: 'Submit request'}).click();
+            await expect(page.getByRole('alert')).toHaveText('Attach the completed bot questionnaire.');
+
+            const pdf = {name: 'q.pdf', mimeType: 'application/pdf', buffer: Buffer.from('%PDF-1.7')};
+            await page.getByLabel('Completed questionnaire (PDF)').setInputFiles(pdf);
+            await expect(page.getByRole('alert')).toContainText('Answer these and attach the questionnaire again: Backup owner; Data');
+            await page.getByLabel('Completed questionnaire (PDF)').setInputFiles(pdf);
+            await expect(page.getByRole('status')).toHaveText('Attached: 11 of 11 questions answered.');
+
+            await page.getByRole('button', {name: 'Submit request'}).click();
+            await expect(page.getByText('Sent for approval.')).toBeVisible();
+            expect(sent).toMatchObject({questionnaire_id: 'stage-1', username: 'helper-bot'});
+        });
+
+        test('an optional questionnaire can be left off', async ({mount, page}) => {
+            await page.route(`${API}/bot_form`, (route) => route.fulfill({
+                contentType: 'application/json',
+                body: JSON.stringify({compliance: {enabled: false}, questionnaire: {enabled: true, required: false}}),
+            }));
+            let sent: Record<string, unknown> = {};
+            await page.route(`${API}/submit_bot_request`, async (route) => {
+                sent = route.request().postDataJSON();
+                await route.fulfill({contentType: 'application/json', body: JSON.stringify({message: 'Sent for approval.'})});
+            });
+            await mount(<StoreHarness pluginState={open}><RequestBotModal/></StoreHarness>);
+            await expect(page.getByText('Bot questionnaire (optional)')).toBeVisible();
+            await fillRequired(page);
+            await page.getByRole('button', {name: 'Submit request'}).click();
+            await expect(page.getByText('Sent for approval.')).toBeVisible();
+            expect(sent).not.toHaveProperty('questionnaire_id');
+        });
     });
 });

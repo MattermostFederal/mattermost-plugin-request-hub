@@ -6,6 +6,7 @@ import type {PluginRegistry} from 'types/mattermost-webapp';
 
 import {TeamPicker} from './ApprovalChannelPicker';
 import {AuditHistoryModal} from './AuditHistoryModal';
+import BotQuestionnaireTemplateSetting from './BotQuestionnaireTemplateSetting';
 import {installChannelCreationOverride} from './channelCreationOverride';
 import {fetchEnabledRequestTypes} from './client';
 import {HeaderIcon} from './HeaderIcon';
@@ -300,6 +301,11 @@ export default class Plugin {
             registry.registerAdminConsoleCustomSetting(
                 'ChannelPrefixDefaults',
                 PrefixDefaultsEditor,
+                {showTitle: true},
+            );
+            registry.registerAdminConsoleCustomSetting(
+                'BotQuestionnaireTemplate',
+                BotQuestionnaireTemplateSetting,
                 {showTitle: true},
             );
         }

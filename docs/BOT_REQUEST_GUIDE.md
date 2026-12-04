@@ -34,7 +34,7 @@ Same **Request a Bot Account** form from every entry point.
 - **Dropdown:** channel More actions → **Request a Bot**
 - **Hub:** right App Bar **plug** → Requests → **Request a Bot**
 - **Slash:** `/mattermost-request-hub bot` (or skip the form with
-  `/mattermost-request-hub bot <username> <Display name> --purpose <text> --integration <https-url> --env ci_cd|on_prem_server|cloud_or_k8s|workstation|external_saas|other [--architecture <https-url>] [--hosting-other <text>] [--owner @user] [--accept-compliance]`,
+  `/mattermost-request-hub bot <username> <Display name> --purpose <text> --backup-owner @user [--owner @user] [--accept-compliance]`,
   run in the channel that will be the bot's home; access tokens and webhooks
   for the bot are only in the form)
 - **Agent:** when **Offer tools to Agents** is on, ask an agent from the
@@ -61,15 +61,19 @@ Same **Request a Bot Account** form from every entry point.
 | **Display name** | Friendly name shown in messages. Example: `Deploy Notifier`. |
 | **Purpose** | Why the bot is needed and what it will do. Up to 500 characters. It also becomes the bot's profile description. |
 | **Home team** / **Home channel** | Picked from the teams and channels you belong to. The form starts on the team and channel you're in. |
-| **Integration endpoint** | The `https://` address of the integration that drives the bot. `http://` is refused. |
-| **Where does the script / service run?** | **CI/CD pipeline**, **On-prem server / VM**, **Cloud VM / Kubernetes**, **Developer workstation**, **External SaaS / vendor** or **Other**. With **Other**, say where in **Specify hosting**. This is where the integration runs, not which Mattermost server the bot is on. |
-
-The form also has an optional **Architecture link** (an `https://` link to the
-design or architecture review). Submitting without one asks you to confirm.
+| **Backup owner** | Someone on the home team, other than the bot's owner, who can look after the bot when the owner can't. Pick them from the list; bots can't be backup owners. |
 
 The bot is always a regular Mattermost user, never a Team Admin or System
 Admin, with member permissions in the channels it is added to. The form shows
-this, and it is recorded with the request: there is no privilege level to pick.
+this as its **Mattermost role**, and it is recorded with the request: there is
+no privilege level to pick.
+
+Where the integration runs, its endpoint and an architecture link are asked
+in the bot questionnaire, not on the form. Everything at the top of the form
+(username, display name, purpose, home team and channel, backup owner and
+role), plus the token and webhooks you ask for, is filled in and locked in the
+questionnaire you download. Change any of them after downloading and the form
+asks you to download it again.
 
 #### Home team and channel
 
@@ -130,6 +134,30 @@ external URL (for example, to trigger a pipeline on a keyword).
 | **Webhook display name** | Pre-filled with `{username} outgoing`. |
 | **Source channel** | The bot's home channel (read-only). |
 | **Callback URL** | Required. The `https://` endpoint that receives the payload. |
+
+### Bot questionnaire
+
+When a System Admin has turned on **Require bot questionnaire**, the
+request needs the completed bot questionnaire, a fillable PDF; otherwise
+attaching it is optional. Its questions
+are your organization's: the built-in questionnaire covers what the bot does,
+where it runs, its endpoint, its data, connections and upkeep, and a System
+Admin may have replaced it with your organization's own form.
+
+1. Fill in the bot username, purpose, home team and channel, and backup owner,
+   then click **Download questionnaire**. The PDF comes with what the form
+   already knows (the username, display name, purpose, you as requester and
+   owner, the backup owner, the home team and channel, the bot's role, the
+   token and webhooks you asked for, and today's date) filled in and locked.
+2. Answer the remaining questions in a PDF reader and save the file.
+3. Attach the saved PDF under **Completed questionnaire (PDF)**. The form reads
+   it straight away and names any required question still unanswered.
+
+A printed, scanned or flattened PDF has no answers to read, and a copy
+downloaded before the questionnaire was changed is refused. If you change the
+username or purpose after downloading, download the questionnaire again.
+Approvers see a summary on the card and every answer in the approval thread,
+with the PDF attached.
 
 ### Submitting
 

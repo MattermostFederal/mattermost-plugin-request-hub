@@ -56,9 +56,13 @@ var (
 		"Requester ID",
 		"Owner name",
 		"Owner ID",
+		"Backup owner name",
+		"Backup owner ID",
 		"Approver name(s)",
 		"Approver ID(s)",
 		"T&Cs acceptance",
+		"Questionnaire",
+		"Questionnaire answers",
 	}
 
 	// Inventory CSV/PDF layout: column = Security sheet (one bot per
@@ -96,6 +100,8 @@ type inventoryRow struct {
 	RequesterUsername    string `json:"requester_username"`
 	OwnerID              string `json:"owner_id"`
 	OwnerUsername        string `json:"owner_username"`
+	BackupOwnerID        string `json:"backup_owner_id,omitempty"`
+	BackupOwnerUsername  string `json:"backup_owner_username,omitempty"`
 	HasToken             bool   `json:"has_token"`
 	HasIncomingWebhook   bool   `json:"has_incoming_webhook"`
 	HasOutgoingWebhook   bool   `json:"has_outgoing_webhook"`
@@ -108,8 +114,14 @@ type inventoryRow struct {
 	ComplianceAccepted   bool   `json:"compliance_accepted"`
 	ComplianceAcceptedAt int64  `json:"compliance_accepted_at"`
 	ComplianceTextSHA256 string `json:"compliance_text_sha256"`
-	RHManaged            bool   `json:"rh_managed"`
-	AsOf                 int64  `json:"as_of"`
+	// Questionnaire is every bot questionnaire answer, so the JSON export
+	// holds them all; the CSV and PDF show QuestionnaireSummary, the
+	// answers to the card fields (BotQuestionnaireCardFields).
+	Questionnaire        *questionnaireAnswers `json:"questionnaire,omitempty"`
+	QuestionnaireFileID  string                `json:"questionnaire_file_id,omitempty"`
+	QuestionnaireSummary string                `json:"-"`
+	RHManaged            bool                  `json:"rh_managed"`
+	AsOf                 int64                 `json:"as_of"`
 }
 
 // inventoryLookups caches the users, teams and channels the inventory
@@ -181,6 +193,7 @@ func (p *Plugin) buildBotInventory(f auditExportFilter, asOf int64) ([]inventory
 		return nil, err
 	}
 	sort.Slice(entries, func(i, j int) bool { return entries[i].CreatedAt < entries[j].CreatedAt })
+	cardFields := p.getConfiguration().QuestionnaireCardFields()
 	look := &inventoryLookups{p: p, users: map[string]string{}, teams: map[string]string{}, channels: map[string]channelLookup{}}
 	rows := make([]inventoryRow, 0, len(entries))
 	for _, e := range entries {
@@ -201,6 +214,7 @@ func (p *Plugin) buildBotInventory(f auditExportFilter, asOf int64) ([]inventory
 			HostingEnv: e.HostingEnv, HostingOtherDetail: e.HostingOtherDetail, IntegrationURL: e.IntegrationURL,
 			RequesterID: e.RequesterID, RequesterUsername: look.username(e.RequesterID),
 			OwnerID: ownerID, OwnerUsername: look.username(ownerID),
+			BackupOwnerID: e.BackupOwnerUserID, BackupOwnerUsername: look.username(e.BackupOwnerUserID),
 			HasToken: e.HasToken, HasIncomingWebhook: e.HasIncomingWebhook, HasOutgoingWebhook: e.HasOutgoingWebhook,
 			RequestID: e.RequestID, RequestedAt: e.RequestedAt, ApprovedAt: e.CreatedAt,
 			ApprovedByID: e.ApprovedBy, ApprovedByUsername: look.username(e.ApprovedBy),
@@ -209,6 +223,8 @@ func (p *Plugin) buildBotInventory(f auditExportFilter, asOf int64) ([]inventory
 		if e.HasIncomingWebhook || e.HasOutgoingWebhook {
 			row.WebhookOwner = inventoryWebhookOwner(row)
 		}
+		row.Questionnaire, row.QuestionnaireFileID = e.Questionnaire, e.QuestionnaireFileID
+		row.QuestionnaireSummary = inventoryQuestionnaireSummary(e.Questionnaire, cardFields)
 		if c := e.Compliance; c != nil {
 			row.ComplianceAccepted, row.ComplianceAcceptedAt, row.ComplianceTextSHA256 = true, c.AcceptedAt, c.TextSHA256
 		}
@@ -480,12 +496,23 @@ func securityCell(r inventoryRow, col string) string {
 		return r.OwnerUsername
 	case "Owner ID":
 		return r.OwnerID
+	case "Backup owner name":
+		return r.BackupOwnerUsername
+	case "Backup owner ID":
+		return r.BackupOwnerID
 	case "Approver name(s)":
 		return r.ApprovedByUsername
 	case "Approver ID(s)":
 		return r.ApprovedByID
 	case "T&Cs acceptance":
 		return inventoryTCsAcceptance(r)
+	case "Questionnaire":
+		if r.Questionnaire == nil {
+			return "not attached"
+		}
+		return questionnaireStatus(r.Questionnaire)
+	case "Questionnaire answers":
+		return r.QuestionnaireSummary
 	default:
 		return ""
 	}
@@ -567,6 +594,16 @@ func inventoryAuthMethod(r inventoryRow) string {
 		return ""
 	}
 	return strings.ToUpper(s[:1]) + s[1:]
+}
+
+// inventoryQuestionnaireSummary is the answers to cardFields, one
+// "question: answer" line each, each answer cut to the card's length.
+func inventoryQuestionnaireSummary(q *questionnaireAnswers, cardFields []string) string {
+	var lines []string
+	for _, a := range questionnaireSummary(q, cardFields) {
+		lines = append(lines, clip(oneLine(a.Label), questionnaireCardLabelLen)+": "+clip(oneLine(a.Value), questionnaireCardSummaryLen))
+	}
+	return strings.Join(lines, "\n")
 }
 
 func inventoryTCsAcceptance(r inventoryRow) string {

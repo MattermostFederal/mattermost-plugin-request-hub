@@ -16,15 +16,18 @@ const testHomeChannelID = "home-ch"
 const (
 	testBotArchURL  = "https://docs.example/arch"
 	testBotIntegURL = "https://ci.example/hooks/mm"
+	// testBackupOwnerID is the backup owner declared() names; stubLogs
+	// knows the user.
+	testBackupOwnerID = "backupowner000000000000000"
 )
 
-// declared returns in with a valid declaration and a home of home-ch in
-// team1.
+// declared returns in with a purpose, a backup owner and a home of home-ch
+// in team1.
 func declared(in botRequestInput) botRequestInput {
 	in.Purpose = "Posts CI results"
-	in.ArchitectureURL = testBotArchURL
-	in.IntegrationURL = testBotIntegURL
-	in.HostingEnv = hostingCICD
+	if in.BackupOwnerUserID == "" {
+		in.BackupOwnerUserID = testBackupOwnerID
+	}
 	in.HomeTeamID = "team1"
 	in.HomeChannelID = testHomeChannelID
 	return in
@@ -37,6 +40,8 @@ func stubBotHome(api *plugintest.API) {
 		Return(&model.Channel{Id: testHomeChannelID, Name: "builds", TeamId: "team1", Type: model.ChannelTypeOpen}, nil).Maybe()
 	api.On("GetChannelMember", testHomeChannelID, mock.Anything).Return(&model.ChannelMember{}, nil).Maybe()
 	api.On("GetTeam", "team1").Return(&model.Team{Id: "team1", DisplayName: "Ops"}, nil).Maybe()
+	api.On("GetUserByUsername", "backup").Return(&model.User{Id: testBackupOwnerID, Username: "backup"}, nil).Maybe()
+	api.On("GetUser", testBackupOwnerID).Return(&model.User{Id: testBackupOwnerID, Username: "backup"}, nil).Maybe()
 }
 
 // stubBotIndexWrite accepts the bot index entry written on approval.
@@ -78,38 +83,11 @@ func TestCheckBotDeclaration_Required(t *testing.T) {
 	_, err := checkBotDeclaration(nil, botDeclaration{})
 	require.ErrorContains(t, err, "purpose is required")
 
-	d := botDeclaration{Purpose: "Posts", IntegrationURL: testBotIntegURL, HostingEnv: hostingCICD}
-	got, err := checkBotDeclaration(nil, d)
+	got, err := checkBotDeclaration(nil, botDeclaration{Purpose: "Posts"})
 	require.NoError(t, err)
 	require.Equal(t, privilegeUserEquivalent, got.PrivilegeLevel)
 	require.Equal(t, mmPrivilegeMemberUserOnly, got.MMPrivilege)
 	require.Equal(t, defaultChannelAccessNote, got.DataIngestion)
-
-	_, err = checkBotDeclaration(nil, botDeclaration{Purpose: "Posts", HostingEnv: hostingCICD})
-	require.ErrorContains(t, err, "integration endpoint is required")
-
-	_, err = checkBotDeclaration(nil, botDeclaration{
-		Purpose: "Posts", IntegrationURL: "http://ci.example/hook", HostingEnv: hostingCICD,
-	})
-	require.ErrorContains(t, err, "https://")
-
-	_, err = checkBotDeclaration(nil, botDeclaration{
-		Purpose: "Posts", IntegrationURL: "javascript:alert(1)", HostingEnv: hostingCICD,
-	})
-	require.ErrorContains(t, err, "script or data")
-
-	_, err = checkBotDeclaration(nil, botDeclaration{
-		Purpose: "Posts", ArchitectureURL: "http://docs.example/arch",
-		IntegrationURL: testBotIntegURL, HostingEnv: hostingCICD,
-	})
-	require.ErrorContains(t, err, "https://")
-
-	got, err = checkBotDeclaration(nil, botDeclaration{
-		Purpose: "Posts", ArchitectureURL: testBotArchURL,
-		IntegrationURL: testBotIntegURL, HostingEnv: hostingOther, HostingOtherDetail: "air-gapped",
-	})
-	require.NoError(t, err)
-	require.Equal(t, "air-gapped", got.HostingOtherDetail)
 }
 
 func TestCheckSecureHTTPSURL_SchemeOnly(t *testing.T) {
@@ -164,13 +142,14 @@ func TestBotRequestDialog_HasTheDeclarationAndHome(t *testing.T) {
 	for _, el := range d.Elements {
 		byName[el.Name] = el
 	}
-	for _, name := range []string{fieldBotPurpose, fieldBotIntegrationURL, fieldBotHostingEnv} {
+	for _, name := range []string{fieldBotPurpose, fieldBotBackupOwner} {
 		require.Contains(t, byName, name)
 		require.False(t, byName[name].Optional, name)
 	}
-	require.Contains(t, byName, fieldBotArchitectureURL)
-	require.True(t, byName[fieldBotArchitectureURL].Optional)
-	require.Equal(t, hostingCICD, byName[fieldBotHostingEnv].Options[0].Value)
+	require.Equal(t, "users", byName[fieldBotBackupOwner].DataSource)
+	for _, gone := range []string{"bot_architecture_url", "bot_integration_endpoint", "bot_hosting_env"} {
+		require.NotContains(t, byName, gone, "the questionnaire asks these now")
+	}
 }
 
 func TestBotRequestCommand_RefusesOutsideATeamChannel(t *testing.T) {

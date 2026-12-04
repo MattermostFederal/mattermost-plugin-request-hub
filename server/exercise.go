@@ -909,6 +909,38 @@ func (p *Plugin) seedExerciseBotDeclaration(req *botRequest, teamID string, spec
 		text := c.BotComplianceText()
 		req.Compliance = &botCompliance{AcceptedAt: spec.CreatedAt, TextSHA256: complianceHash(text), Text: text}
 	}
+	if c.QuestionnaireRequired() {
+		req.Questionnaire = p.exerciseQuestionnaire()
+	}
+}
+
+// exerciseQuestionnaire is a plausible questionnaire for a seeded bot, a
+// one-way CI notifier, answering the active template. No PDF is seeded.
+func (p *Plugin) exerciseQuestionnaire() *questionnaireAnswers {
+	tmpl, err := p.activeQuestionnaireTemplate()
+	if err != nil {
+		p.API.LogWarn("exercise: no bot questionnaire template", "error", err.Error())
+		return nil
+	}
+	known := map[string]string{
+		qfHosting:             hostingEnvLabel(hostingCICD),
+		qfIntegrationEndpoint: "https://exercise.example/hooks/mm",
+		"interaction":         "One-way",
+		"data":                "Build status only. Nothing sensitive.",
+		"external_systems":    "None. Posts stay in this Mattermost instance.",
+	}
+	q := &questionnaireAnswers{Template: tmpl.Name, TemplateSHA256: tmpl.SHA256, Fingerprint: tmpl.Fingerprint, Answers: []questionnaireAnswer{}}
+	for _, f := range tmpl.questions() {
+		v := known[f.Name]
+		if v == "" && f.Kind != fieldKindCheck {
+			v = "Exercise answer."
+			if len(f.Options) > 0 {
+				v = f.Options[0]
+			}
+		}
+		q.Answers = append(q.Answers, questionnaireAnswer{Field: f.Name, Label: f.Label, Value: v, Required: f.Required})
+	}
+	return q
 }
 
 func isNotFound(appErr *model.AppError) bool {
