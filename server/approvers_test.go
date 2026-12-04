@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"fmt"
 	"strings"
 	"testing"
 
@@ -444,6 +445,24 @@ func TestSecurityApproverHeaderLead(t *testing.T) {
 		})
 		stubSyncedGroup(api, "security-approvers", "g-empty")
 		api.On("GetGroupMemberUsers", "g-empty", 0, 100).Return([]*model.User{}, nil)
+		require.Empty(t, p.securityApproverHeaderLead())
+		require.True(t, strings.HasPrefix(p.botApprovalHeader(false), "@channel "))
+	})
+
+	t.Run("pool at the member cap falls back to @channel", func(t *testing.T) {
+		api := &plugintest.API{}
+		stubLogs(api)
+		p := newTestPlugin(api)
+		p.setConfiguration(&configuration{
+			TwoStepApproverMode:   twoStepModeUserGroup,
+			SecurityApproverGroup: "security-approvers",
+		})
+		stubSyncedGroup(api, "security-approvers", "g-big")
+		users := make([]*model.User, securityPoolMaxMembers)
+		for i := range users {
+			users[i] = &model.User{Id: fmt.Sprintf("u%d", i), Username: fmt.Sprintf("sec%d", i)}
+		}
+		api.On("GetGroupMemberUsers", "g-big", 0, 100).Return(users, nil)
 		require.Empty(t, p.securityApproverHeaderLead())
 		require.True(t, strings.HasPrefix(p.botApprovalHeader(false), "@channel "))
 	})

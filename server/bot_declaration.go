@@ -219,7 +219,10 @@ func markdownHTTPSLink(raw string) string {
 	// Label is escaped; the href stays a raw https URL so Mattermost can link it.
 	label := markdownSpecial.ReplaceAllString(safe, `\$1`)
 	label = strings.ReplaceAll(label, "@", "@\u200b")
-	return fmt.Sprintf("[%s](%s)", label, safe)
+	// CommonMark ends a destination at the first unbalanced ')'. Percent-encode
+	// parentheses so a query like ?x=) cannot truncate the href.
+	href := strings.NewReplacer("(", "%28", ")", "%29").Replace(safe)
+	return fmt.Sprintf("[%s](%s)", label, href)
 }
 
 // botHomeMissingMsg is the reply when a request names no home channel,

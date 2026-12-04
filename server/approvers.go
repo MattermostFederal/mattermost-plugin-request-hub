@@ -241,9 +241,12 @@ func (p *Plugin) securityApproverHeaderLead() string {
 
 // securityApproverMentions lists notifiable members of the security pool as
 // "@user" strings (comma-separated). Best-effort: lookup failures are skipped.
+// An empty return (including when the pool listing hits securityPoolMaxMembers)
+// lets twoStepApprovalLead fall back to @channel so reviewers beyond the cap
+// still get notified.
 func (p *Plugin) securityApproverMentions() string {
 	ids := p.listTwoStepApproverUserIDs()
-	if len(ids) == 0 {
+	if len(ids) == 0 || len(ids) >= securityPoolMaxMembers {
 		return ""
 	}
 	mentions := make([]string, 0, len(ids))

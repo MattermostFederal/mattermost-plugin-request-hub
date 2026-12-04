@@ -112,6 +112,9 @@ func TestCheckBotDeclaration_Required(t *testing.T) {
 	require.ErrorContains(t, err, "credentials")
 
 	require.Equal(t, "[https://docs\\.example/arch](https://docs.example/arch)", markdownHTTPSLink("https://docs.example/arch"))
+	parenURL := markdownHTTPSLink("https://docs.example/?x=)")
+	require.Contains(t, parenURL, "](https://docs.example/?x=%29)", "unbalanced ) in the query must not truncate the href")
+	require.True(t, strings.HasPrefix(parenURL, "["), parenURL)
 	unsafe := markdownHTTPSLink("javascript:alert(1)")
 	require.NotContains(t, unsafe, "](", "unsafe URLs must not become markdown links")
 	require.Equal(t, escapeMarkdown("javascript:alert(1)"), unsafe)

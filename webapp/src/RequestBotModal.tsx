@@ -293,12 +293,15 @@ const channelPickerPlaceholder = (hasTeams: boolean, loading: boolean): string =
     return 'Add a channel…';
 };
 
-const submitButtonLabel = (submitting: boolean, profileBusy: boolean): string => {
+const submitButtonLabel = (submitting: boolean, profileBusy: boolean, loadingChannels: boolean): string => {
     if (submitting) {
         return 'Submitting…';
     }
     if (profileBusy) {
         return 'Preparing image…';
+    }
+    if (loadingChannels) {
+        return 'Loading channels…';
     }
     return 'Submit request';
 };
@@ -568,7 +571,7 @@ export const RequestBotModal = () => {
     };
 
     const sendRequest = async () => {
-        if (botForm === botFormLoading || botForm === null || profileBusy) {
+        if (botForm === botFormLoading || botForm === null || profileBusy || loadingChannels) {
             return;
         }
         setSubmitting(true);
@@ -627,6 +630,10 @@ export const RequestBotModal = () => {
     const beginSubmit = () => {
         if (profileBusy) {
             setError('Wait for the profile image to finish preparing.');
+            return;
+        }
+        if (loadingChannels) {
+            setError('Wait for the channels to finish loading.');
             return;
         }
         const validationError = validateForm();
@@ -1024,9 +1031,9 @@ export const RequestBotModal = () => {
                             <button
                                 className='btn btn-primary'
                                 onClick={beginSubmit}
-                                disabled={submitting || profileBusy}
+                                disabled={submitting || profileBusy || loadingChannels}
                             >
-                                {submitButtonLabel(submitting, profileBusy)}
+                                {submitButtonLabel(submitting, profileBusy, loadingChannels)}
                             </button>
                         </div>
                     </div>
@@ -1063,7 +1070,7 @@ export const RequestBotModal = () => {
                                 <button
                                     className='btn btn-primary'
                                     onClick={continueAfterArch}
-                                    disabled={submitting || profileBusy}
+                                    disabled={submitting || profileBusy || loadingChannels}
                                 >{'Submit without architecture link'}</button>
                             </div>
                         </div>
@@ -1123,13 +1130,17 @@ export const RequestBotModal = () => {
                                             setError('Wait for the profile image to finish preparing.');
                                             return;
                                         }
+                                        if (loadingChannels) {
+                                            setError('Wait for the channels to finish loading.');
+                                            return;
+                                        }
                                         if (!termsAccepted) {
                                             setError('Check the box to agree to the Terms and Conditions.');
                                             return;
                                         }
                                         sendRequest();
                                     }}
-                                    disabled={submitting || profileBusy || !termsAccepted}
+                                    disabled={submitting || profileBusy || loadingChannels || !termsAccepted}
                                 >
                                     {submitting ? 'Submitting…' : 'Agree and submit'}
                                 </button>

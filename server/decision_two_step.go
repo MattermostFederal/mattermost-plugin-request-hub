@@ -132,6 +132,7 @@ func (p *Plugin) recordFirstApproval(c decisionCards, key string, raw []byte, up
 	p.decisionEvent(c, eventStepApproved, fmt.Sprintf("%s gave the %s approval for %s request; it now needs the other approval",
 		who, step, aKind(c.subject.kind)), map[string]any{"step": step.String()})
 	p.notifyTicketProgress(progress)
+	p.notifySystemApproversAfterSecurity(c, step)
 	reply := ""
 	if c.clickedPostID == "" {
 		reply = fmt.Sprintf("Approved the %s step. The request now needs the other approval, from a different person.", step)
@@ -139,6 +140,49 @@ func (p *Plugin) recordFirstApproval(c decisionCards, key string, raw []byte, up
 	result := p.repaintCards(c, key, reply, header, card())
 	result.audited = true
 	return result
+}
+
+// notifySystemApproversAfterSecurity posts a fresh thread reply under each
+// approval card when the security step completes. Submission may have named
+// only the security pool; card edits do not re-notify. @channel covers the
+// system step the same way twoStepApprovalLead does when no pool lead is set.
+// Exercise cards stay quiet.
+func (p *Plugin) notifySystemApproversAfterSecurity(c decisionCards, step approverStep) {
+	if step != stepSecurity || c.subject.exercise {
+		return
+	}
+	const message = "@channel — security approved; this request needs the system approval."
+	postIDs := append([]string{}, p.otherCardIDs(c)...)
+	if c.clickedPostID != "" {
+		postIDs = append(postIDs, c.clickedPostID)
+	}
+	seen := map[string]struct{}{}
+	for _, postID := range postIDs {
+		if postID == "" {
+			continue
+		}
+		if _, ok := seen[postID]; ok {
+			continue
+		}
+		seen[postID] = struct{}{}
+		post, appErr := p.API.GetPost(postID)
+		if appErr != nil || post == nil || post.ChannelId == "" {
+			continue
+		}
+		rootID := post.Id
+		if post.RootId != "" {
+			rootID = post.RootId
+		}
+		if _, createErr := p.API.CreatePost(&model.Post{
+			UserId:    p.botUserID,
+			ChannelId: post.ChannelId,
+			RootId:    rootID,
+			Message:   message,
+		}); createErr != nil {
+			p.API.LogWarn("failed to notify system approvers after security step",
+				"request_id", c.requestID, "post_id", postID, "error", createErr.Error())
+		}
+	}
 }
 
 // endUndelivered closes the ticket and cards of a fully approved request

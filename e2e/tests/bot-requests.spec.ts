@@ -395,7 +395,7 @@ test.describe('compliance statement', () => {
         const s = await submitOK(hub, requester, {username, compliance_text_hash: form.compliance.sha256});
         const stored = await storedBotRequest(hub, s.requestId);
         expect(stored?.compliance).toMatchObject({text: form.compliance.text, text_sha256: form.compliance.sha256});
-        expect(attachmentOf(s.card)?.text).toContain(`**Compliance:** accepted (sha256 ${form.compliance.sha256.slice(0, 8)})`);
+        expect(fieldValue(s.card, 'Compliance')).toBe(`accepted (sha256 ${form.compliance.sha256.slice(0, 8)})`);
 
         const history = await hub.kv<History>(`history_${s.requestId}`);
         const submitted = history?.events.find((e) => e.event === 'submitted');
