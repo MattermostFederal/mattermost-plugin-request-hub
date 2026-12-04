@@ -130,7 +130,7 @@ test.describe('submit', () => {
         expect(s.card.channel_id).toBe(await hub.channelId(REQUEST_CHANNELS.bot));
         expect(s.card.message).toContain(HEADER);
         expect(actionIds(s.card)).toEqual(['approve', 'deny']);
-        expect(fieldValue(s.card, 'Home team')).toBe('Test');
+        expect(fieldValue(s.card, 'Teams')).toBe('• Test');
         expect(fieldValue(s.card, 'Home channel')).toBe('Town Square \\(town-square\\)');
         expect(fieldValue(s.card, 'Requested by')).toBe(`@${requester.username}`);
         expect(fieldValue(s.card, 'Bot username')).toBe(`@${username}`);
@@ -165,7 +165,7 @@ test.describe('submit', () => {
         expect(attachmentOf(card)?.text).toContain('**Script / service runs from:** CI/CD pipeline');
         expect(attachmentOf(card)?.text).toContain('**Transit security:** the integration endpoint uses https (checked on submit)');
         expect(attachmentOf(card)?.text).not.toContain('**Home:**');
-        expect(fieldValue(card, 'Home team')).toBe('Test');
+        expect(fieldValue(card, 'Teams')).toBe('• Test');
         expect(fieldValue(card, 'Home channel')).toBe('Town Square \\(town-square\\)');
         const s = {card, requestId: cardRequestId(card)};
         const stored = await storedBotRequest(hub, s.requestId);

@@ -373,6 +373,7 @@ func (p *Plugin) handleListChannels(w http.ResponseWriter, r *http.Request) {
 		Name        string `json:"name"`
 		DisplayName string `json:"display_name"`
 		Type        string `json:"type"`
+		TeamID      string `json:"team_id"`
 	}
 	out := make([]channelDTO, 0, len(channels))
 	for _, c := range channels {
@@ -385,6 +386,7 @@ func (p *Plugin) handleListChannels(w http.ResponseWriter, r *http.Request) {
 			Name:        c.Name,
 			DisplayName: c.DisplayName,
 			Type:        string(c.Type),
+			TeamID:      c.TeamId,
 		})
 	}
 	writeJSON(w, out)
@@ -1931,6 +1933,7 @@ func (p *Plugin) handleSubmitBotWebapp(w http.ResponseWriter, r *http.Request) {
 		HostingOtherDetail         string   `json:"hosting_other_detail"`
 		HomeTeamID                 string   `json:"home_team_id"`
 		HomeChannelID              string   `json:"home_channel_id"`
+		JoinTeamIDs                []string `json:"join_team_ids"`
 		JoinChannelIDs             []string `json:"join_channel_ids"`
 		ProfileImage               string   `json:"profile_image"`
 		RequestToken               bool     `json:"request_token"`
@@ -1960,6 +1963,7 @@ func (p *Plugin) handleSubmitBotWebapp(w http.ResponseWriter, r *http.Request) {
 		HostingOtherDetail:         payload.HostingOtherDetail,
 		HomeTeamID:                 payload.HomeTeamID,
 		HomeChannelID:              payload.HomeChannelID,
+		JoinTeamIDs:                payload.JoinTeamIDs,
 		JoinChannelIDs:             payload.JoinChannelIDs,
 		ProfileImage:               payload.ProfileImage,
 		RequestToken:               payload.RequestToken,

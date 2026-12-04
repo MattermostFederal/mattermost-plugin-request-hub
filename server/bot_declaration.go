@@ -256,12 +256,30 @@ func (p *Plugin) botHomeBlocker(req *botRequest, requester *model.User) string {
 	if msg := p.botChannelStillValid(req.HomeTeamID, req.HomeChannelID, requester); msg != "" {
 		return msg
 	}
+	allowedTeams := map[string]bool{req.HomeTeamID: true}
+	for _, teamID := range req.JoinTeamIDs {
+		teamID = strings.TrimSpace(teamID)
+		if teamID == "" || teamID == req.HomeTeamID {
+			continue
+		}
+		if msg := p.requesterTeamBlocker(teamID, requester); msg != "" {
+			return msg
+		}
+		allowedTeams[teamID] = true
+	}
 	for _, channelID := range req.JoinChannelIDs {
 		channelID = strings.TrimSpace(channelID)
 		if channelID == "" || channelID == req.HomeChannelID {
 			continue
 		}
-		if msg := p.botChannelStillValid(req.HomeTeamID, channelID, requester); msg != "" {
+		ch, appErr := p.API.GetChannel(channelID)
+		if appErr != nil || ch == nil {
+			return "A channel the bot was asked to join is no longer available."
+		}
+		if !allowedTeams[ch.TeamId] {
+			return "A channel the bot was asked to join is not on one of the selected teams."
+		}
+		if msg := p.botChannelStillValid(ch.TeamId, channelID, requester); msg != "" {
 			return msg
 		}
 	}

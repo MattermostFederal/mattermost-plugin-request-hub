@@ -157,7 +157,7 @@ func TestBotApprovalAttachment_ShowsTheDeclarationAndHome(t *testing.T) {
 		v, _ := f.Value.(string)
 		fieldByTitle[f.Title] = v
 	}
-	require.Equal(t, "Ops", fieldByTitle["Home team"])
+	require.Equal(t, "• Ops", fieldByTitle["Teams"])
 	require.Equal(t, escapeMarkdown("Builds (builds)"), fieldByTitle["Home channel"])
 	require.Equal(t, "Posts CI results", fieldByTitle["Purpose"])
 }
@@ -172,29 +172,31 @@ func TestBotHomeFields_EmptyAndFallback(t *testing.T) {
 	api.On("GetTeam", "team1").Return(&model.Team{Id: "team1", DisplayName: "Ops"}, nil)
 	fields := p.botHomeFields(&botRequest{HomeTeamID: "team1", HomeChannelID: "gone"})
 	require.Len(t, fields, 2)
-	require.Equal(t, "Home team", fields[0].Title)
-	require.Equal(t, "Ops", fields[0].Value)
+	require.Equal(t, "Teams", fields[0].Title)
+	require.Equal(t, "• Ops", fields[0].Value)
 	require.Equal(t, "Home channel", fields[1].Title)
 	require.Equal(t, "gone", fields[1].Value)
 }
 
-func TestBotHomeFields_AlsoJoin(t *testing.T) {
+func TestBotHomeFields_TeamsAndChannels(t *testing.T) {
 	api := &plugintest.API{}
 	stubBotHome(api)
 	api.On("GetChannel", "alerts").Return(&model.Channel{Id: "alerts", Name: "alerts", DisplayName: "Alerts", TeamId: "team1"}, nil)
+	api.On("GetTeam", "team2").Return(&model.Team{Id: "team2", DisplayName: "Crimson"}, nil)
 	p := newTestPlugin(api)
 
 	fields := p.botHomeFields(&botRequest{
-		HomeTeamID: "team1", HomeChannelID: testHomeChannelID, JoinChannelIDs: []string{"alerts", testHomeChannelID, "alerts"},
+		HomeTeamID: "team1", HomeChannelID: testHomeChannelID,
+		JoinTeamIDs: []string{"team2", "team1"}, JoinChannelIDs: []string{"alerts", testHomeChannelID, "alerts"},
 	})
 	byTitle := map[string]string{}
 	for _, f := range fields {
 		v, _ := f.Value.(string)
 		byTitle[f.Title] = v
 	}
-	require.Equal(t, "Ops", byTitle["Home team"])
+	require.Equal(t, "• Ops\n• Crimson", byTitle["Teams"])
 	require.Equal(t, escapeMarkdown("Builds (builds)"), byTitle["Home channel"])
-	require.Equal(t, "• Alerts (~alerts)", byTitle["Also join"])
+	require.Equal(t, "• Alerts (~alerts)", byTitle["Channels"])
 }
 
 func TestNormalizeBotJoinChannels(t *testing.T) {
@@ -205,7 +207,7 @@ func TestNormalizeBotJoinChannels(t *testing.T) {
 	p := newTestPlugin(api)
 	requester := &model.User{Id: "u_req", Username: "reqer"}
 
-	got, err := p.normalizeBotJoinChannels(requester, "team1", testHomeChannelID, []string{testHomeChannelID, "alerts", "alerts", ""})
+	got, err := p.normalizeBotJoinChannels(requester, "team1", testHomeChannelID, nil, []string{testHomeChannelID, "alerts", "alerts", ""})
 	require.NoError(t, err)
 	require.Equal(t, []string{"alerts"}, got)
 }

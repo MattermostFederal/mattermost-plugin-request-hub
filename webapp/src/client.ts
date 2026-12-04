@@ -374,6 +374,7 @@ export type BotRequestPayload = {
     hosting_other_detail?: string;
     home_team_id: string;
     home_channel_id: string;
+    join_team_ids?: string[];
     join_channel_ids?: string[];
     /** Optional PNG/JPEG as a data URL or bare base64 payload. */
     profile_image?: string;
@@ -398,6 +399,7 @@ export type BotHomeChannel = {
     name: string;
     display_name: string;
     type: string;
+    team_id?: string;
 };
 
 export type BotForm = {

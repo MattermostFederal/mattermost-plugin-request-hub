@@ -50,8 +50,12 @@ type botRequest struct {
 	HostingOtherDetail string `json:"hosting_other_detail,omitempty"`
 	HomeTeamID         string `json:"home_team_id,omitempty"`
 	HomeChannelID      string `json:"home_channel_id,omitempty"`
-	// JoinChannelIDs are extra public/private channels on the home team the
-	// bot should join on approval (in addition to HomeChannelID).
+	// JoinTeamIDs are extra teams the bot should join on approval (in
+	// addition to HomeTeamID), even when no channel on that team is listed.
+	JoinTeamIDs []string `json:"join_team_ids,omitempty"`
+	// JoinChannelIDs are extra public/private channels the bot should join
+	// on approval (in addition to HomeChannelID). Each must sit on the home
+	// team or a JoinTeamIDs team.
 	JoinChannelIDs []string `json:"join_channel_ids,omitempty"`
 	// HasProfileImage is true when bytes were stored under
 	// bot_request_icon_<id> for this pending request.
@@ -99,6 +103,7 @@ type botRequestInput struct {
 	HostingOtherDetail string
 	HomeTeamID         string
 	HomeChannelID      string
+	JoinTeamIDs        []string
 	JoinChannelIDs     []string
 	// ProfileImage is optional base64 or data-URL PNG/JPEG for the bot avatar.
 	ProfileImage               string
@@ -117,6 +122,9 @@ type botRequestInput struct {
 
 // maxBotJoinChannels caps extra channels beyond home on one bot request.
 const maxBotJoinChannels = 20
+
+// maxBotJoinTeams caps extra teams beyond home on one bot request.
+const maxBotJoinTeams = 20
 
 // submitBotRequest validates the input and stores a pending request for
 // two-step approval.
@@ -197,7 +205,11 @@ func (p *Plugin) submitBotRequest(requesterID string, input botRequestInput) (su
 	if err := p.requireBotHome(requester, homeTeamID, homeChannelID); err != nil {
 		return "", err
 	}
-	joinChannelIDs, joinErr := p.normalizeBotJoinChannels(requester, homeTeamID, homeChannelID, input.JoinChannelIDs)
+	joinTeamIDs, teamJoinErr := p.normalizeBotJoinTeams(requester, homeTeamID, input.JoinTeamIDs)
+	if teamJoinErr != nil {
+		return "", teamJoinErr
+	}
+	joinChannelIDs, joinErr := p.normalizeBotJoinChannels(requester, homeTeamID, homeChannelID, joinTeamIDs, input.JoinChannelIDs)
 	if joinErr != nil {
 		return "", joinErr
 	}
@@ -226,6 +238,7 @@ func (p *Plugin) submitBotRequest(requesterID string, input botRequestInput) (su
 		HostingOtherDetail:         declared.HostingOtherDetail,
 		HomeTeamID:                 homeTeamID,
 		HomeChannelID:              homeChannelID,
+		JoinTeamIDs:                joinTeamIDs,
 		JoinChannelIDs:             joinChannelIDs,
 		HasProfileImage:            len(profileImage) > 0,
 		RequestToken:               input.RequestToken,
@@ -469,10 +482,10 @@ func (p *Plugin) botApprovalAttachment(req *botRequest, requester *model.User) *
 	return att
 }
 
-// botHomeFields returns the always-visible Home team / Home channel / Also join
+// botHomeFields returns the always-visible Teams / Home channel / Channels
 // fields for the bot approval card. Empty when the request has no home (legacy).
 func (p *Plugin) botHomeFields(req *botRequest) []*model.MessageAttachmentField {
-	if req.HomeTeamID == "" && req.HomeChannelID == "" && len(req.JoinChannelIDs) == 0 {
+	if req.HomeTeamID == "" && req.HomeChannelID == "" && len(req.JoinTeamIDs) == 0 && len(req.JoinChannelIDs) == 0 {
 		return nil
 	}
 	teamID := req.HomeTeamID
@@ -486,9 +499,22 @@ func (p *Plugin) botHomeFields(req *botRequest) []*model.MessageAttachmentField 
 		}
 	}
 	fields := make([]*model.MessageAttachmentField, 0, 3)
-	if teamID != "" || req.HomeChannelID != "" {
+	teamIDs := make([]string, 0, 1+len(req.JoinTeamIDs))
+	if teamID != "" {
+		teamIDs = append(teamIDs, teamID)
+	}
+	for _, id := range req.JoinTeamIDs {
+		if id = strings.TrimSpace(id); id != "" && id != teamID {
+			teamIDs = append(teamIDs, id)
+		}
+	}
+	if list := p.teamBulletList(teamIDs); list != "" {
 		fields = append(fields, &model.MessageAttachmentField{
-			Title: "Home team", Value: escapeMarkdown(p.teamDisplayName(teamID)), Short: false,
+			Title: "Teams", Value: list, Short: false,
+		})
+	} else if teamID != "" || req.HomeChannelID != "" {
+		fields = append(fields, &model.MessageAttachmentField{
+			Title: "Teams", Value: escapeMarkdown(p.teamDisplayName(teamID)), Short: false,
 		})
 	}
 	if req.HomeChannelID != "" {
@@ -504,17 +530,54 @@ func (p *Plugin) botHomeFields(req *botRequest) []*model.MessageAttachmentField 
 	}
 	if list := p.channelBulletList(extra); list != "" {
 		fields = append(fields, &model.MessageAttachmentField{
-			Title: "Also join", Value: list, Short: false,
+			Title: "Channels", Value: list, Short: false,
 		})
 	}
 	return fields
 }
 
-// normalizeBotJoinChannels validates extra join targets on the home team,
-// drops blanks/duplicates/home, and caps the list.
-func (p *Plugin) normalizeBotJoinChannels(requester *model.User, homeTeamID, homeChannelID string, ids []string) ([]string, error) {
+// normalizeBotJoinTeams validates extra teams beyond home, drops
+// blanks/duplicates/home, and caps the list. Requester must belong to each.
+func (p *Plugin) normalizeBotJoinTeams(requester *model.User, homeTeamID string, ids []string) ([]string, error) {
 	if len(ids) == 0 {
 		return nil, nil
+	}
+	out := make([]string, 0, len(ids))
+	seen := map[string]bool{}
+	if homeTeamID != "" {
+		seen[homeTeamID] = true
+	}
+	for _, id := range ids {
+		id = strings.TrimSpace(id)
+		if id == "" || seen[id] {
+			continue
+		}
+		if msg := p.requesterTeamBlocker(id, requester); msg != "" {
+			return nil, errors.New("Teams: " + msg)
+		}
+		seen[id] = true
+		out = append(out, id)
+		if len(out) > maxBotJoinTeams {
+			return nil, errors.Errorf("Pick at most %d additional teams for the bot to join.", maxBotJoinTeams)
+		}
+	}
+	return out, nil
+}
+
+// normalizeBotJoinChannels validates extra join targets on the home team or
+// any join team, drops blanks/duplicates/home, and caps the list.
+func (p *Plugin) normalizeBotJoinChannels(requester *model.User, homeTeamID, homeChannelID string, joinTeamIDs, ids []string) ([]string, error) {
+	if len(ids) == 0 {
+		return nil, nil
+	}
+	allowedTeams := map[string]bool{}
+	if homeTeamID != "" {
+		allowedTeams[homeTeamID] = true
+	}
+	for _, id := range joinTeamIDs {
+		if id = strings.TrimSpace(id); id != "" {
+			allowedTeams[id] = true
+		}
 	}
 	out := make([]string, 0, len(ids))
 	seen := map[string]bool{}
@@ -526,8 +589,15 @@ func (p *Plugin) normalizeBotJoinChannels(requester *model.User, homeTeamID, hom
 		if id == "" || seen[id] {
 			continue
 		}
-		if err := p.requireBotHome(requester, homeTeamID, id); err != nil {
-			return nil, errors.Errorf("Also-join channel: %s", err.Error())
+		ch, appErr := p.API.GetChannel(id)
+		if appErr != nil || ch == nil {
+			return nil, errors.New("Channels: that channel could not be found.")
+		}
+		if !allowedTeams[ch.TeamId] {
+			return nil, errors.New("Channels: pick channels only on the teams selected above.")
+		}
+		if err := p.requireBotHome(requester, ch.TeamId, id); err != nil {
+			return nil, errors.Errorf("Channels: %s", err.Error())
 		}
 		seen[id] = true
 		out = append(out, id)
@@ -536,6 +606,21 @@ func (p *Plugin) normalizeBotJoinChannels(requester *model.User, homeTeamID, hom
 		}
 	}
 	return out, nil
+}
+
+// teamBulletList formats team IDs as one display-name line each.
+func (p *Plugin) teamBulletList(teamIDs []string) string {
+	lines := make([]string, 0, len(teamIDs))
+	seen := map[string]bool{}
+	for _, id := range teamIDs {
+		id = strings.TrimSpace(id)
+		if id == "" || seen[id] {
+			continue
+		}
+		seen[id] = true
+		lines = append(lines, "• "+escapeMarkdown(p.teamDisplayName(id)))
+	}
+	return strings.Join(lines, "\n")
 }
 
 // channelBulletList formats channel IDs as one "~name — Display" line each.

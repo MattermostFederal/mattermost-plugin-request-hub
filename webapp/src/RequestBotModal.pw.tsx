@@ -42,7 +42,7 @@ async function fillRequired(page: import('@playwright/test').Page, username = 'h
     await page.getByLabel('Purpose').fill(purpose);
     await page.getByLabel('Architecture link (optional)').fill('https://docs.example/arch');
     await page.getByLabel('Integration endpoint').fill('https://ci.example/hooks/mm');
-    await expect(page.getByLabel('Home team')).toHaveValue('team1');
+    await expect(page.getByText('Team One')).toBeVisible();
     await expect(page.getByLabel('Home channel')).toHaveValue('chan1');
 }
 
@@ -168,8 +168,10 @@ test.describe('RequestBotModal', () => {
         });
         await mount(<StoreHarness pluginState={open}><RequestBotModal/></StoreHarness>);
         await expect(page.getByText('Regular user (member); never Team Admin or System Admin')).toBeVisible();
-        await expect(page.getByLabel('Home team')).toHaveValue('team1');
-        await page.getByLabel('Home team').selectOption('team2');
+        await expect(page.getByText('Team One')).toBeVisible();
+        await page.getByRole('button', {name: 'Remove Team One'}).click();
+        await page.getByLabel('Teams').selectOption('team2');
+        await expect(page.getByText('Crimson')).toBeVisible();
         await expect(page.getByLabel('Home channel')).toHaveValue('chan9');
         await page.getByLabel('Bot username').fill(' helper-bot ');
         await page.getByLabel('Display name').fill(' Helper Bot ');
@@ -192,6 +194,7 @@ test.describe('RequestBotModal', () => {
             hosting_env: 'ci_cd',
         });
         expect(sent).not.toHaveProperty('hosting_other_detail');
+        expect(sent).not.toHaveProperty('join_team_ids');
     });
 
     test('an outgoing webhook needs an http or https callback URL', async ({mount, page}) => {

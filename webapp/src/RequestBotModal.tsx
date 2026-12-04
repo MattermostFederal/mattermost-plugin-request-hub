@@ -100,9 +100,118 @@ const HOSTING_OPTIONS: Array<{value: HostingEnv; label: string}> = [
     {value: 'other', label: 'Other'},
 ];
 
-const channelLabel = (ch: BotHomeChannel) => {
+const channelLabel = (ch: BotHomeChannel, teamName?: string) => {
     const kind = ch.type === 'P' ? 'private' : 'public';
-    return `${ch.display_name || ch.name} (~${ch.name}, ${kind})`;
+    const base = `${ch.display_name || ch.name} (~${ch.name}, ${kind})`;
+    return teamName ? `${base} · ${teamName}` : base;
+};
+
+type ChipOption = {id: string; label: string; menuLabel?: string};
+
+type ChipMultiSelectProps = {
+    id: string;
+    label: string;
+    options: ChipOption[];
+    selectedIds: string[];
+    onChange: (ids: string[]) => void;
+    disabled?: boolean;
+    loading?: boolean;
+    placeholder?: string;
+    help?: string;
+};
+
+const chipWrapStyle: React.CSSProperties = {
+    display: 'flex',
+    flexWrap: 'wrap',
+    gap: 4,
+};
+
+const chipStyle: React.CSSProperties = {
+    display: 'inline-flex',
+    alignItems: 'center',
+    gap: 4,
+    padding: '2px 8px',
+    borderRadius: 12,
+    background: 'rgba(28, 88, 217, 0.12)',
+    fontSize: 13,
+};
+
+const ChipMultiSelect = ({
+    id,
+    label,
+    options,
+    selectedIds,
+    onChange,
+    disabled,
+    loading,
+    placeholder,
+    help,
+}: ChipMultiSelectProps) => {
+    const byId = new Map(options.map((o) => [o.id, o]));
+    const available = options.filter((o) => !selectedIds.includes(o.id));
+    return (
+        <div style={fieldStyle}>
+            <label htmlFor={id}>{label}</label>
+            <div
+                style={{
+                    ...chipWrapStyle,
+                    padding: selectedIds.length ? '6px 6px 2px' : 0,
+                    marginBottom: selectedIds.length ? 6 : 0,
+                }}
+            >
+                {selectedIds.map((sid) => {
+                    const opt = byId.get(sid);
+                    const chipLabel = opt?.label || sid;
+                    return (
+                        <span
+                            key={sid}
+                            style={chipStyle}
+                        >
+                            {chipLabel}
+                            <button
+                                type='button'
+                                aria-label={`Remove ${chipLabel}`}
+                                style={{
+                                    border: 'none',
+                                    background: 'transparent',
+                                    cursor: disabled ? 'not-allowed' : 'pointer',
+                                    padding: 0,
+                                    fontSize: 14,
+                                    lineHeight: 1,
+                                }}
+                                disabled={disabled}
+                                onClick={() => onChange(selectedIds.filter((x) => x !== sid))}
+                            >
+                                {'×'}
+                            </button>
+                        </span>
+                    );
+                })}
+            </div>
+            <select
+                id={id}
+                className='form-control'
+                value=''
+                disabled={disabled || loading || available.length === 0}
+                onChange={(e) => {
+                    const next = e.target.value;
+                    if (!next) {
+                        return;
+                    }
+                    onChange(selectedIds.includes(next) ? selectedIds : [...selectedIds, next]);
+                }}
+            >
+                <option value=''>{loading ? 'Loading…' : (placeholder || 'Add…')}</option>
+                {available.map((o) => (
+                    <option
+                        key={o.id}
+                        value={o.id}
+                    >{o.menuLabel || o.label}</option>
+                ))}
+            </select>
+            {help ? <small style={{opacity: 0.6}}>{help}</small> : null}
+        </div>
+    );
 };
 
 /** Read a PNG/JPEG file, downscale if needed, and return a data URL under the size cap. */
@@ -192,7 +301,7 @@ export const RequestBotModal = () => {
 
     const [teams, setTeams] = useState<BotHomeTeam[]>([]);
     const [channels, setChannels] = useState<BotHomeChannel[]>([]);
-    const [homeTeamId, setHomeTeamId] = useState('');
+    const [teamIds, setTeamIds] = useState<string[]>([]);
     const [homeChannelId, setHomeChannelId] = useState('');
     const [joinChannelIds, setJoinChannelIds] = useState<string[]>([]);
     const [profileImage, setProfileImage] = useState('');
@@ -231,7 +340,7 @@ export const RequestBotModal = () => {
         setHostingOtherDetail('');
         setTeams([]);
         setChannels([]);
-        setHomeTeamId('');
+        setTeamIds([]);
         setHomeChannelId('');
         setJoinChannelIds([]);
         setProfileImage('');
@@ -311,7 +420,7 @@ export const RequestBotModal = () => {
                 }
                 setTeams(list);
                 const preferred = list.find((t) => t.id === currentTeamId)?.id || list[0]?.id || '';
-                setHomeTeamId(preferred);
+                setTeamIds(preferred ? [preferred] : []);
             }).
             catch(() => {
                 if (!cancelled) {
@@ -329,7 +438,7 @@ export const RequestBotModal = () => {
     }, [isOpen, currentTeamId]);
 
     useEffect(() => {
-        if (!isOpen || !homeTeamId) {
+        if (!isOpen || teamIds.length === 0) {
             setChannels([]);
             setHomeChannelId('');
             setJoinChannelIds([]);
@@ -339,19 +448,31 @@ export const RequestBotModal = () => {
         setLoadingChannels(true);
         setHomeChannelId('');
         setJoinChannelIds([]);
-        fetchBotHomeChannels(homeTeamId).
-            then((list) => {
+        Promise.all(teamIds.map((id) => fetchBotHomeChannels(id))).
+            then((lists) => {
                 if (cancelled) {
                     return;
                 }
-                setChannels(list);
-                const preferred = list.find((c) => c.id === currentChannelId)?.id || list[0]?.id || '';
+                const merged: BotHomeChannel[] = [];
+                const seen = new Set<string>();
+                lists.forEach((list, i) => {
+                    const teamId = teamIds[i];
+                    list.forEach((ch) => {
+                        if (seen.has(ch.id)) {
+                            return;
+                        }
+                        seen.add(ch.id);
+                        merged.push({...ch, team_id: ch.team_id || teamId});
+                    });
+                });
+                setChannels(merged);
+                const preferred = merged.find((c) => c.id === currentChannelId)?.id || merged[0]?.id || '';
                 setHomeChannelId(preferred);
             }).
             catch(() => {
                 if (!cancelled) {
                     setChannels([]);
-                    setHomeLoadError('Could not load channels for that team.');
+                    setHomeLoadError('Could not load channels for those teams.');
                 }
             }).
             finally(() => {
@@ -362,7 +483,7 @@ export const RequestBotModal = () => {
         return () => {
             cancelled = true;
         };
-    }, [isOpen, homeTeamId, currentChannelId]);
+    }, [isOpen, teamIds.join(','), currentChannelId]);
 
     useEffect(() => {
         setJoinChannelIds((prev) => prev.filter((id) => id !== homeChannelId));
@@ -421,8 +542,8 @@ export const RequestBotModal = () => {
         if (hostingEnv === 'other' && !hostingOtherDetail.trim()) {
             return 'Specify where the script or service runs when Hosting is Other.';
         }
-        if (!homeTeamId || !homeChannelId) {
-            return 'Pick a home team and channel.';
+        if (!teamIds.length || !homeChannelId) {
+            return 'Pick at least one team and a home channel.';
         }
         if (requestOutgoingWebhook) {
             if (!outgoingCallbackURL.trim()) {
@@ -442,6 +563,8 @@ export const RequestBotModal = () => {
         setSubmitting(true);
         setError('');
         try {
+            const homeTeamId = channels.find((c) => c.id === homeChannelId)?.team_id || teamIds[0] || '';
+            const extraTeamIds = teamIds.filter((id) => id && id !== homeTeamId);
             const result = await submitBotRequest({
                 username: username.trim(),
                 display_name: displayName.trim(),
@@ -455,6 +578,7 @@ export const RequestBotModal = () => {
                 architecture_url: architectureURL.trim() || undefined,
                 home_team_id: homeTeamId,
                 home_channel_id: homeChannelId,
+                join_team_ids: extraTeamIds.length ? extraTeamIds : undefined,
                 join_channel_ids: joinChannelIds.length ? joinChannelIds : undefined,
                 profile_image: profileImage || undefined,
                 integration_endpoint: integrationURL.trim(),
@@ -652,120 +776,70 @@ export const RequestBotModal = () => {
 
                         <div style={sectionStyle}>
                             <div style={{fontWeight: 600, marginBottom: 8}}>{'Security declaration'}</div>
-                            <div style={fieldStyle}>
-                                <label htmlFor='bot-home-team'>{'Home team'}</label>
-                                <select
-                                    id='bot-home-team'
-                                    className='form-control'
-                                    value={homeTeamId}
-                                    disabled={loadingTeams || submitting}
-                                    onChange={(e) => setHomeTeamId(e.target.value)}
-                                >
-                                    <option value=''>{loadingTeams ? 'Loading teams…' : 'Select a team'}</option>
-                                    {teams.map((t) => (
-                                        <option
-                                            key={t.id}
-                                            value={t.id}
-                                        >{t.display_name || t.name}</option>
-                                    ))}
-                                </select>
-                            </div>
+                            <ChipMultiSelect
+                                id='bot-teams'
+                                label='Teams'
+                                options={teams.map((t) => ({
+                                    id: t.id,
+                                    label: t.display_name || t.name,
+                                }))}
+                                selectedIds={teamIds}
+                                onChange={setTeamIds}
+                                disabled={submitting}
+                                loading={loadingTeams}
+                                placeholder={loadingTeams ? 'Loading teams…' : 'Add a team…'}
+                                help='Teams you belong to. The bot joins each on approval. Pick one at a time; remove with ×.'
+                            />
                             <div style={fieldStyle}>
                                 <label htmlFor='bot-home-channel'>{'Home channel'}</label>
                                 <select
                                     id='bot-home-channel'
                                     className='form-control'
                                     value={homeChannelId}
-                                    disabled={!homeTeamId || loadingChannels || submitting}
+                                    disabled={!teamIds.length || loadingChannels || submitting}
                                     onChange={(e) => setHomeChannelId(e.target.value)}
                                 >
                                     <option value=''>{loadingChannels ? 'Loading channels…' : 'Select a channel'}</option>
-                                    {channels.map((c) => (
-                                        <option
-                                            key={c.id}
-                                            value={c.id}
-                                        >{channelLabel(c)}</option>
-                                    ))}
+                                    {channels.map((c) => {
+                                        const teamName = teamIds.length > 1 ?
+                                            (teams.find((t) => t.id === c.team_id)?.display_name || teams.find((t) => t.id === c.team_id)?.name) :
+                                            undefined;
+                                        return (
+                                            <option
+                                                key={c.id}
+                                                value={c.id}
+                                            >{channelLabel(c, teamName)}</option>
+                                        );
+                                    })}
                                 </select>
-                                <small style={{opacity: 0.6}}>{'Only teams and channels you belong to. The bot is auto-joined here on approval.'}</small>
+                                <small style={{opacity: 0.6}}>{'Primary channel on one of the teams above. The bot is auto-joined here on approval.'}</small>
                                 {homeLoadError ? <div
                                     className='alert alert-danger'
                                     style={{marginTop: 8}}
                                                  >{homeLoadError}</div> : null}
                             </div>
-                            <div style={fieldStyle}>
-                                <label htmlFor='bot-also-join'>{'Also join (optional)'}</label>
-                                <div
-                                    style={{
-                                        display: 'flex',
-                                        flexWrap: 'wrap',
-                                        gap: 4,
-                                        padding: joinChannelIds.length ? '6px 6px 2px' : 0,
-                                        marginBottom: joinChannelIds.length ? 6 : 0,
-                                    }}
-                                >
-                                    {joinChannelIds.map((id) => {
-                                        const ch = channels.find((c) => c.id === id);
-                                        const label = ch ? `~${ch.name}` : id;
-                                        return (
-                                            <span
-                                                key={id}
-                                                style={{
-                                                    display: 'inline-flex',
-                                                    alignItems: 'center',
-                                                    gap: 4,
-                                                    padding: '2px 8px',
-                                                    borderRadius: 12,
-                                                    background: 'rgba(28, 88, 217, 0.12)',
-                                                    fontSize: 13,
-                                                }}
-                                            >
-                                                {label}
-                                                <button
-                                                    type='button'
-                                                    aria-label={`Remove ${label}`}
-                                                    style={{
-                                                        border: 'none',
-                                                        background: 'transparent',
-                                                        cursor: submitting ? 'not-allowed' : 'pointer',
-                                                        padding: 0,
-                                                        fontSize: 14,
-                                                        lineHeight: 1,
-                                                    }}
-                                                    disabled={submitting}
-                                                    onClick={() => setJoinChannelIds((prev) => prev.filter((x) => x !== id))}
-                                                >
-                                                    {'×'}
-                                                </button>
-                                            </span>
-                                        );
+                            <ChipMultiSelect
+                                id='bot-channels'
+                                label='Channels (optional)'
+                                options={channels.
+                                    filter((c) => c.id !== homeChannelId).
+                                    map((c) => {
+                                        const teamName = teamIds.length > 1 ?
+                                            (teams.find((t) => t.id === c.team_id)?.display_name || teams.find((t) => t.id === c.team_id)?.name) :
+                                            undefined;
+                                        return {
+                                            id: c.id,
+                                            label: `~${c.name}`,
+                                            menuLabel: channelLabel(c, teamName),
+                                        };
                                     })}
-                                </div>
-                                <select
-                                    id='bot-also-join'
-                                    className='form-control'
-                                    value=''
-                                    disabled={!homeTeamId || loadingChannels || submitting || channels.filter((c) => c.id !== homeChannelId && !joinChannelIds.includes(c.id)).length === 0}
-                                    onChange={(e) => {
-                                        const id = e.target.value;
-                                        if (!id) {
-                                            return;
-                                        }
-                                        setJoinChannelIds((prev) => (prev.includes(id) ? prev : [...prev, id]));
-                                    }}
-                                >
-                                    <option value=''>{loadingChannels ? 'Loading channels…' : 'Add a channel…'}</option>
-                                    {channels.
-                                        filter((c) => c.id !== homeChannelId && !joinChannelIds.includes(c.id)).
-                                        map((c) => (
-                                            <option
-                                                key={c.id}
-                                                value={c.id}
-                                            >{channelLabel(c)}</option>
-                                        ))}
-                                </select>
-                                <small style={{opacity: 0.6}}>{'Pick one channel at a time. Each appears as a chip you can remove with ×. Same team as home only.'}</small>
-                            </div>
+                                selectedIds={joinChannelIds}
+                                onChange={setJoinChannelIds}
+                                disabled={submitting || !teamIds.length}
+                                loading={loadingChannels}
+                                placeholder={loadingChannels ? 'Loading channels…' : 'Add a channel…'}
+                                help='Extra channels on the selected teams. Pick one at a time; each appears as a chip you can remove with ×.'
+                            />
                             <div style={fieldStyle}>
                                 <label>{'Mattermost role'}</label>
                                 <div style={readOnlyFieldStyle}>{'Regular user (member); never Team Admin or System Admin'}</div>

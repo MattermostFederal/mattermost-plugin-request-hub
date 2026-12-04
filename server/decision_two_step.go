@@ -329,9 +329,24 @@ func (p *Plugin) fulfillBotRequest(req *botRequest, bot *model.Bot, actingUser, 
 	var outgoingWebhookCreated bool
 	var partialErrors []string
 
-	// The bot joins its home channel and any extra join channels even without
-	// a webhook, so it is visible where its requester said it belongs.
+	// The bot joins extra teams (no channel required), then its home channel
+	// and any extra join channels, so it is visible where its requester said.
 	homeJoined := false
+	seenTeam := map[string]bool{}
+	if req.HomeTeamID != "" {
+		seenTeam[req.HomeTeamID] = true
+	}
+	for _, teamID := range req.JoinTeamIDs {
+		teamID = strings.TrimSpace(teamID)
+		if teamID == "" || seenTeam[teamID] {
+			continue
+		}
+		seenTeam[teamID] = true
+		if joinErr := p.ensureTeamMember(teamID, bot.UserId); joinErr != nil {
+			partialErrors = append(partialErrors, fmt.Sprintf("adding the bot to a team failed: %s", joinErr.Error()))
+			p.API.LogError("failed to add bot to a requested team", "bot_user_id", bot.UserId, "team_id", teamID, "error", joinErr.Error())
+		}
+	}
 	joinIDs := make([]string, 0, 1+len(req.JoinChannelIDs))
 	if req.HomeChannelID != "" {
 		joinIDs = append(joinIDs, req.HomeChannelID)

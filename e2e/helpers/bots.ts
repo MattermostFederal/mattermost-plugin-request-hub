@@ -27,6 +27,7 @@ export type BotRequestBody = {
     hosting_other_detail?: string;
     home_team_id?: string;
     home_channel_id?: string;
+    join_team_ids?: string[];
     join_channel_ids?: string[];
 };
 
