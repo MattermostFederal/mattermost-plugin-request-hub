@@ -12,11 +12,11 @@ const open = {botRequestModalOpen: true};
 
 const TEAMS = [{id: 'team1', name: 'team-one', display_name: 'Team One'}, {id: 'team2', name: 'crimson', display_name: 'Crimson'}];
 const CHANNELS_T1 = [
-    {id: 'chan1', name: 'town-square', display_name: 'Town Square', type: 'O'},
-    {id: 'chan2', name: 'ops', display_name: 'Ops', type: 'P'},
+    {id: 'chan1', name: 'town-square', display_name: 'Town Square', type: 'O', team_id: 'team1'},
+    {id: 'chan2', name: 'ops', display_name: 'Ops', type: 'P', team_id: 'team1'},
 ];
 const CHANNELS_T2 = [
-    {id: 'chan9', name: 'alerts', display_name: 'Alerts', type: 'O'},
+    {id: 'chan9', name: 'alerts', display_name: 'Alerts', type: 'O', team_id: 'team2'},
 ];
 
 async function stubBotForm(page: import('@playwright/test').Page, compliance: {enabled: boolean; text?: string; sha256?: string} = {enabled: false}) {
@@ -81,6 +81,7 @@ test.describe('RequestBotModal', () => {
         await page.getByRole('button', {name: 'Submit request'}).click();
         await expect(page.getByRole('alert')).toHaveText('An integration endpoint is required (https URL).');
         await page.getByLabel('Integration endpoint').fill('https://ci.example/hooks/mm');
+        await pickTeamAndChannel(page);
         await page.getByRole('button', {name: 'Submit request'}).click();
         await expect(page.getByTestId('bot-arch-confirm')).toBeVisible();
         await page.getByRole('button', {name: 'Go back'}).click();
