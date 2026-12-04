@@ -104,8 +104,9 @@ func TestCheckBotDeclaration_Required(t *testing.T) {
 	})
 	require.ErrorContains(t, err, "https://")
 
+	credURL := "https://" + "user:secret@" + "docs.example/arch" // intentional credentials case
 	_, err = checkBotDeclaration(nil, botDeclaration{
-		Purpose: "Posts", ArchitectureURL: "https://user:pass@docs.example/arch",
+		Purpose: "Posts", ArchitectureURL: credURL,
 		IntegrationURL: testBotIntegURL, HostingEnv: hostingCICD,
 	})
 	require.ErrorContains(t, err, "credentials")
