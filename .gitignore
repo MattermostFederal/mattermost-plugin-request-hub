@@ -48,3 +48,9 @@ webapp/coverage-merged/
 webapp/.v8-ct-coverage/
 webapp/.v8-unit-coverage/
 webapp/.v8-merged-coverage/
+
+# Python bytecode from tools/
+__pycache__/
+
+# Local dev server data (make docker-setup)
+docker/

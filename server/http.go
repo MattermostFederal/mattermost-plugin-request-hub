@@ -61,12 +61,16 @@ const (
 	routeSubmitOutgoingWebhookWebapp = "/api/v1/submit_outgoing_webhook_request"
 	routeSidebarCategories           = "/api/v1/sidebar_categories" // ?team_id=... — list caller's sidebar categories
 	routeConfig                      = "/api/v1/config"
-	routeBotForm                     = "/api/v1/bot_form"           // the bot form's compliance statement
-	routeAuditExport                 = "/api/v1/audit/export"       // every request history as CSV or JSON, System Admins only
-	routeAuditRequests               = "/api/v1/audit/requests"     // the audit history list for the webapp, System Admins only
-	routeAuditRequest                = "/api/v1/audit/request"      // one request's history for the webapp, ?id=..., System Admins only
-	routeAuditBotForensic            = "/api/v1/audit/bot_forensic" // live bot activity for the audit history UI, System Admins only
-	routeAuditAccess                 = "/api/v1/audit/access"       // whether the caller may view the audit history or request a copy
+	routeBotForm                     = "/api/v1/bot_form"                       // the bot form's compliance statement
+	routeBotQuestionnaire            = "/api/v1/bot_questionnaire"              // POST a completed bot questionnaire PDF; staged for submit
+	routeBotQuestionnairePDF         = "/api/v1/bot_questionnaire.pdf"          // GET the bot questionnaire, prefilled from the bot form
+	routeQuestionnaireTemplate       = "/api/v1/bot_questionnaire_template"     // GET, POST (a PDF) or DELETE the questionnaire template, System Admins only
+	routeQuestionnaireTemplatePDF    = "/api/v1/bot_questionnaire_template.pdf" // GET the blank template, System Admins only
+	routeAuditExport                 = "/api/v1/audit/export"                   // every request history as CSV or JSON, System Admins only
+	routeAuditRequests               = "/api/v1/audit/requests"                 // the audit history list for the webapp, System Admins only
+	routeAuditRequest                = "/api/v1/audit/request"                  // one request's history for the webapp, ?id=..., System Admins only
+	routeAuditBotForensic            = "/api/v1/audit/bot_forensic"             // live bot activity for the audit history UI, System Admins only
+	routeAuditAccess                 = "/api/v1/audit/access"                   // whether the caller may view the audit history or request a copy
 	routeSubmitAuditExportWebapp     = "/api/v1/submit_audit_export_request"
 	routeApproveAuditExport          = "/api/v1/approve_audit_export"
 	routeDenyAuditExport             = "/api/v1/deny_audit_export"
@@ -127,7 +131,12 @@ func (p *Plugin) ServeHTTP(_ *plugin.Context, w http.ResponseWriter, r *http.Req
 	if p.serveMCPIfMatch(w, r) {
 		return
 	}
-	r.Body = http.MaxBytesReader(w, r.Body, maxRequestBodyBytes)
+	bodyLimit := int64(maxRequestBodyBytes)
+	if r.URL.Path == routeBotQuestionnaire || r.URL.Path == routeQuestionnaireTemplate {
+		// A questionnaire or template upload is a PDF, not a JSON form.
+		bodyLimit = maxQuestionnaireBytes
+	}
+	r.Body = http.MaxBytesReader(w, r.Body, bodyLimit)
 
 	switch r.URL.Path {
 	case routeAuditExport:
@@ -252,6 +261,14 @@ func (p *Plugin) ServeHTTP(_ *plugin.Context, w http.ResponseWriter, r *http.Req
 		p.handleConfig(w, r)
 	case routeBotForm:
 		p.handleBotForm(w, r)
+	case routeBotQuestionnaire:
+		p.handleBotQuestionnaireUpload(w, r)
+	case routeBotQuestionnairePDF:
+		p.handleBotQuestionnairePDF(w, r)
+	case routeQuestionnaireTemplate:
+		p.handleQuestionnaireTemplate(w, r)
+	case routeQuestionnaireTemplatePDF:
+		p.handleQuestionnaireTemplatePDF(w, r)
 	case routeSidebarCategories:
 		p.handleListSidebarCategories(w, r)
 	default:
@@ -403,6 +420,7 @@ func (p *Plugin) handleUserAutocomplete(w http.ResponseWriter, r *http.Request) 
 	}
 	teamID := strings.TrimSpace(r.URL.Query().Get("team_id"))
 	notInTeamID := strings.TrimSpace(r.URL.Query().Get("not_in_team_id"))
+	noBots := r.URL.Query().Get("no_bots") == "true"
 
 	if (teamID == "" && notInTeamID == "") || (teamID != "" && notInTeamID != "") {
 		writeJSON(w, []any{})
@@ -472,6 +490,9 @@ func (p *Plugin) handleUserAutocomplete(w http.ResponseWriter, r *http.Request) 
 	}
 	if teammatesOnly {
 		users = p.usersSharingATeam(userID, notInTeamID, users)
+	}
+	if noBots {
+		users = slices.DeleteFunc(users, func(u *model.User) bool { return u.IsBot })
 	}
 	if len(users) > 20 {
 		users = users[:20]
@@ -1150,13 +1171,10 @@ func (p *Plugin) handleBotDialogSubmit(w http.ResponseWriter, r *http.Request) {
 		DisplayName: submissionString(submission.Submission, fieldBotDisplayName),
 		OwnerUserID: submissionString(submission.Submission, fieldBotOwner),
 
-		Purpose:            submissionString(submission.Submission, fieldBotPurpose),
-		ArchitectureURL:    submissionString(submission.Submission, fieldBotArchitectureURL),
-		IntegrationURL:     submissionString(submission.Submission, fieldBotIntegrationURL),
-		HostingEnv:         submissionString(submission.Submission, fieldBotHostingEnv),
-		HostingOtherDetail: submissionString(submission.Submission, fieldBotHostingOtherDetail),
-		HomeTeamID:         submission.TeamId,
-		HomeChannelID:      submission.ChannelId,
+		BackupOwnerUserID: submissionString(submission.Submission, fieldBotBackupOwner),
+		Purpose:           submissionString(submission.Submission, fieldBotPurpose),
+		HomeTeamID:        submission.TeamId,
+		HomeChannelID:     submission.ChannelId,
 
 		ComplianceAccepted: submissionBool(submission.Submission, fieldBotCompliance),
 		ComplianceTextHash: submission.State,
@@ -1912,11 +1930,8 @@ func (p *Plugin) handleSubmitBotWebapp(w http.ResponseWriter, r *http.Request) {
 		Username                   string `json:"username"`
 		DisplayName                string `json:"display_name"`
 		BotOwner                   string `json:"bot_owner"`
+		BackupOwner                string `json:"backup_owner"`
 		Purpose                    string `json:"purpose"`
-		ArchitectureURL            string `json:"architecture_url"`
-		IntegrationURL             string `json:"integration_endpoint"`
-		HostingEnv                 string `json:"hosting_env"`
-		HostingOtherDetail         string `json:"hosting_other_detail"`
 		HomeTeamID                 string `json:"home_team_id"`
 		HomeChannelID              string `json:"home_channel_id"`
 		RequestToken               bool   `json:"request_token"`
@@ -1927,23 +1942,33 @@ func (p *Plugin) handleSubmitBotWebapp(w http.ResponseWriter, r *http.Request) {
 		OutgoingWebhookCallbackURL string `json:"outgoing_webhook_callback_url"`
 		ComplianceAccepted         bool   `json:"compliance_accepted"`
 		ComplianceTextHash         string `json:"compliance_text_hash"`
+		QuestionnaireID            string `json:"questionnaire_id"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&payload); err != nil {
 		http.Error(w, "invalid request body", http.StatusBadRequest)
 		return
 	}
 
+	// The form's picker names the backup owner by username.
+	var backupOwnerID string
+	if name := strings.TrimPrefix(strings.TrimSpace(payload.BackupOwner), "@"); name != "" {
+		backup, appErr := p.API.GetUserByUsername(name)
+		if appErr != nil || backup == nil {
+			writeJSON(w, map[string]string{"error": "The backup owner must be picked from the list."})
+			return
+		}
+		backupOwnerID = backup.Id
+	}
+
 	msg, err := p.submitBotRequest(userID, botRequestInput{
+		QuestionnaireID:            payload.QuestionnaireID,
 		ComplianceAccepted:         payload.ComplianceAccepted,
 		ComplianceTextHash:         payload.ComplianceTextHash,
 		Username:                   payload.Username,
 		DisplayName:                payload.DisplayName,
 		OwnerUserID:                payload.BotOwner,
+		BackupOwnerUserID:          backupOwnerID,
 		Purpose:                    payload.Purpose,
-		ArchitectureURL:            payload.ArchitectureURL,
-		IntegrationURL:             payload.IntegrationURL,
-		HostingEnv:                 payload.HostingEnv,
-		HostingOtherDetail:         payload.HostingOtherDetail,
 		HomeTeamID:                 payload.HomeTeamID,
 		HomeChannelID:              payload.HomeChannelID,
 		RequestToken:               payload.RequestToken,

@@ -683,13 +683,18 @@ func TestSubmitBotRequest_Refusals(t *testing.T) {
 		}, wantErr: "incoming webhook channel: webhooks can't target an archived channel"}, with(func(in *botRequestInput) { in.IncomingWebhookChannelID = "ch-in" })},
 		{submitCase{name: "no purpose", wantErr: "purpose is required"}, with(func(in *botRequestInput) { in.Purpose = "  " })},
 		{submitCase{name: "purpose too long", wantErr: "Purpose must be"}, with(func(in *botRequestInput) { in.Purpose = strings.Repeat("p", maxBotPurposeLen+1) })},
-		{submitCase{name: "no integration endpoint", wantErr: "integration endpoint is required"}, with(func(in *botRequestInput) { in.IntegrationURL = "" })},
-		{submitCase{name: "http integration endpoint", wantErr: "https://"}, with(func(in *botRequestInput) { in.IntegrationURL = "http://ci.example/hook" })},
-		{submitCase{name: "unknown hosting environment", wantErr: "script or service runs"}, with(func(in *botRequestInput) { in.HostingEnv = "staging" })},
-		{submitCase{name: "other hosting needs detail", wantErr: "Specify where the script"}, with(func(in *botRequestInput) {
-			in.HostingEnv = hostingOther
-			in.HostingOtherDetail = ""
+		{submitCase{name: "no backup owner", setup: stubRequester, wantErr: "Pick a backup owner"}, with(func(in *botRequestInput) { in.BackupOwnerUserID = " " })},
+		{submitCase{name: "backup owner not an ID", setup: stubRequester, wantErr: "backup owner must be picked"}, with(func(in *botRequestInput) { in.BackupOwnerUserID = "alice" })},
+		{submitCase{name: "backup owner is the owner", setup: stubRequester, wantErr: "someone other than the bot owner"}, with(func(in *botRequestInput) {
+			in.OwnerUserID = testBackupOwnerID
 		})},
+		{submitCase{name: "backup owner is the requester, the default owner", setup: stubRequester, wantErr: "someone other than the bot owner"}, with(func(in *botRequestInput) {
+			in.BackupOwnerUserID = "u_req"
+		})},
+		{submitCase{name: "backup owner deactivated", setup: func(api *plugintest.API) {
+			stubRequester(api)
+			api.On("GetUser", "goneaaaaaaaaaaaaaaaaaaaaaa").Return(&model.User{Id: "goneaaaaaaaaaaaaaaaaaaaaaa", DeleteAt: 1}, nil)
+		}, wantErr: "backup owner must be an active user"}, with(func(in *botRequestInput) { in.BackupOwnerUserID = "goneaaaaaaaaaaaaaaaaaaaaaa" })},
 		{submitCase{name: "no home", setup: stubRequester, wantErr: botHomeMissingMsg}, with(func(in *botRequestInput) { in.HomeChannelID = "" })},
 		{submitCase{name: "requester not on the home team", setup: func(api *plugintest.API) {
 			stubRequester(api)

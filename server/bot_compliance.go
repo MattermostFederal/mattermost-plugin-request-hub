@@ -133,8 +133,16 @@ func slashComplianceText(c *configuration) string {
 // Terms and Conditions statement shown in the submit popup, and the hosting
 // codes the bot inventory export can be narrowed by.
 type botFormDTO struct {
-	Compliance  botComplianceDTO `json:"compliance"`
-	HostingEnvs []botOptionDTO   `json:"hosting_envs"`
+	Compliance    botComplianceDTO    `json:"compliance"`
+	HostingEnvs   []botOptionDTO      `json:"hosting_envs"`
+	Questionnaire botQuestionnaireDTO `json:"questionnaire"`
+}
+
+// botQuestionnaireDTO tells the bot form to offer the onboarding
+// questionnaire, and whether a request must attach it.
+type botQuestionnaireDTO struct {
+	Enabled  bool `json:"enabled"`
+	Required bool `json:"required"`
 }
 
 type botOptionDTO struct {
@@ -155,7 +163,7 @@ func (p *Plugin) handleBotForm(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	c := p.getConfiguration()
-	out := botFormDTO{}
+	out := botFormDTO{Questionnaire: botQuestionnaireDTO{Enabled: true, Required: c.QuestionnaireRequired()}}
 	for _, code := range c.HostingEnvs() {
 		out.HostingEnvs = append(out.HostingEnvs, botOptionDTO{Value: code, Label: hostingEnvLabel(code)})
 	}

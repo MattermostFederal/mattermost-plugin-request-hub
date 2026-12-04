@@ -71,6 +71,9 @@ Earlier versions had a system approver attribute and group. They are no longer r
 | **Pending requests per user** | Default **5**, up to 1000; 0 means no limit. How many requests of each type one user can have waiting for review; each type is counted separately. A second pending request for the same thing is refused: the same channel name in a team, the same nominees in the same channel or team (Channel Admin, Team Admin, team members), the same team URL, the same guest email in a team, the same bot username, or a webhook of the same type and name in the same channel. |
 | **Request expiry (days)** | Default **30**, at most 3650; 0 means requests never expire. Pending requests of any type older than this can no longer be approved: clicking Approve or Deny marks the card expired and closes the requester's ticket. Bot and webhook requests count from submission, even after one approval step. Applies to requests already pending too. |
 | **Require bot compliance acceptance** | On by default. Bot requesters must accept the **Bot compliance statement**: the form shows it as Terms and Conditions when they submit, and they agree there. The request keeps the exact text, its SHA-256 and the time of acceptance; the approval card shows it was accepted and the audit history records it. A form or API submission must send the SHA-256 of the statement it showed, and is refused without it or when it no longer matches. The slash command needs `--accept-compliance`, which accepts the statement configured at that moment (the one a command without the flag prints), and the Agents `request_bot` tool is refused while this is on. A refused submission (box not ticked, no statement hash, or a statement changed while the form was open) is recorded in the server audit log. The acceptance is an acknowledgement, not an approval: both approval steps are still required. |
+| **Require bot questionnaire** | Off by default. When on, a bot request must attach the completed bot questionnaire, a fillable PDF the bot form downloads with what the form already knows filled in and locked. The plugin reads the answers from the PDF when it is attached and refuses it when a required question is unanswered, when the PDF has no fillable fields (printed, scanned or flattened), when it is another form or a copy of an earlier version of the template, or when it was downloaded for a different bot username. The answers are kept with the request, summarized on the approval card, posted in full in the approval thread with the PDF attached, recorded in the audit history and carried into the bot inventory. The slash command, its form and the Agents `request_bot` tool can't attach a file, so they are refused while this is on. When off, the bot form still offers the questionnaire and attaching it is optional. See [Bot questionnaire](#bot-questionnaire). |
+| **Bot questionnaire template** | The fillable PDF bot requesters download. Shows the questions the plugin read from the active template, with **Upload template (PDF)**, downloads of the current and built-in templates, **Reset to built-in** and the change history. See [Bot questionnaire](#bot-questionnaire). |
+| **Bot questionnaire card fields** | Default `data`. Field names from the template whose answers are shown on the approval card and in the verbose security spreadsheet export, separated by commas, at most 6. Every answer is always posted in the approval thread. |
 | **Bot compliance statement** | The Terms and Conditions bot requesters accept. Blank uses the built-in Terms and Conditions (authorized use only; the requester is responsible for everything done with the bot, its tokens and its webhooks; protecting credentials; the bot stays a regular user; activity may be audited; what they declared is accurate). Changing it doesn't change what earlier requesters accepted. |
 | **Bot token lifetime** | **1 to 12 months**, default **12**. How long an access token issued with an approved bot request lasts. The token DM gives the expiry date, and the requester gets reminders before it (see [Token expiry reminders](#token-expiry-reminders)). Only affects tokens issued after the change. Not the same as Request expiry. Needs Mattermost 11.9 or later (see [Token expiry reminders](#token-expiry-reminders)). |
 | **Audit channel detail** | Default **Every lifecycle event**. What is posted to `mattermost-audit-requests`: **Decisions only** (approved, denied, expired), **Every lifecycle event** (also submissions, approval steps, failures, token reminders), or **Everything** (also refused approvals and every relayed message). It changes only the channel. The request history and the server audit log always get every event (see [Audit trail](#audit-trail)). |
@@ -207,6 +210,8 @@ Every event on every request is recorded, with who did it and when:
 - every message in the request's ticket threads, with its text, including messages that weren't relayed
 - bot token expiry reminders, the end of reminders, and the deletion of the message that delivered the token
 - exercise mode seeding and teardown, and requests upgraded from older plugin versions
+- a bot questionnaire attached to a request: which template version it answered and the SHA-256 of the PDF (on the submission), and the file and thread reply it was posted as (`questionnaire_attached`, or `questionnaire_attach_failed` with what went wrong)
+- a System Admin replacing the bot questionnaire template or resetting it to the built-in one (`questionnaire_template_changed`, `questionnaire_template_reset`), with the old and new template's SHA-256. These belong to no request, so they go to the server audit log and the audit channel, not to a request history
 
 Tokens and incoming webhook URLs are never recorded.
 
@@ -259,7 +264,7 @@ While **Allow direct audit export** is on, System Admins can download exports fr
 | `format` | Prefer the type’s first format when omitted. For `full_histories`: `csv` (default) one row per event; `json` one object per request. For `bot_inventory`: `pdf` (default) for reading; `csv` is the Security sheet; `json` is one typed object per bot (snake_case fields). For `bot_forensic`: `csv` downloads a **zip** of dense sheets (`00-summary` … `07-limitations`, plus `forensic.json`); `json` is the full nested document. |
 | `request` | One request ID (`full_histories` only) |
 | `kind` | One request kind: `channel`, `admin` (Channel Admin), `team`, `team_admin`, `team_member`, `team_guest`, `bot`, `webhook`, `audit_export` (`full_histories` only) |
-| `env` | One hosting code: `ci_cd`, `on_prem_server`, `cloud_or_k8s`, `workstation`, `external_saas` or `other`. A bot requested before these codes keeps the environment it was requested with (such as `mattermost-prod`), which also works here. (`bot_inventory` only) |
+| `env` | One hosting code: `ci_cd`, `on_prem_server`, `cloud_or_k8s`, `workstation`, `external_saas` or `other`. Where a bot runs comes from its questionnaire's `hosting` answer; a bot requested without one has none. A bot requested before these codes keeps the environment it was requested with (such as `mattermost-prod`), which also works here. (`bot_inventory` only) |
 | `bot` | The bot's user ID (`bot_forensic` only, and required there) |
 | `requester` | A requester's user ID (not for `bot_forensic`) |
 | `verbose` | `1` / `true` / `yes` adds recommended-extra Security columns on `bot_inventory` CSV and PDF (requester, owner, approver, T&Cs). Default export omits them. JSON always includes the typed fields. Slash: `--verbose`. |
@@ -280,13 +285,14 @@ The `bot_inventory` export lists every bot Request Hub created, oldest first, fo
 
 - its user ID, username and display name, and its status as of the export: `active`, `deactivated`, `deleted`, or `unknown` when the server could not be asked
 - its home team and channel, by ID and by their current display names
-- what the requester declared: purpose, where the integration runs, the integration endpoint and the architecture link. Privilege level and data ingestion are the plugin's fixed policy for new bots (a regular user, with member permissions in the channels it is added to); bots requested before then show what was declared
+- what the requester declared: purpose and backup owner, and from the bot questionnaire (the questions named `hosting`, `integration_endpoint` and `architecture_link`) where the integration runs, the integration endpoint and the architecture link. Privilege level and data ingestion are the plugin's fixed policy for new bots (a regular user, with member permissions in the channels it is added to); bots requested before then show what was declared
 - the owner. A bot requested without one is owned by its requester; the export shows the bot's owner in Mattermost when it has one
 - the requester, the owner (when another user owns it), the request ID, when it was requested, and who approved it and when
 - whether the requester accepted the bot compliance statement, when, and the SHA-256 of the statement's text
+- the bot questionnaire's answers, each with its field name and the question as the template asked it, the template's name and SHA-256, the SHA-256 of the requester's PDF and the ID of the attached file, when one was attached
 - `rh_managed: true` and the time of the export (`as_of`)
 
-**CSV and PDF** use the Security spreadsheet field names. Default (core) fields: Requester, Bot name, Status, Request ID, Bot ID, Approved, Mattermost team, Channel, Purpose, Authentication method, Privilege level, Data ingestion / capabilities, Integration endpoint, Hosting env, Data transit security, Activity logs. `Activity logs` is `true` for every bot Request Hub lists. With `--verbose` / `verbose=1`, recommended-extra columns add requester/owner/approver identity and T&Cs acceptance. Layout `column` (default) is one field per row and one bot per column; `layout=row` is one bot per data row. Long purpose text soft-wraps in column CSV; hashes, IDs and URLs do not. Integration endpoints (and architecture links in forensic JSON) drop userinfo, query and fragment in every format, including typed JSON. JSON ignores layout and verbose.
+**CSV and PDF** use the Security spreadsheet field names. Default (core) fields: Requester, Bot name, Status, Request ID, Bot ID, Approved, Mattermost team, Channel, Purpose, Authentication method, Privilege level, Data ingestion / capabilities, Integration endpoint, Hosting env, Data transit security, Activity logs. `Activity logs` is `true` for every bot Request Hub lists. With `--verbose` / `verbose=1`, recommended-extra columns add requester/owner/backup owner/approver identity, T&Cs acceptance and the bot questionnaire (its status, and the answers to the **Bot questionnaire card fields**); JSON carries every answer. Layout `column` (default) is one field per row and one bot per column; `layout=row` is one bot per data row. Long purpose text soft-wraps in column CSV; hashes, IDs and URLs do not. Integration endpoints (and architecture links in forensic JSON) drop userinfo, query and fragment in every format, including typed JSON. JSON ignores layout and verbose.
 
 The PDF is for reading. The CSV guards against formulas as above.
 
@@ -338,6 +344,38 @@ A request's history keeps relayed messages in full until it reaches 2 MB. After 
 Requests that were already pending when auditing was added get their history from their next event on.
 
 ---
+
+## Bot questionnaire
+
+Bot requesters download a fillable PDF from the bot form, answer it offline and attach it. The plugin reads the answers out of the PDF, so approvers never have to open it. Request Hub ships a one-page built-in questionnaire with four questions: where the bot runs, its integration URL, the data it handles and the systems it connects to, and an optional architecture link. To ask your own questions, upload your own PDF under **Bot questionnaire template**.
+
+### Making a template
+
+Building a template for a customer? Follow [Building a Bot Questionnaire Template](BOT_QUESTIONNAIRE_TEMPLATES.md), which covers every field rule, the reserved names and how to check a PDF before handing it over.
+
+Any fillable PDF with standard (AcroForm) fields works, including one encrypted with only an owner password, as Acrobat often saves forms. Three kinds are refused with a message saying why: an XFA form made in Adobe LiveCycle Designer, whose fields Request Hub can't read (rebuild it in Acrobat with **Prepare Form**), a PDF that needs a password to open, and a PDF with active content: scripts (including Acrobat's field format and validation scripts), attached files, or actions that launch programs, open other files or submit the form. Every requester opens the template and every approver opens the completed PDF, so requesters' uploads with active content are refused too. The easiest start is **Download built-in template**: open it in Acrobat (**Prepare Form**), add, remove or reword fields, and upload it. The plugin reads the PDF as its own schema:
+
+| In Acrobat | What the plugin does with it |
+|------------|------------------------------|
+| Field **Name** | The answer's key. Use short, stable names such as `data` or `vendor_contract`. |
+| Field **Tooltip** | The question, as approvers see it. A field without one shows its name. |
+| **Required** checkbox | The question must be answered before the PDF is accepted. |
+| Field type | Text, multi-line text, dropdowns, list boxes, checkboxes (read as `Yes` or blank) and radio buttons are all read. |
+| Page and position | The order the answers are shown in. |
+
+Some field names are filled in from the bot form, and locked, when a template has them: `bot_username`, `bot_display_name`, `purpose`, `requester`, `owner`, `backup_owner`, `home_team`, `home_channel`, `mattermost_role`, `date_submitted` and `integration_type`. A template without one simply isn't filled in there. The answers to the questions named `integration_endpoint`, `hosting` and `architecture_link` are also copied onto the request: they show on the approval card and fill the spreadsheet's endpoint, hosting and architecture fields and the export's environment filter. Keep `bot_username`: without it the plugin can't refuse a questionnaire filled in for a different bot. Every other field is a question for the requester. Don't add fields for reviewers: approvers review in Mattermost, on the approval card and in its thread.
+
+Uploading shows what the plugin found, for example the questions in order with the required ones marked and the prefilled fields, plus warnings for a template without `bot_username`, without any required question, with fields that have no tooltip, or with card fields it doesn't have. A PDF without fillable fields is refused and changes nothing. Then set **Bot questionnaire card fields** to the answers you want on the approval card.
+
+### Changing the template
+
+A new template takes effect at once. A copy downloaded from an earlier template, including one whose questions were only reworded, is refused with a message asking the requester to download it again. Requests already submitted keep their answers together with the questions as they were asked, so they still read correctly. **Reset to built-in** goes back to the built-in questionnaire.
+
+### Traceability
+
+- Each request keeps the template's name and SHA-256, the SHA-256 of the requester's completed PDF and the ID of the PDF posted in the approval thread. The thread reply shows both hashes. The submission's audit event records them too, and a `questionnaire_attached` event records the file and reply (or `questionnaire_attach_failed`, a failed event, with what went wrong). If the PDF couldn't be posted in any approval thread, it is kept in the plugin's key-value store as `bot_questionnaire_unposted_<request ID>`, and the failed event names that key.
+- Every template ever used is kept by its SHA-256, and replacing or resetting a template keeps the old one. A System Admin can download any of them from the change history, or from `/plugins/com.mattermostfederal.mattermost-plugin-request-hub/api/v1/bot_questionnaire_template.pdf?sha256=<hash>`, to see exactly what a request answered. The built-in template is kept the first time a requester answers it, so a later plugin upgrade doesn't lose it.
+- Replacing or resetting the template is recorded as `questionnaire_template_changed` or `questionnaire_template_reset` in the server audit log and, at **Every lifecycle event** or above, in the audit channel, with who did it and the old and new template's SHA-256. The change history in the setting lists the last 200 changes.
 
 ## Two-way DM relay
 
@@ -495,3 +533,4 @@ Every request is queued for approval, including requests from System Admins.
 - [Team Membership & Guests: User Guide](TEAM_MEMBERSHIP_GUIDE.md)
 - [Bot Account Requests: User Guide](BOT_REQUEST_GUIDE.md)
 - [Webhook Requests: User Guide](WEBHOOK_REQUEST_GUIDE.md)
+- [Building a Bot Questionnaire Template](BOT_QUESTIONNAIRE_TEMPLATES.md)

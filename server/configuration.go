@@ -134,7 +134,13 @@ type configuration struct {
 	// (see BotComplianceText).
 	BotComplianceEnabled   bool
 	BotComplianceStatement string
-	AllowWebhookRequests   bool
+	// BotQuestionnaireRequired makes bot requests carry a completed bot
+	// questionnaire (see bot_questionnaire.go). BotQuestionnaireCardFields
+	// names the answers shown on the approval card. The template itself is
+	// kept in the KV store, not the config.
+	BotQuestionnaireRequired   bool
+	BotQuestionnaireCardFields string
+	AllowWebhookRequests       bool
 	// AllowBugReportRequests lets any user file a bug/feedback report about
 	// Request Hub into the audit channel.
 	AllowBugReportRequests bool

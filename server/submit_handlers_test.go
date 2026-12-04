@@ -160,8 +160,7 @@ func dialogRoutes() map[string]dialogRoute {
 			},
 			ok: model.SubmitDialogRequest{TeamId: "team1", Submission: map[string]any{
 				fieldBotUsername: "svcbot", fieldBotDisplayName: "Service Bot", fieldBotPurpose: "Posts CI results",
-				fieldBotIntegrationURL: testBotIntegURL, fieldBotArchitectureURL: testBotArchURL,
-				fieldBotHostingEnv: hostingCICD,
+				fieldBotBackupOwner: testBackupOwnerID,
 			}},
 			bad:     model.SubmitDialogRequest{Submission: map[string]any{fieldBotUsername: "@ab"}},
 			wantErr: "3-22 characters",
@@ -358,11 +357,14 @@ func webappRoutes() map[string]webappRoute {
 			kvPrefix: kvBotRequestPrefix,
 			stub:     stubBotHome,
 			ok: `{"username":"svcbot","display_name":"Service Bot","request_token":true,` +
-				`"purpose":"Posts CI results","architecture_url":"` + testBotArchURL + `","integration_endpoint":"` + testBotIntegURL + `",` +
-				`"hosting_env":"ci_cd","home_team_id":"team1","home_channel_id":"` + testHomeChannelID + `"}`,
+				`"purpose":"Posts CI results","backup_owner":"@backup",` +
+				`"home_team_id":"team1","home_channel_id":"` + testHomeChannelID + `"}`,
 			refusals: map[string]webappRefusal{
 				"username too short": {body: `{"username":"ab"}`, wantErr: "3-22 characters"},
 				"no purpose":         {body: `{"username":"svcbot","display_name":"Service Bot"}`, stub: stubNamesFree, wantErr: "purpose is required"},
+				"unknown backup owner": {body: `{"username":"svcbot","display_name":"Service Bot","purpose":"x","backup_owner":"ghost"}`, stub: func(api *plugintest.API) {
+					api.On("GetUserByUsername", "ghost").Return(nil, testAppErr("not found"))
+				}, wantErr: "backup owner must be picked"},
 			},
 		},
 		"incoming webhook": {

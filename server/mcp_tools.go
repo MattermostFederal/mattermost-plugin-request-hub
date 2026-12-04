@@ -80,16 +80,13 @@ type RequestTeamGuestArgs struct {
 }
 
 type RequestBotArgs struct {
-	Username           string `json:"username" jsonschema:"The bot's username, 3-22 lowercase letters, numbers and . - _"`
-	DisplayName        string `json:"display_name" jsonschema:"The bot's display name, at most 64 characters"`
-	Owner              string `json:"owner,omitempty" jsonschema:"The username of the bot's owner; the user when blank"`
-	Purpose            string `json:"purpose" jsonschema:"What the bot does and why; becomes the bot profile description, at most 500 characters"`
-	ArchitectureURL    string `json:"architecture_url,omitempty" jsonschema:"Optional https link to an architecture or design review"`
-	IntegrationURL     string `json:"integration_endpoint" jsonschema:"Required https URL of the integration that drives this bot"`
-	HostingEnv         string `json:"hosting_env" jsonschema:"Where the script/service runs: ci_cd, on_prem_server, cloud_or_k8s, workstation, external_saas, or other"`
-	HostingOtherDetail string `json:"hosting_other_detail,omitempty" jsonschema:"Required when hosting_env is other: where the script or service runs"`
-	TeamID             string `json:"team_id" jsonschema:"The ID of the bot's home team, a team the user is a member of"`
-	ChannelID          string `json:"channel_id" jsonschema:"The ID of the bot's home channel, a public or private channel of that team the user is a member of; the bot joins it on approval"`
+	Username    string `json:"username" jsonschema:"The bot's username, 3-22 lowercase letters, numbers and . - _"`
+	DisplayName string `json:"display_name" jsonschema:"The bot's display name, at most 64 characters"`
+	Owner       string `json:"owner,omitempty" jsonschema:"The username of the bot's owner; the user when blank"`
+	BackupOwner string `json:"backup_owner" jsonschema:"The username of the bot's backup owner, an active user other than the owner"`
+	Purpose     string `json:"purpose" jsonschema:"What the bot does and why; becomes the bot profile description, at most 500 characters"`
+	TeamID      string `json:"team_id" jsonschema:"The ID of the bot's home team, a team the user is a member of"`
+	ChannelID   string `json:"channel_id" jsonschema:"The ID of the bot's home channel, a public or private channel of that team the user is a member of; the bot joins it on approval"`
 }
 
 type RequestWebhookArgs struct {
@@ -366,6 +363,10 @@ func (p *Plugin) requestBotTool(ctx context.Context, _ *mcp.CallToolRequest, in 
 	if p.getConfiguration().BotComplianceRequired() {
 		return nil, MCPMessageOutput{}, errors.New(botComplianceMCPMsg)
 	}
+	// Nor can it attach the bot questionnaire.
+	if p.getConfiguration().QuestionnaireRequired() {
+		return nil, MCPMessageOutput{}, errors.New(botQuestionnaireMCPMsg)
+	}
 
 	// A blank owner leaves the owner to submitBotRequest's default, as the
 	// slash command does.
@@ -380,19 +381,27 @@ func (p *Plugin) requestBotTool(ctx context.Context, _ *mcp.CallToolRequest, in 
 		}
 		ownerID = ownerIDs[0]
 	}
+	var backupOwnerID string
+	if strings.TrimSpace(in.BackupOwner) != "" {
+		ids, err := p.resolveUsernameList([]string{in.BackupOwner})
+		if err != nil {
+			return nil, MCPMessageOutput{}, err
+		}
+		if len(ids) == 0 {
+			return nil, MCPMessageOutput{}, errors.New("name the backup owner by username")
+		}
+		backupOwnerID = ids[0]
+	}
 
 	return mcpMessage(p.submitBotRequest(userID, botRequestInput{
 		Username:    in.Username,
 		DisplayName: in.DisplayName,
 		OwnerUserID: ownerID,
 
-		Purpose:            in.Purpose,
-		ArchitectureURL:    in.ArchitectureURL,
-		IntegrationURL:     in.IntegrationURL,
-		HostingEnv:         in.HostingEnv,
-		HostingOtherDetail: in.HostingOtherDetail,
-		HomeTeamID:         in.TeamID,
-		HomeChannelID:      in.ChannelID,
+		BackupOwnerUserID: backupOwnerID,
+		Purpose:           in.Purpose,
+		HomeTeamID:        in.TeamID,
+		HomeChannelID:     in.ChannelID,
 	}))
 }
 

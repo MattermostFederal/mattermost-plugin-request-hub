@@ -1,4 +1,4 @@
-import {DECLARED, botName, createAttribute, createGroup, setAttribute, submitBot, userNamed} from '../helpers/bots';
+import {DECLARED, botName, createAttribute, createGroup, setAttribute, stageQuestionnaire, submitBot, userNamed} from '../helpers/bots';
 import {expect, test} from '../helpers/fixtures';
 import {ADMIN, PLUGIN_ID, REQUEST_CHANNELS, cardRequestId, uid, type RequestHub} from '../helpers/requesthub';
 import {login, openChannel} from '../helpers/ui';
@@ -183,10 +183,11 @@ test.describe('audit trail', () => {
         const requester = await hub.createUser();
         const security = await hub.createUser();
         const username = botName();
+        // Where the bot runs is answered in the questionnaire.
         const env = 'cloud_or_k8s';
 
         await hub.withPluginConfig({twostepapprovermode: 'system_admin'}, async () => {
-            const res = await submitBot(hub, requester.username, {username, hosting_env: env});
+            const res = await submitBot(hub, requester.username, {username, questionnaire_id: await stageQuestionnaire(hub, requester.username)});
             expect(res.error, JSON.stringify(res)).toBeUndefined();
             const card = await hub.findCardIn(REQUEST_CHANNELS.bot, `@${username}`);
             await (await hub.client(ADMIN)).doPostAction(card.id, 'approve');
