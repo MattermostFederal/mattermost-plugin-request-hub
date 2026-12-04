@@ -5,7 +5,6 @@ import (
 	"encoding/base64"
 	"fmt"
 	"image"
-	"image/color"
 	_ "image/jpeg"
 	"image/png"
 	"net/http"
@@ -181,10 +180,7 @@ func circularBotProfilePNG(data []byte) ([]byte, error) {
 	}
 	bounds := src.Bounds()
 	width, height := bounds.Dx(), bounds.Dy()
-	side := width
-	if height < side {
-		side = height
-	}
+	side := min(width, height)
 	if side < 1 {
 		return nil, errors.New("profile image has no pixels")
 	}
@@ -195,15 +191,14 @@ func circularBotProfilePNG(data []byte) ([]byte, error) {
 	cx := float64(side-1) / 2
 	cy := float64(side-1) / 2
 	r2 := radius * radius
-	for y := 0; y < side; y++ {
-		for x := 0; x < side; x++ {
+	for y := range side {
+		for x := range side {
 			dx := float64(x) - cx
 			dy := float64(y) - cy
 			if dx*dx+dy*dy > r2 {
 				continue
 			}
-			r, g, b, a := src.At(originX+x, originY+y).RGBA()
-			out.SetRGBA(x, y, color.RGBA{R: uint8(r >> 8), G: uint8(g >> 8), B: uint8(b >> 8), A: uint8(a >> 8)})
+			out.Set(x, y, src.At(originX+x, originY+y))
 		}
 	}
 	var buf bytes.Buffer
