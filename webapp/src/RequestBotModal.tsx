@@ -1,4 +1,4 @@
-import React, {useEffect, useState} from 'react';
+import React, {useEffect, useRef, useState} from 'react';
 import {useDispatch, useSelector} from 'react-redux';
 
 import {
@@ -11,11 +11,12 @@ import type {BotForm, BotHomeChannel, BotHomeTeam, BotRequestPayload} from './cl
 import {useDialogFocusTrap} from './dialogA11y';
 import {
     closeBotRequestModal,
-    getCurrentChannelId,
-    getCurrentTeamId,
     isBotRequestModalOpen,
 } from './store';
-import type {GlobalState} from './store';
+
+/** Server cap is 512 KiB decoded; keep the data URL under that after resize. */
+const MAX_BOT_PROFILE_BYTES = 512 * 1024;
+const MAX_BOT_PROFILE_EDGE = 512;
 
 const overlayStyle: React.CSSProperties = {
     position: 'fixed',
@@ -96,9 +97,173 @@ const HOSTING_OPTIONS: Array<{value: HostingEnv; label: string}> = [
     {value: 'other', label: 'Other'},
 ];
 
-const channelLabel = (ch: BotHomeChannel) => {
+const channelLabel = (ch: BotHomeChannel, teamName?: string) => {
     const kind = ch.type === 'P' ? 'private' : 'public';
-    return `${ch.display_name || ch.name} (~${ch.name}, ${kind})`;
+    const base = `${ch.display_name || ch.name} (~${ch.name}, ${kind})`;
+    return teamName ? `${base} · ${teamName}` : base;
+};
+
+type ChipOption = {id: string; label: string; menuLabel?: string};
+
+type ChipMultiSelectProps = {
+    id: string;
+    label: string;
+    options: ChipOption[];
+    selectedIds: string[];
+    onChange: (ids: string[]) => void;
+    disabled?: boolean;
+    loading?: boolean;
+    placeholder?: string;
+    help?: string;
+};
+
+const chipWrapStyle: React.CSSProperties = {
+    display: 'flex',
+    flexWrap: 'wrap',
+    gap: 4,
+};
+
+const chipStyle: React.CSSProperties = {
+    display: 'inline-flex',
+    alignItems: 'center',
+    gap: 4,
+    padding: '2px 8px',
+    borderRadius: 12,
+    background: 'rgba(28, 88, 217, 0.12)',
+    fontSize: 13,
+};
+
+const ChipMultiSelect = ({
+    id,
+    label,
+    options,
+    selectedIds,
+    onChange,
+    disabled,
+    loading,
+    placeholder,
+    help,
+}: ChipMultiSelectProps) => {
+    const byId = new Map(options.map((o) => [o.id, o]));
+    const available = options.filter((o) => !selectedIds.includes(o.id));
+    return (
+        <div style={fieldStyle}>
+            <label htmlFor={id}>{label}</label>
+            <div
+                style={{
+                    ...chipWrapStyle,
+                    padding: selectedIds.length ? '6px 6px 2px' : 0,
+                    marginBottom: selectedIds.length ? 6 : 0,
+                }}
+            >
+                {selectedIds.map((sid) => {
+                    const opt = byId.get(sid);
+                    const chipLabel = opt?.label || sid;
+                    return (
+                        <span
+                            key={sid}
+                            style={chipStyle}
+                        >
+                            {chipLabel}
+                            <button
+                                type='button'
+                                aria-label={`Remove ${chipLabel}`}
+                                style={{
+                                    border: 'none',
+                                    background: 'transparent',
+                                    cursor: disabled ? 'not-allowed' : 'pointer',
+                                    padding: 0,
+                                    fontSize: 14,
+                                    lineHeight: 1,
+                                }}
+                                disabled={disabled}
+                                onClick={() => onChange(selectedIds.filter((x) => x !== sid))}
+                            >
+                                {'×'}
+                            </button>
+                        </span>
+                    );
+                })}
+            </div>
+            <select
+                id={id}
+                className='form-control'
+                value=''
+                disabled={disabled || loading || available.length === 0}
+                onChange={(e) => {
+                    const next = e.target.value;
+                    if (!next) {
+                        return;
+                    }
+                    onChange(selectedIds.includes(next) ? selectedIds : [...selectedIds, next]);
+                }}
+            >
+                <option value=''>{loading ? 'Loading…' : (placeholder || 'Add…')}</option>
+                {available.map((o) => (
+                    <option
+                        key={o.id}
+                        value={o.id}
+                    >{o.menuLabel || o.label}</option>
+                ))}
+            </select>
+            {help ? <small style={{opacity: 0.6}}>{help}</small> : null}
+        </div>
+    );
+};
+
+/** Read a PNG/JPEG file, downscale if needed, and return a data URL under the size cap. */
+export const readBotProfileImage = (file: File): Promise<string> => {
+    return new Promise((resolve, reject) => {
+        if (!file.type.match(/^image\/(png|jpe?g)$/i)) {
+            reject(new Error('Profile image must be a PNG or JPEG file.'));
+            return;
+        }
+        const reader = new FileReader();
+        reader.onerror = () => reject(new Error('Could not read that image file.'));
+        reader.onload = () => {
+            const dataURL = typeof reader.result === 'string' ? reader.result : '';
+            if (!dataURL) {
+                reject(new Error('Could not read that image file.'));
+                return;
+            }
+            const img = new Image();
+            img.onerror = () => reject(new Error('Profile image could not be decoded. Try another PNG or JPEG.'));
+            img.onload = () => {
+                const scale = Math.min(1, MAX_BOT_PROFILE_EDGE / Math.max(img.width, img.height, 1));
+                const width = Math.max(1, Math.round(img.width * scale));
+                const height = Math.max(1, Math.round(img.height * scale));
+                const canvas = document.createElement('canvas');
+                canvas.width = width;
+                canvas.height = height;
+                const ctx = canvas.getContext('2d');
+                if (!ctx) {
+                    reject(new Error('Could not prepare the profile image.'));
+                    return;
+                }
+                ctx.drawImage(img, 0, 0, width, height);
+                const preferJPEG = file.type.toLowerCase().includes('jpeg') || file.type.toLowerCase().includes('jpg');
+                let out = canvas.toDataURL(preferJPEG ? 'image/jpeg' : 'image/png', 0.9);
+
+                // If still oversized, force JPEG at lower quality.
+                const approxBytes = (s: string) => Math.floor((s.length - (s.indexOf(',') + 1)) * 0.75);
+                if (approxBytes(out) > MAX_BOT_PROFILE_BYTES) {
+                    for (const q of [0.8, 0.65, 0.5, 0.35]) {
+                        out = canvas.toDataURL('image/jpeg', q);
+                        if (approxBytes(out) <= MAX_BOT_PROFILE_BYTES) {
+                            break;
+                        }
+                    }
+                }
+                if (approxBytes(out) > MAX_BOT_PROFILE_BYTES) {
+                    reject(new Error(`Profile image must be at most ${MAX_BOT_PROFILE_BYTES / 1024} KB after resize.`));
+                    return;
+                }
+                resolve(out);
+            };
+            img.src = dataURL;
+        };
+        reader.readAsDataURL(file);
+    });
 };
 
 const botFormLoading = 'loading';
@@ -118,12 +283,32 @@ export const isSecureHTTPSURL = (raw: string): boolean => {
     }
 };
 
+const channelPickerPlaceholder = (hasTeams: boolean, loading: boolean): string => {
+    if (!hasTeams) {
+        return 'Add a team first…';
+    }
+    if (loading) {
+        return 'Loading channels…';
+    }
+    return 'Add a channel…';
+};
+
+const submitButtonLabel = (submitting: boolean, profileBusy: boolean, loadingChannels: boolean): string => {
+    if (submitting) {
+        return 'Submitting…';
+    }
+    if (profileBusy) {
+        return 'Preparing image…';
+    }
+    if (loadingChannels) {
+        return 'Loading channels…';
+    }
+    return 'Submit request';
+};
+
 export const RequestBotModal = () => {
     const dispatch = useDispatch();
     const isOpen = useSelector(isBotRequestModalOpen);
-    const currentChannelId = useSelector((state: GlobalState) => getCurrentChannelId(state));
-    const currentTeamId = useSelector((state: GlobalState) => getCurrentTeamId(state));
-
     const [username, setUsername] = useState('');
     const [displayName, setDisplayName] = useState('');
     const [purpose, setPurpose] = useState('');
@@ -134,8 +319,13 @@ export const RequestBotModal = () => {
 
     const [teams, setTeams] = useState<BotHomeTeam[]>([]);
     const [channels, setChannels] = useState<BotHomeChannel[]>([]);
-    const [homeTeamId, setHomeTeamId] = useState('');
-    const [homeChannelId, setHomeChannelId] = useState('');
+    const [teamIds, setTeamIds] = useState<string[]>([]);
+    const [channelIds, setChannelIds] = useState<string[]>([]);
+    const [profileImage, setProfileImage] = useState('');
+    const [profilePreview, setProfilePreview] = useState('');
+    const [profileBusy, setProfileBusy] = useState(false);
+    const profileInputRef = useRef<HTMLInputElement>(null);
+    const profileSessionRef = useRef(0);
     const [loadingTeams, setLoadingTeams] = useState(false);
     const [loadingChannels, setLoadingChannels] = useState(false);
     const [homeLoadError, setHomeLoadError] = useState('');
@@ -159,6 +349,7 @@ export const RequestBotModal = () => {
     const [success, setSuccess] = useState('');
 
     const reset = () => {
+        profileSessionRef.current += 1;
         setUsername('');
         setDisplayName('');
         setPurpose('');
@@ -168,8 +359,14 @@ export const RequestBotModal = () => {
         setHostingOtherDetail('');
         setTeams([]);
         setChannels([]);
-        setHomeTeamId('');
-        setHomeChannelId('');
+        setTeamIds([]);
+        setChannelIds([]);
+        setProfileImage('');
+        setProfilePreview('');
+        setProfileBusy(false);
+        if (profileInputRef.current) {
+            profileInputRef.current.value = '';
+        }
         setHomeLoadError('');
         setRequestToken(true);
         setRequestIncomingWebhook(false);
@@ -234,14 +431,14 @@ export const RequestBotModal = () => {
         let cancelled = false;
         setLoadingTeams(true);
         setHomeLoadError('');
+        setTeamIds([]);
+        setChannelIds([]);
         fetchBotHomeTeams().
             then((list) => {
                 if (cancelled) {
                     return;
                 }
                 setTeams(list);
-                const preferred = list.find((t) => t.id === currentTeamId)?.id || list[0]?.id || '';
-                setHomeTeamId(preferred);
             }).
             catch(() => {
                 if (!cancelled) {
@@ -256,30 +453,45 @@ export const RequestBotModal = () => {
         return () => {
             cancelled = true;
         };
-    }, [isOpen, currentTeamId]);
+    }, [isOpen]);
 
     useEffect(() => {
-        if (!isOpen || !homeTeamId) {
+        if (!isOpen || teamIds.length === 0) {
             setChannels([]);
-            setHomeChannelId('');
+            setChannelIds([]);
+
+            // Clearing the last team cancels an in-flight fetch, so its finally
+            // never runs — drop the loading flag here or submit stays blocked.
+            setLoadingChannels(false);
             return undefined;
         }
         let cancelled = false;
         setLoadingChannels(true);
-        setHomeChannelId('');
-        fetchBotHomeChannels(homeTeamId).
-            then((list) => {
+        Promise.all(teamIds.map((id) => fetchBotHomeChannels(id))).
+            then((lists) => {
                 if (cancelled) {
                     return;
                 }
-                setChannels(list);
-                const preferred = list.find((c) => c.id === currentChannelId)?.id || list[0]?.id || '';
-                setHomeChannelId(preferred);
+                const merged: BotHomeChannel[] = [];
+                const seen = new Set<string>();
+                lists.forEach((list, i) => {
+                    const teamId = teamIds[i];
+                    list.forEach((ch) => {
+                        if (seen.has(ch.id)) {
+                            return;
+                        }
+                        seen.add(ch.id);
+                        merged.push({...ch, team_id: ch.team_id || teamId});
+                    });
+                });
+                setChannels(merged);
+                setChannelIds((prev) => prev.filter((id) => seen.has(id)));
             }).
             catch(() => {
                 if (!cancelled) {
                     setChannels([]);
-                    setHomeLoadError('Could not load channels for that team.');
+                    setChannelIds([]);
+                    setHomeLoadError('Could not load channels for those teams.');
                 }
             }).
             finally(() => {
@@ -290,14 +502,14 @@ export const RequestBotModal = () => {
         return () => {
             cancelled = true;
         };
-    }, [isOpen, homeTeamId, currentChannelId]);
+    }, [isOpen, teamIds.join(',')]);
 
     if (!isOpen) {
         return null;
     }
 
-    const selectedChannel = channels.find((c) => c.id === homeChannelId);
-    const homeLabel = selectedChannel ? channelLabel(selectedChannel) : (homeChannelId || 'Select a channel');
+    const primaryChannel = channels.find((c) => c.id === channelIds[0]);
+    const primaryChannelLabel = primaryChannel ? channelLabel(primaryChannel) : (channelIds[0] || 'Pick a channel above');
 
     const handleIncomingWebhookToggle = (checked: boolean) => {
         setRequestIncomingWebhook(checked);
@@ -345,8 +557,11 @@ export const RequestBotModal = () => {
         if (hostingEnv === 'other' && !hostingOtherDetail.trim()) {
             return 'Specify where the script or service runs when Hosting is Other.';
         }
-        if (!homeTeamId || !homeChannelId) {
-            return 'Pick a home team and channel.';
+        if (!teamIds.length) {
+            return 'Pick at least one team.';
+        }
+        if (!channelIds.length) {
+            return 'Pick at least one channel.';
         }
         if (requestOutgoingWebhook) {
             if (!outgoingCallbackURL.trim()) {
@@ -360,12 +575,16 @@ export const RequestBotModal = () => {
     };
 
     const sendRequest = async () => {
-        if (botForm === botFormLoading || botForm === null) {
+        if (botForm === botFormLoading || botForm === null || profileBusy || loadingChannels) {
             return;
         }
         setSubmitting(true);
         setError('');
         try {
+            const homeChannelId = channelIds[0] || '';
+            const homeTeamId = channels.find((c) => c.id === homeChannelId)?.team_id || teamIds[0] || '';
+            const extraTeamIds = teamIds.filter((id) => id && id !== homeTeamId);
+            const extraChannelIds = channelIds.slice(1);
             const result = await submitBotRequest({
                 username: username.trim(),
                 display_name: displayName.trim(),
@@ -379,6 +598,9 @@ export const RequestBotModal = () => {
                 architecture_url: architectureURL.trim() || undefined,
                 home_team_id: homeTeamId,
                 home_channel_id: homeChannelId,
+                join_team_ids: extraTeamIds.length ? extraTeamIds : undefined,
+                join_channel_ids: extraChannelIds.length ? extraChannelIds : undefined,
+                profile_image: profileImage || undefined,
                 integration_endpoint: integrationURL.trim(),
                 hosting_env: hostingEnv,
                 hosting_other_detail: hostingEnv === 'other' ? hostingOtherDetail.trim() : undefined,
@@ -410,6 +632,14 @@ export const RequestBotModal = () => {
     };
 
     const beginSubmit = () => {
+        if (profileBusy) {
+            setError('Wait for the profile image to finish preparing.');
+            return;
+        }
+        if (loadingChannels) {
+            setError('Wait for the channels to finish loading.');
+            return;
+        }
         const validationError = validateForm();
         if (validationError) {
             setError(validationError);
@@ -485,6 +715,89 @@ export const RequestBotModal = () => {
                             />
                         </div>
                         <div style={fieldStyle}>
+                            <label htmlFor='bot-profile-image'>{'Profile image (optional)'}</label>
+                            <div style={{display: 'flex', alignItems: 'center', gap: 12}}>
+                                {profilePreview ? (
+                                    <img
+                                        src={profilePreview}
+                                        alt='Bot profile preview'
+                                        width={64}
+                                        height={64}
+                                        style={{borderRadius: '50%', objectFit: 'cover', border: '1px solid var(--center-channel-color-16, rgba(61,60,64,0.16))'}}
+                                    />
+                                ) : (
+                                    <div
+                                        aria-hidden={true}
+                                        style={{
+                                            width: 64,
+                                            height: 64,
+                                            borderRadius: '50%',
+                                            background: 'var(--center-channel-color-08, rgba(61,60,64,0.08))',
+                                            border: '1px dashed var(--center-channel-color-24, rgba(61,60,64,0.24))',
+                                        }}
+                                    />
+                                )}
+                                <div style={{flex: 1}}>
+                                    <input
+                                        ref={profileInputRef}
+                                        id='bot-profile-image'
+                                        type='file'
+                                        accept='image/png,image/jpeg'
+                                        disabled={submitting || profileBusy}
+                                        onChange={async (e) => {
+                                            const file = e.target.files?.[0];
+                                            if (!file) {
+                                                return;
+                                            }
+                                            const session = ++profileSessionRef.current;
+                                            setProfileBusy(true);
+                                            setError('');
+                                            try {
+                                                const dataURL = await readBotProfileImage(file);
+                                                if (session !== profileSessionRef.current) {
+                                                    return;
+                                                }
+                                                setProfileImage(dataURL);
+                                                setProfilePreview(dataURL);
+                                            } catch (err) {
+                                                if (session !== profileSessionRef.current) {
+                                                    return;
+                                                }
+                                                setProfileImage('');
+                                                setProfilePreview('');
+                                                if (profileInputRef.current) {
+                                                    profileInputRef.current.value = '';
+                                                }
+                                                setError(err instanceof Error ? err.message : 'Could not use that image.');
+                                            } finally {
+                                                if (session === profileSessionRef.current) {
+                                                    setProfileBusy(false);
+                                                }
+                                            }
+                                        }}
+                                    />
+                                    {profilePreview ? (
+                                        <button
+                                            type='button'
+                                            className='btn btn-link'
+                                            style={{paddingLeft: 0, marginTop: 4}}
+                                            disabled={submitting || profileBusy}
+                                            onClick={() => {
+                                                setProfileImage('');
+                                                setProfilePreview('');
+                                                if (profileInputRef.current) {
+                                                    profileInputRef.current.value = '';
+                                                }
+                                            }}
+                                        >{'Remove image'}</button>
+                                    ) : null}
+                                    <div>
+                                        <small style={{opacity: 0.6}}>{profileBusy ? 'Preparing image…' : 'PNG or JPEG, resized to fit under 512 KB. Shown on the approval card and applied when the bot is created.'}</small>
+                                    </div>
+                                </div>
+                            </div>
+                        </div>
+                        <div style={fieldStyle}>
                             <label htmlFor='bot-purpose'>{'Purpose'}</label>
                             <textarea
                                 id='bot-purpose'
@@ -500,47 +813,44 @@ export const RequestBotModal = () => {
 
                         <div style={sectionStyle}>
                             <div style={{fontWeight: 600, marginBottom: 8}}>{'Security declaration'}</div>
-                            <div style={fieldStyle}>
-                                <label htmlFor='bot-home-team'>{'Home team'}</label>
-                                <select
-                                    id='bot-home-team'
-                                    className='form-control'
-                                    value={homeTeamId}
-                                    disabled={loadingTeams || submitting}
-                                    onChange={(e) => setHomeTeamId(e.target.value)}
-                                >
-                                    <option value=''>{loadingTeams ? 'Loading teams…' : 'Select a team'}</option>
-                                    {teams.map((t) => (
-                                        <option
-                                            key={t.id}
-                                            value={t.id}
-                                        >{t.display_name || t.name}</option>
-                                    ))}
-                                </select>
-                            </div>
-                            <div style={fieldStyle}>
-                                <label htmlFor='bot-home-channel'>{'Home channel'}</label>
-                                <select
-                                    id='bot-home-channel'
-                                    className='form-control'
-                                    value={homeChannelId}
-                                    disabled={!homeTeamId || loadingChannels || submitting}
-                                    onChange={(e) => setHomeChannelId(e.target.value)}
-                                >
-                                    <option value=''>{loadingChannels ? 'Loading channels…' : 'Select a channel'}</option>
-                                    {channels.map((c) => (
-                                        <option
-                                            key={c.id}
-                                            value={c.id}
-                                        >{channelLabel(c)}</option>
-                                    ))}
-                                </select>
-                                <small style={{opacity: 0.6}}>{'Only teams and channels you belong to. The bot is auto-joined here on approval.'}</small>
-                                {homeLoadError ? <div
-                                    className='alert alert-danger'
-                                    style={{marginTop: 8}}
-                                                 >{homeLoadError}</div> : null}
-                            </div>
+                            <ChipMultiSelect
+                                id='bot-teams'
+                                label='Teams'
+                                options={teams.map((t) => ({
+                                    id: t.id,
+                                    label: t.display_name || t.name,
+                                }))}
+                                selectedIds={teamIds}
+                                onChange={setTeamIds}
+                                disabled={submitting}
+                                loading={loadingTeams}
+                                placeholder={loadingTeams ? 'Loading teams…' : 'Add a team…'}
+                                help='Required. Pick teams you belong to — nothing is pre-selected. The bot joins each on approval.'
+                            />
+                            <ChipMultiSelect
+                                id='bot-channels'
+                                label='Channels'
+                                options={channels.map((c) => {
+                                    const teamName = teamIds.length > 1 ?
+                                        (teams.find((t) => t.id === c.team_id)?.display_name || teams.find((t) => t.id === c.team_id)?.name) :
+                                        undefined;
+                                    return {
+                                        id: c.id,
+                                        label: `~${c.name}`,
+                                        menuLabel: channelLabel(c, teamName),
+                                    };
+                                })}
+                                selectedIds={channelIds}
+                                onChange={setChannelIds}
+                                disabled={submitting || !teamIds.length}
+                                loading={loadingChannels}
+                                placeholder={channelPickerPlaceholder(teamIds.length > 0, loadingChannels)}
+                                help='Required. Pick channels on the teams above. The first chip is used for optional webhooks; the bot joins all listed channels on approval.'
+                            />
+                            {homeLoadError ? <div
+                                className='alert alert-danger'
+                                style={{marginBottom: 16}}
+                                             >{homeLoadError}</div> : null}
                             <div style={fieldStyle}>
                                 <label>{'Mattermost role'}</label>
                                 <div style={readOnlyFieldStyle}>{'Regular user (member); never Team Admin or System Admin'}</div>
@@ -653,7 +963,7 @@ export const RequestBotModal = () => {
                                     </div>
                                     <div style={subFieldStyle}>
                                         <label>{'Target channel'}</label>
-                                        <div style={readOnlyFieldStyle}>{homeLabel}</div>
+                                        <div style={readOnlyFieldStyle}>{primaryChannelLabel}</div>
                                     </div>
                                 </div>
                             )}
@@ -688,7 +998,7 @@ export const RequestBotModal = () => {
                                     </div>
                                     <div style={subFieldStyle}>
                                         <label>{'Source channel'}</label>
-                                        <div style={readOnlyFieldStyle}>{homeLabel}</div>
+                                        <div style={readOnlyFieldStyle}>{primaryChannelLabel}</div>
                                     </div>
                                     <div style={subFieldStyle}>
                                         <label htmlFor='owh-callback'>{'Callback URL'}</label>
@@ -725,9 +1035,9 @@ export const RequestBotModal = () => {
                             <button
                                 className='btn btn-primary'
                                 onClick={beginSubmit}
-                                disabled={submitting}
+                                disabled={submitting || profileBusy || loadingChannels}
                             >
-                                {submitting ? 'Submitting…' : 'Submit request'}
+                                {submitButtonLabel(submitting, profileBusy, loadingChannels)}
                             </button>
                         </div>
                     </div>
@@ -764,7 +1074,7 @@ export const RequestBotModal = () => {
                                 <button
                                     className='btn btn-primary'
                                     onClick={continueAfterArch}
-                                    disabled={submitting}
+                                    disabled={submitting || profileBusy || loadingChannels}
                                 >{'Submit without architecture link'}</button>
                             </div>
                         </div>
@@ -820,13 +1130,21 @@ export const RequestBotModal = () => {
                                 <button
                                     className='btn btn-primary'
                                     onClick={() => {
+                                        if (profileBusy) {
+                                            setError('Wait for the profile image to finish preparing.');
+                                            return;
+                                        }
+                                        if (loadingChannels) {
+                                            setError('Wait for the channels to finish loading.');
+                                            return;
+                                        }
                                         if (!termsAccepted) {
                                             setError('Check the box to agree to the Terms and Conditions.');
                                             return;
                                         }
                                         sendRequest();
                                     }}
-                                    disabled={submitting || !termsAccepted}
+                                    disabled={submitting || profileBusy || loadingChannels || !termsAccepted}
                                 >
                                     {submitting ? 'Submitting…' : 'Agree and submit'}
                                 </button>

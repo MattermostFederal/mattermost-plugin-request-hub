@@ -465,15 +465,21 @@ func (p *Plugin) postWebhookApprovalRequest(req *webhookRequest, requester *mode
 	)
 }
 
-// webhookApprovalHeader is the webhook card's header. Exercise cards mention
-// nobody, so seeding doesn't notify the channel.
+// webhookApprovalHeader is the initial webhook card header. Live cards lead
+// with the security pool so those reviewers are notified; exercise cards mention nobody.
 func (p *Plugin) webhookApprovalHeader(exercise bool) string {
-	return cardMention(exercise) + "a webhook request needs review (requires a security approval and a system approval)."
+	return p.twoStepApprovalLead(exercise, true) + "a webhook request needs review (requires a security approval and a system approval)."
+}
+
+// webhookProgressHeader is used when repainting a webhook card so pool members
+// are not notified again on every partial approval.
+func (p *Plugin) webhookProgressHeader(exercise bool) string {
+	return p.twoStepApprovalLead(exercise, false) + "a webhook request needs review (requires a security approval and a system approval)."
 }
 
 // webhookRetryHeader is the webhook card's header after a failed final approval.
-func webhookRetryHeader(exercise bool) string {
-	return cardMention(exercise) + "a webhook request needs review (a previous approval attempt failed)."
+func (p *Plugin) webhookRetryHeader(exercise bool) string {
+	return p.twoStepApprovalLead(exercise, false) + "a webhook request needs review (a previous approval attempt failed)."
 }
 
 func (p *Plugin) webhookApprovalAttachment(req *webhookRequest, requester *model.User, channel *model.Channel) *model.MessageAttachment {

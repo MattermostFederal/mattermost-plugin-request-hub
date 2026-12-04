@@ -196,11 +196,10 @@ func (p *Plugin) postTeamAdminApprovalRequest(req *teamAdminRequest, requester *
 }
 
 func (p *Plugin) teamAdminApprovalAttachment(req *teamAdminRequest, requester *model.User, team *model.Team) *model.MessageAttachment {
-	nominees := p.mentionList(req.NomineeIDs)
 	fields := []*model.MessageAttachmentField{
 		{Title: "Requested by", Value: fmt.Sprintf("@%s", requester.Username), Short: true},
 		{Title: "Team", Value: escapeMarkdown(team.DisplayName), Short: true},
-		{Title: "Proposed Team Admins", Value: nominees, Short: false},
+		{Title: "Proposed Team Admins", Value: p.mentionBulletList(req.NomineeIDs), Short: false},
 		{
 			Title: "⚠️ Privilege Escalation — Team Admin",
 			Value: "Team Admin grants broad permissions across the entire team: " +

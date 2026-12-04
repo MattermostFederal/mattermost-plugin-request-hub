@@ -132,6 +132,7 @@ func (p *Plugin) recordFirstApproval(c decisionCards, key string, raw []byte, up
 	p.decisionEvent(c, eventStepApproved, fmt.Sprintf("%s gave the %s approval for %s request; it now needs the other approval",
 		who, step, aKind(c.subject.kind)), map[string]any{"step": step.String()})
 	p.notifyTicketProgress(progress)
+	p.notifySystemApproversAfterSecurity(c, step)
 	reply := ""
 	if c.clickedPostID == "" {
 		reply = fmt.Sprintf("Approved the %s step. The request now needs the other approval, from a different person.", step)
@@ -139,6 +140,49 @@ func (p *Plugin) recordFirstApproval(c decisionCards, key string, raw []byte, up
 	result := p.repaintCards(c, key, reply, header, card())
 	result.audited = true
 	return result
+}
+
+// notifySystemApproversAfterSecurity posts a fresh thread reply under each
+// approval card when the security step completes. Submission may have named
+// only the security pool; card edits do not re-notify. @channel covers the
+// system step the same way twoStepApprovalLead does when no pool lead is set.
+// Exercise cards stay quiet.
+func (p *Plugin) notifySystemApproversAfterSecurity(c decisionCards, step approverStep) {
+	if step != stepSecurity || c.subject.exercise {
+		return
+	}
+	const message = "@channel — security approved; this request needs the system approval."
+	postIDs := append([]string{}, p.otherCardIDs(c)...)
+	if c.clickedPostID != "" {
+		postIDs = append(postIDs, c.clickedPostID)
+	}
+	seen := map[string]struct{}{}
+	for _, postID := range postIDs {
+		if postID == "" {
+			continue
+		}
+		if _, ok := seen[postID]; ok {
+			continue
+		}
+		seen[postID] = struct{}{}
+		post, appErr := p.API.GetPost(postID)
+		if appErr != nil || post == nil || post.ChannelId == "" {
+			continue
+		}
+		rootID := post.Id
+		if post.RootId != "" {
+			rootID = post.RootId
+		}
+		if _, createErr := p.API.CreatePost(&model.Post{
+			UserId:    p.botUserID,
+			ChannelId: post.ChannelId,
+			RootId:    rootID,
+			Message:   message,
+		}); createErr != nil {
+			p.API.LogWarn("failed to notify system approvers after security step",
+				"request_id", c.requestID, "post_id", postID, "error", createErr.Error())
+		}
+	}
 }
 
 // endUndelivered closes the ticket and cards of a fully approved request
@@ -218,6 +262,7 @@ func (p *Plugin) decideBotRequest(actingUserID, requestID, clickedPostID string,
 		if res, ok := p.claimRecord(key, rawReq, cards, "bot request"); !ok {
 			return res
 		}
+		p.deleteBotProfileImage(req.ID)
 		p.releasePending(pendingKindBot, req.RequesterID, req.ID)
 		outcome := fmt.Sprintf("❌ Denied by @%s for %s. Bot **@%s**.", actingUser.Username, requesterUsername(requester, req.RequesterID), req.Username)
 		p.decisionEvent(cards, eventDenied, fmt.Sprintf("@%s denied a bot request for @%s",
@@ -233,7 +278,7 @@ func (p *Plugin) decideBotRequest(actingUserID, requestID, clickedPostID string,
 
 	step, fill, reason := planApproval(req.twoStepState, canSec, canSys, actingUser.Id, req.RequesterID)
 	if !fill {
-		return twoStepBlocked(cards, actingUser.Username, reason, p.botApprovalHeader(req.Exercise), func(title, notice string) *model.MessageAttachment {
+		return twoStepBlocked(cards, actingUser.Username, reason, p.botProgressHeader(req.Exercise), func(title, notice string) *model.MessageAttachment {
 			cardRequester := requester
 			if cardRequester == nil {
 				cardRequester = &model.User{Username: requesterUsername(nil, req.RequesterID)}
@@ -257,7 +302,7 @@ func (p *Plugin) decideBotRequest(actingUserID, requestID, clickedPostID string,
 			RequesterID: req.RequesterID, DMRootPostID: req.DMRootPostID, DMChannelID: req.DMChannelID,
 			Title: "Bot Account Request Update",
 			Text:  fmt.Sprintf("Your bot request for **@%s** received the %s approval; awaiting the other approval.", req.Username, step),
-		}, p.botApprovalHeader(req.Exercise), func() *model.MessageAttachment { return p.botApprovalAttachment(&newReq, requester) })
+		}, p.botProgressHeader(req.Exercise), func() *model.MessageAttachment { return p.botApprovalAttachment(&newReq, requester) })
 	}
 
 	if msg := p.botWebhookCreatorBlocker(req, actingUser.Id); msg != "" {
@@ -282,12 +327,17 @@ func (p *Plugin) decideBotRequest(actingUserID, requestID, clickedPostID string,
 		p.approveFailed(cards, fmt.Sprintf("@%s gave final approval for bot @%s, but it could not be created", actingUser.Username, req.Username), createErr)
 		// The cards are for clicking, whoever ran into the failure.
 		result := p.repaintCards(cards, key, notice(clickedPostID != ""),
-			botRetryHeader(req.Exercise),
+			p.botRetryHeader(req.Exercise),
 			p.botApprovalAttachmentWithNotice(req, requester, notice(true)))
 		result.audited = true
 		return result
 	}
 	p.releasePending(pendingKindBot, req.RequesterID, req.ID)
+	if req.HasProfileImage {
+		p.applyBotProfileImage(req.ID, bot.UserId)
+	} else {
+		p.deleteBotProfileImage(req.ID)
+	}
 	return p.fulfillBotRequest(req, bot, actingUser, requester, cards)
 }
 
@@ -323,14 +373,51 @@ func (p *Plugin) fulfillBotRequest(req *botRequest, bot *model.Bot, actingUser, 
 	var outgoingWebhookCreated bool
 	var partialErrors []string
 
-	// The bot joins its home channel even without a webhook, so it is
-	// visible where its requester said it belongs.
+	// The bot joins extra teams (no channel required), then its home channel
+	// and any extra join channels, so it is visible where its requester said.
 	homeJoined := false
+	seenTeam := map[string]bool{}
+	if req.HomeTeamID != "" {
+		seenTeam[req.HomeTeamID] = true
+	}
+	for _, teamID := range req.JoinTeamIDs {
+		teamID = strings.TrimSpace(teamID)
+		if teamID == "" || seenTeam[teamID] {
+			continue
+		}
+		seenTeam[teamID] = true
+		if joinErr := p.ensureTeamMember(teamID, bot.UserId); joinErr != nil {
+			partialErrors = append(partialErrors, fmt.Sprintf("adding the bot to a team failed: %s", joinErr.Error()))
+			p.API.LogError("failed to add bot to a requested team", "bot_user_id", bot.UserId, "team_id", teamID, "error", joinErr.Error())
+		}
+	}
+	joinIDs := make([]string, 0, 1+len(req.JoinChannelIDs))
 	if req.HomeChannelID != "" {
-		if joinErr := p.addBotToChannel(bot.UserId, req.HomeChannelID); joinErr != nil {
-			partialErrors = append(partialErrors, fmt.Sprintf("adding the bot to its home channel failed: %s", joinErr.Error()))
-			p.API.LogError("failed to add bot to its home channel", "bot_user_id", bot.UserId, "channel_id", req.HomeChannelID, "error", joinErr.Error())
-		} else {
+		joinIDs = append(joinIDs, req.HomeChannelID)
+	}
+	seenJoin := map[string]bool{}
+	for _, id := range joinIDs {
+		seenJoin[id] = true
+	}
+	for _, id := range req.JoinChannelIDs {
+		id = strings.TrimSpace(id)
+		if id == "" || seenJoin[id] {
+			continue
+		}
+		seenJoin[id] = true
+		joinIDs = append(joinIDs, id)
+	}
+	for _, channelID := range joinIDs {
+		if joinErr := p.addBotToChannel(bot.UserId, channelID); joinErr != nil {
+			label := "channel"
+			if channelID == req.HomeChannelID {
+				label = "home channel"
+			}
+			partialErrors = append(partialErrors, fmt.Sprintf("adding the bot to its %s failed: %s", label, joinErr.Error()))
+			p.API.LogError("failed to add bot to a requested channel", "bot_user_id", bot.UserId, "channel_id", channelID, "error", joinErr.Error())
+			continue
+		}
+		if channelID == req.HomeChannelID {
 			homeJoined = true
 		}
 	}
@@ -553,7 +640,7 @@ func (p *Plugin) decideWebhookRequest(actingUserID, requestID, clickedPostID str
 
 	step, fill, reason := planApproval(req.twoStepState, canSec, canSys, actingUser.Id, req.RequesterID)
 	if !fill {
-		return twoStepBlocked(cards, actingUser.Username, reason, p.webhookApprovalHeader(req.Exercise), func(title, notice string) *model.MessageAttachment {
+		return twoStepBlocked(cards, actingUser.Username, reason, p.webhookProgressHeader(req.Exercise), func(title, notice string) *model.MessageAttachment {
 			cardRequester := requester
 			if cardRequester == nil {
 				cardRequester = &model.User{Username: requesterUsername(nil, req.RequesterID)}
@@ -581,7 +668,7 @@ func (p *Plugin) decideWebhookRequest(actingUserID, requestID, clickedPostID str
 			RequesterID: req.RequesterID, DMRootPostID: req.DMRootPostID, DMChannelID: req.DMChannelID,
 			Title: "Webhook Request Update",
 			Text:  fmt.Sprintf("Your %s webhook request for **%s** received the %s approval; awaiting the other approval.", req.WebhookType, escapeMarkdown(req.DisplayName), step),
-		}, p.webhookApprovalHeader(req.Exercise), func() *model.MessageAttachment { return p.webhookApprovalAttachment(&newReq, requester, channel) })
+		}, p.webhookProgressHeader(req.Exercise), func() *model.MessageAttachment { return p.webhookApprovalAttachment(&newReq, requester, channel) })
 	}
 
 	if msg := p.webhookCreatorBlocker(actingUser.Id, channel.TeamId, req.WebhookType); msg != "" {
@@ -606,7 +693,7 @@ func (p *Plugin) decideWebhookRequest(actingUserID, requestID, clickedPostID str
 		p.approveFailed(cards, fmt.Sprintf("@%s gave final approval for the %s webhook \"%s\", but it could not be created", actingUser.Username, req.WebhookType, escapeMarkdown(req.DisplayName)), createErr)
 		// The cards are for clicking, whoever ran into the failure.
 		result := p.repaintCards(cards, key, notice(clickedPostID != ""),
-			webhookRetryHeader(req.Exercise),
+			p.webhookRetryHeader(req.Exercise),
 			p.webhookApprovalAttachmentWithNotice(req, requester, channel, notice(true)))
 		result.audited = true
 		return result

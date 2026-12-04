@@ -36,12 +36,17 @@ var isNotPendingListKey = mock.MatchedBy(func(key string) bool {
 // approval cards.
 var isApprovalCardsKey = mock.MatchedBy(func(key string) bool { return strings.HasPrefix(key, kvApprovalCardsPrefix) })
 
+// isBotRequestIconKey matches staged bot profile-image KV keys.
+var isBotRequestIconKey = mock.MatchedBy(func(key string) bool { return strings.HasPrefix(key, kvBotRequestIconPrefix) })
+
 // stubApprovalPosts lets production code record approval cards freely:
 // none are recorded to start with and every write succeeds.
 func stubApprovalPosts(api *plugintest.API) {
 	api.On("KVGet", isApprovalCardsKey).Return(nil, nil).Maybe()
 	api.On("KVSet", isApprovalCardsKey, mock.Anything).Return(nil).Maybe()
 	api.On("KVDelete", isApprovalCardsKey).Return(nil).Maybe()
+	// Bot deny/withdraw always clears a staged icon key (even when empty).
+	api.On("KVDelete", isBotRequestIconKey).Return(nil).Maybe()
 }
 
 // stubPendingLists lets production code read and update pending lists

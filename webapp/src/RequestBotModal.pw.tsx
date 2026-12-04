@@ -12,11 +12,11 @@ const open = {botRequestModalOpen: true};
 
 const TEAMS = [{id: 'team1', name: 'team-one', display_name: 'Team One'}, {id: 'team2', name: 'crimson', display_name: 'Crimson'}];
 const CHANNELS_T1 = [
-    {id: 'chan1', name: 'town-square', display_name: 'Town Square', type: 'O'},
-    {id: 'chan2', name: 'ops', display_name: 'Ops', type: 'P'},
+    {id: 'chan1', name: 'town-square', display_name: 'Town Square', type: 'O', team_id: 'team1'},
+    {id: 'chan2', name: 'ops', display_name: 'Ops', type: 'P', team_id: 'team1'},
 ];
 const CHANNELS_T2 = [
-    {id: 'chan9', name: 'alerts', display_name: 'Alerts', type: 'O'},
+    {id: 'chan9', name: 'alerts', display_name: 'Alerts', type: 'O', team_id: 'team2'},
 ];
 
 async function stubBotForm(page: import('@playwright/test').Page, compliance: {enabled: boolean; text?: string; sha256?: string} = {enabled: false}) {
@@ -36,14 +36,18 @@ async function mockHomeLists(page: import('@playwright/test').Page) {
     });
 }
 
+async function pickTeamAndChannel(page: import('@playwright/test').Page, teamId = 'team1', channelId = 'chan1') {
+    await page.getByLabel('Teams').selectOption(teamId);
+    await page.getByLabel('Channels').selectOption(channelId);
+}
+
 async function fillRequired(page: import('@playwright/test').Page, username = 'helper-bot', display = 'Helper Bot', purpose = 'CI notifier for builds') {
     await page.getByLabel('Bot username').fill(username);
     await page.getByLabel('Display name').fill(display);
     await page.getByLabel('Purpose').fill(purpose);
     await page.getByLabel('Architecture link (optional)').fill('https://docs.example/arch');
     await page.getByLabel('Integration endpoint').fill('https://ci.example/hooks/mm');
-    await expect(page.getByLabel('Home team')).toHaveValue('team1');
-    await expect(page.getByLabel('Home channel')).toHaveValue('chan1');
+    await pickTeamAndChannel(page);
 }
 
 test.describe('RequestBotModal', () => {
@@ -63,6 +67,12 @@ test.describe('RequestBotModal', () => {
         await expect(page.getByRole('alert')).toHaveText('A bot username is required.');
     });
 
+    test('shows optional profile image upload', async ({mount, page}) => {
+        await mount(<StoreHarness pluginState={open}><RequestBotModal/></StoreHarness>);
+        await expect(page.getByLabel('Profile image (optional)')).toBeVisible();
+        await expect(page.getByText('PNG or JPEG, resized to fit under 512 KB')).toBeVisible();
+    });
+
     test('optional architecture confirm then requires integration URL', async ({mount, page}) => {
         await mount(<StoreHarness pluginState={open}><RequestBotModal/></StoreHarness>);
         await page.getByLabel('Bot username').fill('helper-bot');
@@ -71,6 +81,7 @@ test.describe('RequestBotModal', () => {
         await page.getByRole('button', {name: 'Submit request'}).click();
         await expect(page.getByRole('alert')).toHaveText('An integration endpoint is required (https URL).');
         await page.getByLabel('Integration endpoint').fill('https://ci.example/hooks/mm');
+        await pickTeamAndChannel(page);
         await page.getByRole('button', {name: 'Submit request'}).click();
         await expect(page.getByTestId('bot-arch-confirm')).toBeVisible();
         await page.getByRole('button', {name: 'Go back'}).click();
@@ -162,9 +173,9 @@ test.describe('RequestBotModal', () => {
         });
         await mount(<StoreHarness pluginState={open}><RequestBotModal/></StoreHarness>);
         await expect(page.getByText('Regular user (member); never Team Admin or System Admin')).toBeVisible();
-        await expect(page.getByLabel('Home team')).toHaveValue('team1');
-        await page.getByLabel('Home team').selectOption('team2');
-        await expect(page.getByLabel('Home channel')).toHaveValue('chan9');
+        await pickTeamAndChannel(page, 'team2', 'chan9');
+        await expect(page.getByText('Crimson')).toBeVisible();
+        await expect(page.getByText('~alerts')).toBeVisible();
         await page.getByLabel('Bot username').fill(' helper-bot ');
         await page.getByLabel('Display name').fill(' Helper Bot ');
         await page.getByLabel('Purpose').fill('CI notifier for builds');
@@ -186,6 +197,7 @@ test.describe('RequestBotModal', () => {
             hosting_env: 'ci_cd',
         });
         expect(sent).not.toHaveProperty('hosting_other_detail');
+        expect(sent).not.toHaveProperty('join_team_ids');
     });
 
     test('an outgoing webhook needs an http or https callback URL', async ({mount, page}) => {

@@ -2,6 +2,8 @@ package main
 
 import (
 	"encoding/json"
+	"fmt"
+	"strings"
 	"testing"
 
 	"github.com/mattermost/mattermost/server/public/model"
@@ -380,4 +382,88 @@ func TestTwoStepMode(t *testing.T) {
 	require.Equal(t, twoStepModeUserGroup, (&configuration{TwoStepApproverMode: "group"}).twoStepMode())
 	require.Equal(t, twoStepModeSystemAdmin, (&configuration{TwoStepApproverMode: "system_admin"}).twoStepMode())
 	require.Equal(t, twoStepModeSystemAdmin, (&configuration{TwoStepApproverMode: "sysadmin"}).twoStepMode())
+}
+
+func TestSecurityApproverHeaderLead(t *testing.T) {
+	t.Run("usergroup lists pool members after the group mention", func(t *testing.T) {
+		api := &plugintest.API{}
+		stubLogs(api)
+		p := newTestPlugin(api)
+		p.setConfiguration(&configuration{
+			TwoStepApproverMode:   twoStepModeUserGroup,
+			SecurityApproverGroup: "security-approvers",
+		})
+		stubSyncedGroup(api, "security-approvers", "g-sec")
+		api.On("GetGroupMemberUsers", "g-sec", 0, 100).Return([]*model.User{
+			{Id: "u1", Username: "alice.sec"},
+			{Id: "u2", Username: "bob.sec"},
+			{Id: "bot", Username: "request-hub", IsBot: true},
+		}, nil)
+		api.On("GetUser", "u1").Return(&model.User{Id: "u1", Username: "alice.sec"}, nil)
+		api.On("GetUser", "u2").Return(&model.User{Id: "u2", Username: "bob.sec"}, nil)
+		api.On("GetUser", "bot").Return(&model.User{Id: "bot", Username: "request-hub", IsBot: true}, nil)
+
+		require.Equal(t, "@security-approvers: @alice.sec, @bob.sec", p.securityApproverHeaderLead())
+		require.Equal(t,
+			"@security-approvers: @alice.sec, @bob.sec — a bot account request needs review (requires a security approval and a system approval).",
+			p.botApprovalHeader(false),
+		)
+	})
+
+	t.Run("attribute mode uses the attribute name as a plain label", func(t *testing.T) {
+		api := &plugintest.API{}
+		stubLogs(api)
+		p := newTestPlugin(api)
+		p.setConfiguration(&configuration{
+			TwoStepApproverMode:       twoStepModeAttribute,
+			SecurityApproverAttribute: "security_approver",
+		})
+		api.On("GetPropertyGroup", model.AccessControlPropertyGroupName).Return(&model.PropertyGroup{ID: "grp"}, nil)
+		api.On("GetPropertyFieldByName", "grp", "", "security_approver").Return(&model.PropertyField{
+			ID: "fld-security_approver", GroupID: "grp", Type: model.PropertyFieldTypeText,
+			Attrs: model.StringInterface{model.CustomProfileAttributesPropertyAttrsManaged: "admin"},
+		}, nil)
+		api.On("SearchPropertyValues", "grp", mock.Anything).Return([]*model.PropertyValue{
+			{ID: "v1", TargetID: "u9", CreateAt: 1, Value: json.RawMessage(`"yes"`)},
+		}, nil)
+		api.On("GetUser", "u9").Return(&model.User{Id: "u9", Username: "sec.reviewer"}, nil)
+
+		require.Equal(t, "security_approver: @sec.reviewer", p.securityApproverHeaderLead())
+	})
+
+	t.Run("system_admin mode and empty pool fall back to @channel", func(t *testing.T) {
+		api := &plugintest.API{}
+		stubLogs(api)
+		p := newTestPlugin(api)
+		p.setConfiguration(&configuration{TwoStepApproverMode: twoStepModeSystemAdmin})
+		require.Empty(t, p.securityApproverHeaderLead())
+		require.True(t, strings.HasPrefix(p.botApprovalHeader(false), "@channel "))
+
+		p.setConfiguration(&configuration{
+			TwoStepApproverMode:   twoStepModeUserGroup,
+			SecurityApproverGroup: "security-approvers",
+		})
+		stubSyncedGroup(api, "security-approvers", "g-empty")
+		api.On("GetGroupMemberUsers", "g-empty", 0, 100).Return([]*model.User{}, nil)
+		require.Empty(t, p.securityApproverHeaderLead())
+		require.True(t, strings.HasPrefix(p.botApprovalHeader(false), "@channel "))
+	})
+
+	t.Run("pool at the member cap falls back to @channel", func(t *testing.T) {
+		api := &plugintest.API{}
+		stubLogs(api)
+		p := newTestPlugin(api)
+		p.setConfiguration(&configuration{
+			TwoStepApproverMode:   twoStepModeUserGroup,
+			SecurityApproverGroup: "security-approvers",
+		})
+		stubSyncedGroup(api, "security-approvers", "g-big")
+		users := make([]*model.User, securityPoolMaxMembers)
+		for i := range users {
+			users[i] = &model.User{Id: fmt.Sprintf("u%d", i), Username: fmt.Sprintf("sec%d", i)}
+		}
+		api.On("GetGroupMemberUsers", "g-big", 0, 100).Return(users, nil)
+		require.Empty(t, p.securityApproverHeaderLead())
+		require.True(t, strings.HasPrefix(p.botApprovalHeader(false), "@channel "))
+	})
 }

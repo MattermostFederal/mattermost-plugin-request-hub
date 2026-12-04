@@ -339,15 +339,17 @@ func (p *Plugin) adminApproverIDs(teamID string) []string {
 }
 
 // adminApprovalAttachment builds the Slack attachment (with Approve/Deny
-// buttons) describing a channel-admin request. Core fields (requester +
-// channel) are always visible; the nominee list goes in Text so a large
-// nomination doesn't dominate the card.
+// buttons) describing a channel-admin request. Nominees stay in Fields so
+// approvers see every proposed Channel Admin without opening "Show more".
 func (p *Plugin) adminApprovalAttachment(req *adminRequest, requester *model.User, channel *model.Channel) *model.MessageAttachment {
 	teamName := p.teamDisplayName(channel.TeamId)
 	fields := []*model.MessageAttachmentField{
 		{Title: "Team", Value: escapeMarkdown(teamName), Short: false},
 		{Title: "Requested by", Value: fmt.Sprintf("@%s", requester.Username), Short: true},
 		{Title: "Channel", Value: escapeMarkdown(fmt.Sprintf("%s (%s)", channel.DisplayName, channel.Name)), Short: true},
+	}
+	if list := p.mentionBulletList(req.NomineeIDs); list != "" {
+		fields = append(fields, &model.MessageAttachmentField{Title: "Proposed Channel Admins", Value: list, Short: false})
 	}
 
 	title := "Channel Admin request"
@@ -360,7 +362,6 @@ func (p *Plugin) adminApprovalAttachment(req *adminRequest, requester *model.Use
 		Title:   exerciseLabel(req.Exercise) + title,
 		Color:   "#0058CC",
 		Fields:  fields,
-		Text:    fmt.Sprintf("**Proposed Channel Admins:** %s", p.mentionList(req.NomineeIDs)),
 		Footer:  requestIDFooter(req.ID),
 		Actions: p.adminApprovalActions(req.ID, siteURL),
 	}
