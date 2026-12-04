@@ -459,6 +459,7 @@ export const RequestBotModal = () => {
         if (!isOpen || teamIds.length === 0) {
             setChannels([]);
             setChannelIds([]);
+
             // Clearing the last team cancels an in-flight fetch, so its finally
             // never runs — drop the loading flag here or submit stays blocked.
             setLoadingChannels(false);
