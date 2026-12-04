@@ -5,8 +5,9 @@ import (
 	"encoding/base64"
 	"fmt"
 	"image"
+	"image/color"
 	_ "image/jpeg"
-	_ "image/png"
+	"image/png"
 	"net/http"
 	"strings"
 
@@ -170,8 +171,50 @@ func (p *Plugin) botProfileImageURL(requestID string) string {
 	return fmt.Sprintf("%s/plugins/%s%s/%s", base, manifest.Id, routeBotRequestIcon, requestID)
 }
 
+// circularBotProfilePNG center-crops to a square and masks outside a circle to
+// transparent so approval-card ThumbURL matches Mattermost's circular avatars.
+// Stored bytes stay rectangular for SetProfileImage.
+func circularBotProfilePNG(data []byte) ([]byte, error) {
+	src, _, err := image.Decode(bytes.NewReader(data))
+	if err != nil {
+		return nil, errors.Wrap(err, "decode profile image")
+	}
+	bounds := src.Bounds()
+	width, height := bounds.Dx(), bounds.Dy()
+	side := width
+	if height < side {
+		side = height
+	}
+	if side < 1 {
+		return nil, errors.New("profile image has no pixels")
+	}
+	originX := bounds.Min.X + (width-side)/2
+	originY := bounds.Min.Y + (height-side)/2
+	out := image.NewRGBA(image.Rect(0, 0, side, side))
+	radius := float64(side) / 2
+	cx := float64(side-1) / 2
+	cy := float64(side-1) / 2
+	r2 := radius * radius
+	for y := 0; y < side; y++ {
+		for x := 0; x < side; x++ {
+			dx := float64(x) - cx
+			dy := float64(y) - cy
+			if dx*dx+dy*dy > r2 {
+				continue
+			}
+			r, g, b, a := src.At(originX+x, originY+y).RGBA()
+			out.SetRGBA(x, y, color.RGBA{R: uint8(r >> 8), G: uint8(g >> 8), B: uint8(b >> 8), A: uint8(a >> 8)})
+		}
+	}
+	var buf bytes.Buffer
+	if err := png.Encode(&buf, out); err != nil {
+		return nil, errors.Wrap(err, "encode circular profile image")
+	}
+	return buf.Bytes(), nil
+}
+
 // handleBotRequestIcon serves the pending bot profile image for the requester
-// or an eligible two-step / System Admin approver (used by approval-card ImageURL).
+// or an eligible two-step / System Admin approver (used by approval-card ThumbURL).
 func (p *Plugin) handleBotRequestIcon(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodGet {
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
@@ -200,17 +243,22 @@ func (p *Plugin) handleBotRequestIcon(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "not found", http.StatusNotFound)
 		return
 	}
-	ctype, ok := sniffBotProfileImage(data)
-	if !ok {
+	if _, ok := sniffBotProfileImage(data); !ok {
 		http.Error(w, "not found", http.StatusNotFound)
 		return
 	}
-	w.Header().Set("Content-Type", string(ctype))
+	circular, circErr := circularBotProfilePNG(data)
+	if circErr != nil || len(circular) == 0 {
+		p.API.LogWarn("failed to circularize bot profile image for card", "request_id", requestID, "error", fmt.Sprint(circErr))
+		http.Error(w, "not found", http.StatusNotFound)
+		return
+	}
+	w.Header().Set("Content-Type", string(botProfileImagePNG))
 	w.Header().Set("Cache-Control", "private, max-age=60")
 	w.WriteHeader(http.StatusOK)
-	// data is PNG/JPEG bytes validated on upload and re-sniffed above; not HTML.
-	// #nosec G705 -- binary image response with fixed image/* Content-Type
-	_, _ = w.Write(data)
+	// circular is PNG bytes we just encoded; not HTML.
+	// #nosec G705 -- binary image response with fixed image/png Content-Type
+	_, _ = w.Write(circular)
 }
 
 func (p *Plugin) canViewBotProfileImage(userID string, req *botRequest) bool {

@@ -5,6 +5,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"image"
+	"image/color"
 	"image/png"
 	"net/http"
 	"net/http/httptest"
@@ -20,6 +21,21 @@ import (
 func testPNGBytes(t *testing.T) []byte {
 	t.Helper()
 	img := image.NewRGBA(image.Rect(0, 0, 2, 2))
+	var buf bytes.Buffer
+	require.NoError(t, png.Encode(&buf, img))
+	return buf.Bytes()
+}
+
+// testOpaquePNGBytes returns an opaque solid square large enough that a
+// circular mask leaves transparent corners.
+func testOpaquePNGBytes(t *testing.T, side int) []byte {
+	t.Helper()
+	img := image.NewRGBA(image.Rect(0, 0, side, side))
+	for y := 0; y < side; y++ {
+		for x := 0; x < side; x++ {
+			img.SetRGBA(x, y, color.RGBA{R: 40, G: 120, B: 200, A: 255})
+		}
+	}
 	var buf bytes.Buffer
 	require.NoError(t, png.Encode(&buf, img))
 	return buf.Bytes()
@@ -120,12 +136,25 @@ func TestBotApprovalAttachment_SetsThumbURL(t *testing.T) {
 	}
 }
 
+func TestCircularBotProfilePNG_TransparentCorners(t *testing.T) {
+	src := testOpaquePNGBytes(t, 32)
+	out, err := circularBotProfilePNG(src)
+	require.NoError(t, err)
+	img, err := png.Decode(bytes.NewReader(out))
+	require.NoError(t, err)
+	require.Equal(t, 32, img.Bounds().Dx())
+	_, _, _, cornerA := img.At(0, 0).RGBA()
+	require.Equal(t, uint32(0), cornerA, "corners outside the circle must be transparent")
+	_, _, _, midA := img.At(16, 16).RGBA()
+	require.Equal(t, uint32(0xffff), midA, "center stays opaque")
+}
+
 func TestHandleBotRequestIcon_ServesForRequester(t *testing.T) {
 	api := &plugintest.API{}
 	stubLogs(api)
 	p := newTestPlugin(api)
 	reqID := "abcdefghijklmnopqrstuvwxyz"
-	pngBytes := testPNGBytes(t)
+	pngBytes := testOpaquePNGBytes(t, 16)
 	req := &botRequest{
 		ID: reqID, RequesterID: "u_req", Username: "iconbot", HasProfileImage: true,
 	}
@@ -142,7 +171,11 @@ func TestHandleBotRequestIcon_ServesForRequester(t *testing.T) {
 
 	require.Equal(t, http.StatusOK, w.Code)
 	require.Equal(t, "image/png", w.Header().Get("Content-Type"))
-	require.Equal(t, pngBytes, w.Body.Bytes())
+	require.NotEqual(t, pngBytes, w.Body.Bytes(), "card thumb is circularized, not the raw square")
+	img, err := png.Decode(bytes.NewReader(w.Body.Bytes()))
+	require.NoError(t, err)
+	_, _, _, cornerA := img.At(0, 0).RGBA()
+	require.Equal(t, uint32(0), cornerA)
 }
 
 func TestHandleBotRequestIcon_ForbiddenForStranger(t *testing.T) {
