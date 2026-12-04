@@ -367,8 +367,9 @@ test('inline channel request with every flag; approve by ID creates it as asked'
     expect(field('Requested by')).toBe(`@${requester.username}`);
     expect(field('Sidebar category')).toBe(category);
     expect(attachment.text).toContain('**Purpose:** Purpose of the room');
-    expect(attachment.text).toContain(`**Members to add:** @${m1.username}, @${m2.username}`);
-    expect(attachment.text).toContain(`**Channel Admins to add:** @${chAdmin.username}`);
+    expect(field('Members to add')).toContain(`@${m1.username}`);
+    expect(field('Members to add')).toContain(`@${m2.username}`);
+    expect(field('Channel Admins to add')).toContain(`@${chAdmin.username}`);
 
     expect(await hub.slash(ADMIN, `approve ${id}`)).toBe(`✅ Approved by @${ADMIN} for @${requester.username}. Channel ~team-${suffix} created.`);
 

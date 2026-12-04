@@ -131,12 +131,12 @@ test.describe('submit', () => {
         expect(s.card.message).toContain(HEADER);
         expect(actionIds(s.card)).toEqual(['approve', 'deny']);
         expect(fieldValue(s.card, 'Teams')).toBe('• Test');
-        expect(fieldValue(s.card, 'Home channel')).toBe('Town Square \\(town-square\\)');
+        expect(fieldValue(s.card, 'Channels')).toContain('town-square');
         expect(fieldValue(s.card, 'Requested by')).toBe(`@${requester.username}`);
         expect(fieldValue(s.card, 'Bot username')).toBe(`@${username}`);
         expect(fieldValue(s.card, 'Approvals')).toBe(AWAITING_BOTH);
-        expect(attachmentOf(s.card)?.text).toContain('**Token:** requested');
-        expect(attachmentOf(s.card)?.text).not.toContain('**Home:**');
+        expect(fieldValue(s.card, 'Token')).toContain('requested');
+        expect(attachmentOf(s.card)?.text || '').not.toContain('**Home:**');
 
         const ticket = await hub.findDM(requester.username, `@${username}`);
         expect(ticket.message).toContain('Your bot account request has been submitted for approval.');
@@ -158,15 +158,13 @@ test.describe('submit', () => {
         expect(fieldValue(card, 'Display name')).toBe('Slash Bot');
         expect(fieldValue(card, 'Owner')).toBe(`@${owner.username}`);
         expect(fieldValue(card, 'Purpose')).toBe('E2E test bot');
-        expect(attachmentOf(card)?.text).toContain('**Architecture link:** https:\u200b//docs\\.example/arch');
-        expect(attachmentOf(card)?.text).toContain('**Integration endpoint:** https:\u200b//ci\\.example/hooks/e2e');
-        expect(attachmentOf(card)?.text).toContain('**Mattermost role:** Regular user (member); never Team Admin or System Admin');
-        expect(attachmentOf(card)?.text).toContain('**Channel access:** member permissions in channels the bot is added to \\(Mattermost user role\\)');
-        expect(attachmentOf(card)?.text).toContain('**Script / service runs from:** CI/CD pipeline');
-        expect(attachmentOf(card)?.text).toContain('**Transit security:** the integration endpoint uses https (checked on submit)');
-        expect(attachmentOf(card)?.text).not.toContain('**Home:**');
+        expect(fieldValue(card, 'Architecture link')).toContain('https://docs.example/arch');
+        expect(fieldValue(card, 'Integration endpoint')).toContain('https://ci.example/hooks/e2e');
+        expect(fieldValue(card, 'Mattermost role')).toContain('never Team Admin or System Admin');
+        expect(fieldValue(card, 'Runs from')).toBe('CI/CD pipeline');
+        expect(attachmentOf(card)?.text || '').not.toContain('**Home:**');
         expect(fieldValue(card, 'Teams')).toBe('• Test');
-        expect(fieldValue(card, 'Home channel')).toBe('Town Square \\(town-square\\)');
+        expect(fieldValue(card, 'Channels')).toContain('town-square');
         const s = {card, requestId: cardRequestId(card)};
         const stored = await storedBotRequest(hub, s.requestId);
         expect(stored).toMatchObject({requester_id: requester.id, owner_user_id: owner.id});

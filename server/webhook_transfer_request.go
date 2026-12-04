@@ -282,11 +282,15 @@ func (p *Plugin) postWebhookTransferApprovalRequest(req *webhookTransferRequest,
 }
 
 func (p *Plugin) webhookTransferApprovalHeader(exercise bool) string {
-	return cardMention(exercise) + "a webhook transfer/retire request needs review (requires a security approval and a system approval)."
+	return p.twoStepApprovalLead(exercise, true) + "a webhook transfer/retire request needs review (requires a security approval and a system approval)."
 }
 
-func webhookTransferRetryHeader(exercise bool) string {
-	return cardMention(exercise) + "a webhook transfer/retire request needs review (a previous approval attempt failed)."
+func (p *Plugin) webhookTransferProgressHeader(exercise bool) string {
+	return p.twoStepApprovalLead(exercise, false) + "a webhook transfer/retire request needs review (requires a security approval and a system approval)."
+}
+
+func (p *Plugin) webhookTransferRetryHeader(exercise bool) string {
+	return p.twoStepApprovalLead(exercise, false) + "a webhook transfer/retire request needs review (a previous approval attempt failed)."
 }
 
 func (p *Plugin) webhookTransferApprovalAttachment(req *webhookTransferRequest, requester *model.User) *model.MessageAttachment {
@@ -457,7 +461,7 @@ func (p *Plugin) decideWebhookTransferRequest(actingUserID, requestID, clickedPo
 
 	step, fill, reason := planApproval(req.twoStepState, canSec, canSys, actingUser.Id, req.RequesterID)
 	if !fill {
-		return twoStepBlocked(cards, actingUser.Username, reason, p.webhookTransferApprovalHeader(req.Exercise), func(title, notice string) *model.MessageAttachment {
+		return twoStepBlocked(cards, actingUser.Username, reason, p.webhookTransferProgressHeader(req.Exercise), func(title, notice string) *model.MessageAttachment {
 			return p.webhookTransferApprovalAttachmentWithTitledNotice(req, requesterOrPlaceholder(requester, req.RequesterID), title, notice)
 		})
 	}
@@ -474,7 +478,7 @@ func (p *Plugin) decideWebhookTransferRequest(actingUserID, requestID, clickedPo
 			RequesterID: req.RequesterID, DMRootPostID: req.DMRootPostID, DMChannelID: req.DMChannelID,
 			Title: "Webhook " + label + " Request Update",
 			Text:  fmt.Sprintf("Your %s request for the %s webhook **%s** received the %s approval; awaiting the other approval.", strings.ToLower(label), req.WebhookType, escapeMarkdown(req.DisplayName), step),
-		}, p.webhookTransferApprovalHeader(req.Exercise), func() *model.MessageAttachment {
+		}, p.webhookTransferProgressHeader(req.Exercise), func() *model.MessageAttachment {
 			return p.webhookTransferApprovalAttachment(&newReq, requesterOrPlaceholder(requester, req.RequesterID))
 		})
 	}
@@ -1897,7 +1901,7 @@ func (p *Plugin) restoreWebhookTransferAfterFailure(req *webhookTransferRequest,
 	}
 	p.approveFailed(cards, fmt.Sprintf("final approval for the %s webhook \"%s\" could not be carried out", req.WebhookType, escapeMarkdown(req.DisplayName)), cause)
 	result := p.repaintCards(cards, key, notice(cards.clickedPostID != ""),
-		webhookTransferRetryHeader(req.Exercise),
+		p.webhookTransferRetryHeader(req.Exercise),
 		p.webhookTransferApprovalAttachmentWithTitledNotice(req, requesterOrPlaceholder(requester, req.RequesterID), "⚠️ Action needed", notice(true)))
 	result.audited = true
 	return result

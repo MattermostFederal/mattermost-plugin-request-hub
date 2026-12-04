@@ -222,9 +222,10 @@ func TestBotApprovalAttachment_OwnerAndDefaultWebhookNames(t *testing.T) {
 		fieldByTitle[f.Title] = v
 	}
 	require.Equal(t, "@owner", fieldByTitle["Owner"])
-	require.Contains(t, att.Text, "**Incoming webhook:** incoming webhook → in-ch")
-	require.Contains(t, att.Text, "**Outgoing webhook:** outgoing webhook → out-ch")
-	require.Contains(t, att.Text, "**Webhook owner:** @ci-bot (bot owned by @owner)")
+	require.Equal(t, "incoming webhook → in-ch", fieldByTitle["Incoming webhook"])
+	require.Contains(t, fieldByTitle["Outgoing webhook"], "outgoing webhook → out-ch")
+	require.Contains(t, fieldByTitle["Outgoing webhook"], markdownHTTPSLink("https://example.com/hook"))
+	require.Equal(t, "@ci-bot (bot owned by @owner)", fieldByTitle["Webhook owner"])
 }
 
 func TestBotApprovalAttachmentWithNotice_PrependsNotice(t *testing.T) {

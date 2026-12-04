@@ -36,14 +36,18 @@ async function mockHomeLists(page: import('@playwright/test').Page) {
     });
 }
 
+async function pickTeamAndChannel(page: import('@playwright/test').Page, teamId = 'team1', channelId = 'chan1') {
+    await page.getByLabel('Teams').selectOption(teamId);
+    await page.getByLabel('Channels').selectOption(channelId);
+}
+
 async function fillRequired(page: import('@playwright/test').Page, username = 'helper-bot', display = 'Helper Bot', purpose = 'CI notifier for builds') {
     await page.getByLabel('Bot username').fill(username);
     await page.getByLabel('Display name').fill(display);
     await page.getByLabel('Purpose').fill(purpose);
     await page.getByLabel('Architecture link (optional)').fill('https://docs.example/arch');
     await page.getByLabel('Integration endpoint').fill('https://ci.example/hooks/mm');
-    await expect(page.getByText('Team One')).toBeVisible();
-    await expect(page.getByLabel('Home channel')).toHaveValue('chan1');
+    await pickTeamAndChannel(page);
 }
 
 test.describe('RequestBotModal', () => {
@@ -168,11 +172,9 @@ test.describe('RequestBotModal', () => {
         });
         await mount(<StoreHarness pluginState={open}><RequestBotModal/></StoreHarness>);
         await expect(page.getByText('Regular user (member); never Team Admin or System Admin')).toBeVisible();
-        await expect(page.getByText('Team One')).toBeVisible();
-        await page.getByRole('button', {name: 'Remove Team One'}).click();
-        await page.getByLabel('Teams').selectOption('team2');
+        await pickTeamAndChannel(page, 'team2', 'chan9');
         await expect(page.getByText('Crimson')).toBeVisible();
-        await expect(page.getByLabel('Home channel')).toHaveValue('chan9');
+        await expect(page.getByText('~alerts')).toBeVisible();
         await page.getByLabel('Bot username').fill(' helper-bot ');
         await page.getByLabel('Display name').fill(' Helper Bot ');
         await page.getByLabel('Purpose').fill('CI notifier for builds');

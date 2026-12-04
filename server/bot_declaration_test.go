@@ -104,6 +104,17 @@ func TestCheckBotDeclaration_Required(t *testing.T) {
 	})
 	require.ErrorContains(t, err, "https://")
 
+	_, err = checkBotDeclaration(nil, botDeclaration{
+		Purpose: "Posts", ArchitectureURL: "https://user:pass@docs.example/arch",
+		IntegrationURL: testBotIntegURL, HostingEnv: hostingCICD,
+	})
+	require.ErrorContains(t, err, "credentials")
+
+	require.Equal(t, "[https://docs\\.example/arch](https://docs.example/arch)", markdownHTTPSLink("https://docs.example/arch"))
+	unsafe := markdownHTTPSLink("javascript:alert(1)")
+	require.NotContains(t, unsafe, "](", "unsafe URLs must not become markdown links")
+	require.Equal(t, escapeMarkdown("javascript:alert(1)"), unsafe)
+
 	got, err = checkBotDeclaration(nil, botDeclaration{
 		Purpose: "Posts", ArchitectureURL: testBotArchURL,
 		IntegrationURL: testBotIntegURL, HostingEnv: hostingOther, HostingOtherDetail: "air-gapped",
@@ -141,25 +152,35 @@ func TestBotApprovalAttachment_ShowsTheDeclarationAndHome(t *testing.T) {
 	req.twoStepState = twoStepState{}
 	att := p.botApprovalAttachment(req, &model.User{Username: "reqer"})
 
-	for _, line := range []string{
-		"**Architecture link:** " + escapeMarkdown(testBotArchURL),
-		"**Integration endpoint:** " + escapeMarkdown(testBotIntegURL),
-		"**Mattermost role:** Regular user (member); never Team Admin or System Admin",
-		"**Script / service runs from:** CI/CD pipeline",
-	} {
-		require.Contains(t, att.Text, line)
-	}
-	require.NotContains(t, att.Text, "**Home:**", "home belongs in Fields, not under Show more")
-	require.NotContains(t, att.Text, "**Purpose:**", "purpose belongs in Fields")
+	require.Empty(t, att.Text, "card content lives in Fields for spacing, not a dense Text wall")
 
 	fieldByTitle := map[string]string{}
+	order := make([]string, 0, len(att.Fields))
 	for _, f := range att.Fields {
 		v, _ := f.Value.(string)
 		fieldByTitle[f.Title] = v
+		order = append(order, f.Title)
 	}
 	require.Equal(t, "• Ops", fieldByTitle["Teams"])
-	require.Equal(t, escapeMarkdown("Builds (builds)"), fieldByTitle["Home channel"])
+	require.Equal(t, "• Builds (~builds)", fieldByTitle["Channels"])
 	require.Equal(t, "Posts CI results", fieldByTitle["Purpose"])
+	require.Equal(t, markdownHTTPSLink(testBotArchURL), fieldByTitle["Architecture link"])
+	require.Equal(t, markdownHTTPSLink(testBotIntegURL), fieldByTitle["Integration endpoint"])
+	require.Equal(t, "CI/CD pipeline", fieldByTitle["Runs from"])
+	require.Contains(t, fieldByTitle["Mattermost role"], "never Team Admin or System Admin")
+	require.Less(t, indexOf(order, "Teams"), indexOf(order, "Requested by"), "placement before identity")
+	require.Less(t, indexOf(order, "Channels"), indexOf(order, "Purpose"))
+	require.Less(t, indexOf(order, "Purpose"), indexOf(order, "Architecture link"))
+	require.Less(t, indexOf(order, "Integration endpoint"), indexOf(order, "Approvals"))
+}
+
+func indexOf(items []string, want string) int {
+	for i, s := range items {
+		if s == want {
+			return i
+		}
+	}
+	return -1
 }
 
 func TestBotHomeFields_EmptyAndFallback(t *testing.T) {
@@ -174,8 +195,8 @@ func TestBotHomeFields_EmptyAndFallback(t *testing.T) {
 	require.Len(t, fields, 2)
 	require.Equal(t, "Teams", fields[0].Title)
 	require.Equal(t, "• Ops", fields[0].Value)
-	require.Equal(t, "Home channel", fields[1].Title)
-	require.Equal(t, "gone", fields[1].Value)
+	require.Equal(t, "Channels", fields[1].Title)
+	require.Equal(t, "• gone", fields[1].Value)
 }
 
 func TestBotHomeFields_TeamsAndChannels(t *testing.T) {
@@ -195,8 +216,7 @@ func TestBotHomeFields_TeamsAndChannels(t *testing.T) {
 		byTitle[f.Title] = v
 	}
 	require.Equal(t, "• Ops\n• Crimson", byTitle["Teams"])
-	require.Equal(t, escapeMarkdown("Builds (builds)"), byTitle["Home channel"])
-	require.Equal(t, "• Alerts (~alerts)", byTitle["Channels"])
+	require.Equal(t, "• Builds (~builds)\n• Alerts (~alerts)", byTitle["Channels"])
 }
 
 func TestNormalizeBotJoinChannels(t *testing.T) {

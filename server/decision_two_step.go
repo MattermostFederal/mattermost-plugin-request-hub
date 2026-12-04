@@ -234,7 +234,7 @@ func (p *Plugin) decideBotRequest(actingUserID, requestID, clickedPostID string,
 
 	step, fill, reason := planApproval(req.twoStepState, canSec, canSys, actingUser.Id, req.RequesterID)
 	if !fill {
-		return twoStepBlocked(cards, actingUser.Username, reason, p.botApprovalHeader(req.Exercise), func(title, notice string) *model.MessageAttachment {
+		return twoStepBlocked(cards, actingUser.Username, reason, p.botProgressHeader(req.Exercise), func(title, notice string) *model.MessageAttachment {
 			cardRequester := requester
 			if cardRequester == nil {
 				cardRequester = &model.User{Username: requesterUsername(nil, req.RequesterID)}
@@ -258,7 +258,7 @@ func (p *Plugin) decideBotRequest(actingUserID, requestID, clickedPostID string,
 			RequesterID: req.RequesterID, DMRootPostID: req.DMRootPostID, DMChannelID: req.DMChannelID,
 			Title: "Bot Account Request Update",
 			Text:  fmt.Sprintf("Your bot request for **@%s** received the %s approval; awaiting the other approval.", req.Username, step),
-		}, p.botApprovalHeader(req.Exercise), func() *model.MessageAttachment { return p.botApprovalAttachment(&newReq, requester) })
+		}, p.botProgressHeader(req.Exercise), func() *model.MessageAttachment { return p.botApprovalAttachment(&newReq, requester) })
 	}
 
 	if msg := p.botWebhookCreatorBlocker(req, actingUser.Id); msg != "" {
@@ -283,7 +283,7 @@ func (p *Plugin) decideBotRequest(actingUserID, requestID, clickedPostID string,
 		p.approveFailed(cards, fmt.Sprintf("@%s gave final approval for bot @%s, but it could not be created", actingUser.Username, req.Username), createErr)
 		// The cards are for clicking, whoever ran into the failure.
 		result := p.repaintCards(cards, key, notice(clickedPostID != ""),
-			botRetryHeader(req.Exercise),
+			p.botRetryHeader(req.Exercise),
 			p.botApprovalAttachmentWithNotice(req, requester, notice(true)))
 		result.audited = true
 		return result
@@ -596,7 +596,7 @@ func (p *Plugin) decideWebhookRequest(actingUserID, requestID, clickedPostID str
 
 	step, fill, reason := planApproval(req.twoStepState, canSec, canSys, actingUser.Id, req.RequesterID)
 	if !fill {
-		return twoStepBlocked(cards, actingUser.Username, reason, p.webhookApprovalHeader(req.Exercise), func(title, notice string) *model.MessageAttachment {
+		return twoStepBlocked(cards, actingUser.Username, reason, p.webhookProgressHeader(req.Exercise), func(title, notice string) *model.MessageAttachment {
 			cardRequester := requester
 			if cardRequester == nil {
 				cardRequester = &model.User{Username: requesterUsername(nil, req.RequesterID)}
@@ -624,7 +624,7 @@ func (p *Plugin) decideWebhookRequest(actingUserID, requestID, clickedPostID str
 			RequesterID: req.RequesterID, DMRootPostID: req.DMRootPostID, DMChannelID: req.DMChannelID,
 			Title: "Webhook Request Update",
 			Text:  fmt.Sprintf("Your %s webhook request for **%s** received the %s approval; awaiting the other approval.", req.WebhookType, escapeMarkdown(req.DisplayName), step),
-		}, p.webhookApprovalHeader(req.Exercise), func() *model.MessageAttachment { return p.webhookApprovalAttachment(&newReq, requester, channel) })
+		}, p.webhookProgressHeader(req.Exercise), func() *model.MessageAttachment { return p.webhookApprovalAttachment(&newReq, requester, channel) })
 	}
 
 	if msg := p.webhookCreatorBlocker(actingUser.Id, channel.TeamId, req.WebhookType); msg != "" {
@@ -649,7 +649,7 @@ func (p *Plugin) decideWebhookRequest(actingUserID, requestID, clickedPostID str
 		p.approveFailed(cards, fmt.Sprintf("@%s gave final approval for the %s webhook \"%s\", but it could not be created", actingUser.Username, req.WebhookType, escapeMarkdown(req.DisplayName)), createErr)
 		// The cards are for clicking, whoever ran into the failure.
 		result := p.repaintCards(cards, key, notice(clickedPostID != ""),
-			webhookRetryHeader(req.Exercise),
+			p.webhookRetryHeader(req.Exercise),
 			p.webhookApprovalAttachmentWithNotice(req, requester, channel, notice(true)))
 		result.audited = true
 		return result

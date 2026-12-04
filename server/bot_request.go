@@ -358,15 +358,21 @@ func (p *Plugin) postBotApprovalRequest(req *botRequest, requester *model.User) 
 	)
 }
 
-// botApprovalHeader is the bot card's header. Exercise cards mention
-// nobody, so seeding doesn't notify the channel.
+// botApprovalHeader is the initial bot card header. Live cards lead with the
+// security pool so those reviewers are notified; exercise cards mention nobody.
 func (p *Plugin) botApprovalHeader(exercise bool) string {
-	return cardMention(exercise) + "a bot account request needs review (requires a security approval and a system approval)."
+	return p.twoStepApprovalLead(exercise, true) + "a bot account request needs review (requires a security approval and a system approval)."
+}
+
+// botProgressHeader is used when repainting a bot card so pool members are
+// not notified again on every partial approval.
+func (p *Plugin) botProgressHeader(exercise bool) string {
+	return p.twoStepApprovalLead(exercise, false) + "a bot account request needs review (requires a security approval and a system approval)."
 }
 
 // botRetryHeader is the bot card's header after a failed final approval.
-func botRetryHeader(exercise bool) string {
-	return cardMention(exercise) + "a bot account request needs review (a previous approval attempt failed)."
+func (p *Plugin) botRetryHeader(exercise bool) string {
+	return p.twoStepApprovalLead(exercise, false) + "a bot account request needs review (a previous approval attempt failed)."
 }
 
 // botWebhookOwnerLabel is the ownership chain for webhooks created with a
@@ -388,12 +394,15 @@ func (p *Plugin) botWebhookOwnerLabel(req *botRequest) string {
 	return fmt.Sprintf("@%s (bot owned by %s)", req.Username, owner)
 }
 
-// botApprovalAttachment builds the bot request card. Placement, identity, and
-// purpose sit in Fields (always visible). Longer declaration / webhook lines
-// stay in Text under Mattermost's "Show more".
+// botApprovalAttachment builds the bot request card. Thumb avatar (if any)
+// sits under the title; Teams/Channels come next; identity, links, hosting,
+// and extras follow in Fields so the card stays scannable without a dense Text wall.
 func (p *Plugin) botApprovalAttachment(req *botRequest, requester *model.User) *model.MessageAttachment {
-	fields := make([]*model.MessageAttachmentField, 0, 10)
+	fields := make([]*model.MessageAttachmentField, 0, 16)
+	// 1) Placement
 	fields = append(fields, p.botHomeFields(req)...)
+
+	// 2) Identity
 	fields = append(fields,
 		&model.MessageAttachmentField{Title: "Requested by", Value: fmt.Sprintf("@%s", requester.Username), Short: true},
 		&model.MessageAttachmentField{Title: "Bot username", Value: fmt.Sprintf("@%s", req.Username), Short: true},
@@ -410,57 +419,76 @@ func (p *Plugin) botApprovalAttachment(req *botRequest, requester *model.User) *
 		})
 	}
 
-	var details []string
+	// 3) Links (https-only; clickable markdown — not escapeMarkdown, which defangs URLs)
 	if req.ArchitectureURL != "" {
-		details = append(details, fmt.Sprintf("**Architecture link:** %s", escapeMarkdown(req.ArchitectureURL)))
+		fields = append(fields, &model.MessageAttachmentField{
+			Title: "Architecture link", Value: markdownHTTPSLink(req.ArchitectureURL), Short: false,
+		})
 	}
 	if req.IntegrationURL != "" {
-		details = append(details, fmt.Sprintf("**Integration endpoint:** %s", escapeMarkdown(req.IntegrationURL)))
+		fields = append(fields, &model.MessageAttachmentField{
+			Title: "Integration endpoint", Value: markdownHTTPSLink(req.IntegrationURL), Short: false,
+		})
 	}
-	details = append(details, fmt.Sprintf("**Mattermost role:** %s", mmPrivilegeLabel(req.MMPrivilege)))
-	if req.DataIngestion != "" {
-		details = append(details, fmt.Sprintf("**Channel access:** %s", escapeMarkdown(req.DataIngestion)))
-	}
+
+	// 4) Hosting / role
 	if req.HostingEnv != "" {
 		hostLabel := hostingEnvLabel(req.HostingEnv)
 		if req.HostingEnv == hostingOther && req.HostingOtherDetail != "" {
 			hostLabel = fmt.Sprintf("%s (%s)", hostLabel, escapeMarkdown(req.HostingOtherDetail))
 		}
-		details = append(details, fmt.Sprintf("**Script / service runs from:** %s", hostLabel))
+		fields = append(fields, &model.MessageAttachmentField{
+			Title: "Runs from", Value: hostLabel, Short: true,
+		})
 	}
-	if req.IntegrationURL != "" {
-		details = append(details, "**Transit security:** the integration endpoint uses https (checked on submit)")
-	}
-	details = append(details, "**Activity logs:** Request Hub audit history; forensic pull by bot user ID after approval")
+	fields = append(fields, &model.MessageAttachmentField{
+		Title: "Mattermost role", Value: mmPrivilegeLabel(req.MMPrivilege), Short: true,
+	})
+
+	// 5) Extras
 	if req.Compliance != nil {
-		details = append(details, fmt.Sprintf("**Compliance:** accepted (sha256 %s)", shortHash(req.Compliance.TextSHA256)))
+		fields = append(fields, &model.MessageAttachmentField{
+			Title: "Compliance", Value: fmt.Sprintf("accepted (sha256 %s)", shortHash(req.Compliance.TextSHA256)), Short: true,
+		})
 	}
 	if req.RequestToken {
-		details = append(details, "**Token:** requested (generated at approve-time, sent in DM)")
+		fields = append(fields, &model.MessageAttachmentField{
+			Title: "Token", Value: "requested (created on approve, sent in DM)", Short: true,
+		})
 	}
 	if req.IncomingWebhookChannelID != "" {
 		name := req.IncomingWebhookDisplayName
 		if name == "" {
 			name = "incoming webhook"
 		}
-		details = append(details, fmt.Sprintf("**Incoming webhook:** %s → %s", escapeMarkdown(name), p.channelDisplayRef(req.IncomingWebhookChannelID)))
+		fields = append(fields, &model.MessageAttachmentField{
+			Title: "Incoming webhook",
+			Value: fmt.Sprintf("%s → %s", escapeMarkdown(name), p.channelDisplayRef(req.IncomingWebhookChannelID)),
+			Short: false,
+		})
 	}
 	if req.OutgoingWebhookChannelID != "" {
 		name := req.OutgoingWebhookDisplayName
 		if name == "" {
 			name = "outgoing webhook"
 		}
-		details = append(details, fmt.Sprintf("**Outgoing webhook:** %s → %s (callback: %s)", escapeMarkdown(name), p.channelDisplayRef(req.OutgoingWebhookChannelID), escapeMarkdown(req.OutgoingWebhookCallbackURL)))
-	}
-	if req.IncomingWebhookChannelID != "" || req.OutgoingWebhookChannelID != "" {
-		details = append(details, fmt.Sprintf("**Webhook owner:** %s", p.botWebhookOwnerLabel(req)))
-	}
-
-	if req.HasProfileImage {
+		callback := escapeMarkdown(req.OutgoingWebhookCallbackURL)
+		if checkSecureHTTPSURL("URL", req.OutgoingWebhookCallbackURL, maxBotURLLen) == nil {
+			callback = markdownHTTPSLink(req.OutgoingWebhookCallbackURL)
+		}
 		fields = append(fields, &model.MessageAttachmentField{
-			Title: "Profile image", Value: "Attached (preview above when available)", Short: true,
+			Title: "Outgoing webhook",
+			Value: fmt.Sprintf("%s → %s\nCallback: %s", escapeMarkdown(name), p.channelDisplayRef(req.OutgoingWebhookChannelID), callback),
+			Short: false,
 		})
 	}
+	if req.IncomingWebhookChannelID != "" || req.OutgoingWebhookChannelID != "" {
+		fields = append(fields, &model.MessageAttachmentField{
+			Title: "Webhook owner", Value: p.botWebhookOwnerLabel(req), Short: false,
+		})
+	}
+
+	// 6) Approvals last
 	fields = append(fields, &model.MessageAttachmentField{
 		Title: "Approvals", Value: p.twoStepStatusValue(req.twoStepState), Short: false,
 	})
@@ -471,34 +499,30 @@ func (p *Plugin) botApprovalAttachment(req *botRequest, requester *model.User) *
 		Color:   "#8B008B",
 		Fields:  fields,
 		Footer:  requestIDFooter(req.ID),
-		Text:    strings.Join(details, "\n"),
 		Actions: p.botApprovalActions(req.ID, siteURL),
 	}
+	// ThumbURL is the small avatar-style preview under the title (not the large ImageURL).
 	if req.HasProfileImage {
 		if imgURL := p.botProfileImageURL(req.ID); imgURL != "" {
-			att.ImageURL = imgURL
+			att.ThumbURL = imgURL
 		}
 	}
 	return att
 }
 
-// botHomeFields returns the always-visible Teams / Home channel / Channels
-// fields for the bot approval card. Empty when the request has no home (legacy).
+// botHomeFields returns the always-visible Teams / Channels fields for the
+// bot approval card. Empty when the request has no home (legacy).
 func (p *Plugin) botHomeFields(req *botRequest) []*model.MessageAttachmentField {
 	if req.HomeTeamID == "" && req.HomeChannelID == "" && len(req.JoinTeamIDs) == 0 && len(req.JoinChannelIDs) == 0 {
 		return nil
 	}
 	teamID := req.HomeTeamID
-	channelValue := req.HomeChannelID
-	if req.HomeChannelID != "" {
+	if teamID == "" && req.HomeChannelID != "" {
 		if ch, appErr := p.API.GetChannel(req.HomeChannelID); appErr == nil && ch != nil {
-			if teamID == "" {
-				teamID = ch.TeamId
-			}
-			channelValue = escapeMarkdown(fmt.Sprintf("%s (%s)", ch.DisplayName, ch.Name))
+			teamID = ch.TeamId
 		}
 	}
-	fields := make([]*model.MessageAttachmentField, 0, 3)
+	fields := make([]*model.MessageAttachmentField, 0, 2)
 	teamIDs := make([]string, 0, 1+len(req.JoinTeamIDs))
 	if teamID != "" {
 		teamIDs = append(teamIDs, teamID)
@@ -512,23 +536,21 @@ func (p *Plugin) botHomeFields(req *botRequest) []*model.MessageAttachmentField 
 		fields = append(fields, &model.MessageAttachmentField{
 			Title: "Teams", Value: list, Short: false,
 		})
-	} else if teamID != "" || req.HomeChannelID != "" {
+	} else if teamID != "" {
 		fields = append(fields, &model.MessageAttachmentField{
 			Title: "Teams", Value: escapeMarkdown(p.teamDisplayName(teamID)), Short: false,
 		})
 	}
+	channelIDs := make([]string, 0, 1+len(req.JoinChannelIDs))
 	if req.HomeChannelID != "" {
-		fields = append(fields, &model.MessageAttachmentField{
-			Title: "Home channel", Value: channelValue, Short: true,
-		})
+		channelIDs = append(channelIDs, req.HomeChannelID)
 	}
-	extra := make([]string, 0, len(req.JoinChannelIDs))
 	for _, id := range req.JoinChannelIDs {
 		if id = strings.TrimSpace(id); id != "" && id != req.HomeChannelID {
-			extra = append(extra, id)
+			channelIDs = append(channelIDs, id)
 		}
 	}
-	if list := p.channelBulletList(extra); list != "" {
+	if list := p.channelBulletList(channelIDs); list != "" {
 		fields = append(fields, &model.MessageAttachmentField{
 			Title: "Channels", Value: list, Short: false,
 		})
@@ -551,6 +573,10 @@ func (p *Plugin) normalizeBotJoinTeams(requester *model.User, homeTeamID string,
 		id = strings.TrimSpace(id)
 		if id == "" || seen[id] {
 			continue
+		}
+		team, teamErr := p.API.GetTeam(id)
+		if teamErr != nil || team == nil || team.DeleteAt != 0 {
+			return nil, errors.New("Teams: pick an active team the bot should join.")
 		}
 		if msg := p.requesterTeamBlocker(id, requester); msg != "" {
 			return nil, errors.New("Teams: " + msg)

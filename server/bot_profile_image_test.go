@@ -97,7 +97,7 @@ func TestSubmitBotRequest_StoresProfileImage(t *testing.T) {
 	}), pngBytes)
 }
 
-func TestBotApprovalAttachment_SetsImageURL(t *testing.T) {
+func TestBotApprovalAttachment_SetsThumbURL(t *testing.T) {
 	api := &plugintest.API{}
 	stubBotHome(api)
 	api.On("GetConfig").Return(&model.Config{
@@ -113,15 +113,11 @@ func TestBotApprovalAttachment_SetsImageURL(t *testing.T) {
 
 	att := p.botApprovalAttachment(req, &model.User{Id: "u_req", Username: "reqer"})
 	require.NotNil(t, att)
-	require.Contains(t, att.ImageURL, routeBotRequestIcon+"/"+req.ID)
-	found := false
+	require.Contains(t, att.ThumbURL, routeBotRequestIcon+"/"+req.ID)
+	require.Empty(t, att.ImageURL, "use ThumbURL for a small avatar-style preview")
 	for _, f := range att.Fields {
-		if f.Title == "Profile image" {
-			found = true
-			break
-		}
+		require.NotEqual(t, "Profile image", f.Title, "thumb is the preview; no redundant field")
 	}
-	require.True(t, found)
 }
 
 func TestHandleBotRequestIcon_ServesForRequester(t *testing.T) {
@@ -170,6 +166,21 @@ func TestHandleBotRequestIcon_ForbiddenForStranger(t *testing.T) {
 	p.ServeHTTP(nil, w, r)
 
 	require.Equal(t, http.StatusForbidden, w.Code)
+}
+
+func TestHandleBotRequestIcon_MissingUserHeader401(t *testing.T) {
+	api := &plugintest.API{}
+	stubLogs(api)
+	defer api.AssertExpectations(t)
+	p := newTestPlugin(api)
+	reqID := "abcdefghijklmnopqrstuvwxyz"
+
+	r := httptest.NewRequest(http.MethodGet, routeBotRequestIcon+"/"+reqID, nil)
+	w := httptest.NewRecorder()
+	p.ServeHTTP(nil, w, r)
+
+	require.Equal(t, http.StatusUnauthorized, w.Code)
+	api.AssertNotCalled(t, "KVGet", mock.Anything)
 }
 
 func TestApplyBotProfileImage(t *testing.T) {

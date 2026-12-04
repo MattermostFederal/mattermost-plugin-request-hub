@@ -11,11 +11,8 @@ import type {BotForm, BotHomeChannel, BotHomeTeam, BotRequestPayload} from './cl
 import {useDialogFocusTrap} from './dialogA11y';
 import {
     closeBotRequestModal,
-    getCurrentChannelId,
-    getCurrentTeamId,
     isBotRequestModalOpen,
 } from './store';
-import type {GlobalState} from './store';
 
 /** Server cap is 512 KiB decoded; keep the data URL under that after resize. */
 const MAX_BOT_PROFILE_BYTES = 512 * 1024;
@@ -246,6 +243,7 @@ export const readBotProfileImage = (file: File): Promise<string> => {
                 ctx.drawImage(img, 0, 0, width, height);
                 const preferJPEG = file.type.toLowerCase().includes('jpeg') || file.type.toLowerCase().includes('jpg');
                 let out = canvas.toDataURL(preferJPEG ? 'image/jpeg' : 'image/png', 0.9);
+
                 // If still oversized, force JPEG at lower quality.
                 const approxBytes = (s: string) => Math.floor((s.length - (s.indexOf(',') + 1)) * 0.75);
                 if (approxBytes(out) > MAX_BOT_PROFILE_BYTES) {
@@ -285,12 +283,29 @@ export const isSecureHTTPSURL = (raw: string): boolean => {
     }
 };
 
+const channelPickerPlaceholder = (hasTeams: boolean, loading: boolean): string => {
+    if (!hasTeams) {
+        return 'Add a team first…';
+    }
+    if (loading) {
+        return 'Loading channels…';
+    }
+    return 'Add a channel…';
+};
+
+const submitButtonLabel = (submitting: boolean, profileBusy: boolean): string => {
+    if (submitting) {
+        return 'Submitting…';
+    }
+    if (profileBusy) {
+        return 'Preparing image…';
+    }
+    return 'Submit request';
+};
+
 export const RequestBotModal = () => {
     const dispatch = useDispatch();
     const isOpen = useSelector(isBotRequestModalOpen);
-    const currentChannelId = useSelector((state: GlobalState) => getCurrentChannelId(state));
-    const currentTeamId = useSelector((state: GlobalState) => getCurrentTeamId(state));
-
     const [username, setUsername] = useState('');
     const [displayName, setDisplayName] = useState('');
     const [purpose, setPurpose] = useState('');
@@ -302,12 +317,12 @@ export const RequestBotModal = () => {
     const [teams, setTeams] = useState<BotHomeTeam[]>([]);
     const [channels, setChannels] = useState<BotHomeChannel[]>([]);
     const [teamIds, setTeamIds] = useState<string[]>([]);
-    const [homeChannelId, setHomeChannelId] = useState('');
-    const [joinChannelIds, setJoinChannelIds] = useState<string[]>([]);
+    const [channelIds, setChannelIds] = useState<string[]>([]);
     const [profileImage, setProfileImage] = useState('');
     const [profilePreview, setProfilePreview] = useState('');
     const [profileBusy, setProfileBusy] = useState(false);
     const profileInputRef = useRef<HTMLInputElement>(null);
+    const profileSessionRef = useRef(0);
     const [loadingTeams, setLoadingTeams] = useState(false);
     const [loadingChannels, setLoadingChannels] = useState(false);
     const [homeLoadError, setHomeLoadError] = useState('');
@@ -331,6 +346,7 @@ export const RequestBotModal = () => {
     const [success, setSuccess] = useState('');
 
     const reset = () => {
+        profileSessionRef.current += 1;
         setUsername('');
         setDisplayName('');
         setPurpose('');
@@ -341,8 +357,7 @@ export const RequestBotModal = () => {
         setTeams([]);
         setChannels([]);
         setTeamIds([]);
-        setHomeChannelId('');
-        setJoinChannelIds([]);
+        setChannelIds([]);
         setProfileImage('');
         setProfilePreview('');
         setProfileBusy(false);
@@ -413,14 +428,14 @@ export const RequestBotModal = () => {
         let cancelled = false;
         setLoadingTeams(true);
         setHomeLoadError('');
+        setTeamIds([]);
+        setChannelIds([]);
         fetchBotHomeTeams().
             then((list) => {
                 if (cancelled) {
                     return;
                 }
                 setTeams(list);
-                const preferred = list.find((t) => t.id === currentTeamId)?.id || list[0]?.id || '';
-                setTeamIds(preferred ? [preferred] : []);
             }).
             catch(() => {
                 if (!cancelled) {
@@ -435,19 +450,16 @@ export const RequestBotModal = () => {
         return () => {
             cancelled = true;
         };
-    }, [isOpen, currentTeamId]);
+    }, [isOpen]);
 
     useEffect(() => {
         if (!isOpen || teamIds.length === 0) {
             setChannels([]);
-            setHomeChannelId('');
-            setJoinChannelIds([]);
+            setChannelIds([]);
             return undefined;
         }
         let cancelled = false;
         setLoadingChannels(true);
-        setHomeChannelId('');
-        setJoinChannelIds([]);
         Promise.all(teamIds.map((id) => fetchBotHomeChannels(id))).
             then((lists) => {
                 if (cancelled) {
@@ -466,12 +478,12 @@ export const RequestBotModal = () => {
                     });
                 });
                 setChannels(merged);
-                const preferred = merged.find((c) => c.id === currentChannelId)?.id || merged[0]?.id || '';
-                setHomeChannelId(preferred);
+                setChannelIds((prev) => prev.filter((id) => seen.has(id)));
             }).
             catch(() => {
                 if (!cancelled) {
                     setChannels([]);
+                    setChannelIds([]);
                     setHomeLoadError('Could not load channels for those teams.');
                 }
             }).
@@ -483,18 +495,14 @@ export const RequestBotModal = () => {
         return () => {
             cancelled = true;
         };
-    }, [isOpen, teamIds.join(','), currentChannelId]);
-
-    useEffect(() => {
-        setJoinChannelIds((prev) => prev.filter((id) => id !== homeChannelId));
-    }, [homeChannelId]);
+    }, [isOpen, teamIds.join(',')]);
 
     if (!isOpen) {
         return null;
     }
 
-    const selectedChannel = channels.find((c) => c.id === homeChannelId);
-    const homeLabel = selectedChannel ? channelLabel(selectedChannel) : (homeChannelId || 'Select a channel');
+    const primaryChannel = channels.find((c) => c.id === channelIds[0]);
+    const primaryChannelLabel = primaryChannel ? channelLabel(primaryChannel) : (channelIds[0] || 'Pick a channel above');
 
     const handleIncomingWebhookToggle = (checked: boolean) => {
         setRequestIncomingWebhook(checked);
@@ -542,8 +550,11 @@ export const RequestBotModal = () => {
         if (hostingEnv === 'other' && !hostingOtherDetail.trim()) {
             return 'Specify where the script or service runs when Hosting is Other.';
         }
-        if (!teamIds.length || !homeChannelId) {
-            return 'Pick at least one team and a home channel.';
+        if (!teamIds.length) {
+            return 'Pick at least one team.';
+        }
+        if (!channelIds.length) {
+            return 'Pick at least one channel.';
         }
         if (requestOutgoingWebhook) {
             if (!outgoingCallbackURL.trim()) {
@@ -557,14 +568,16 @@ export const RequestBotModal = () => {
     };
 
     const sendRequest = async () => {
-        if (botForm === botFormLoading || botForm === null) {
+        if (botForm === botFormLoading || botForm === null || profileBusy) {
             return;
         }
         setSubmitting(true);
         setError('');
         try {
+            const homeChannelId = channelIds[0] || '';
             const homeTeamId = channels.find((c) => c.id === homeChannelId)?.team_id || teamIds[0] || '';
             const extraTeamIds = teamIds.filter((id) => id && id !== homeTeamId);
+            const extraChannelIds = channelIds.slice(1);
             const result = await submitBotRequest({
                 username: username.trim(),
                 display_name: displayName.trim(),
@@ -579,7 +592,7 @@ export const RequestBotModal = () => {
                 home_team_id: homeTeamId,
                 home_channel_id: homeChannelId,
                 join_team_ids: extraTeamIds.length ? extraTeamIds : undefined,
-                join_channel_ids: joinChannelIds.length ? joinChannelIds : undefined,
+                join_channel_ids: extraChannelIds.length ? extraChannelIds : undefined,
                 profile_image: profileImage || undefined,
                 integration_endpoint: integrationURL.trim(),
                 hosting_env: hostingEnv,
@@ -612,6 +625,10 @@ export const RequestBotModal = () => {
     };
 
     const beginSubmit = () => {
+        if (profileBusy) {
+            setError('Wait for the profile image to finish preparing.');
+            return;
+        }
         const validationError = validateForm();
         if (validationError) {
             setError(validationError);
@@ -721,13 +738,20 @@ export const RequestBotModal = () => {
                                             if (!file) {
                                                 return;
                                             }
+                                            const session = ++profileSessionRef.current;
                                             setProfileBusy(true);
                                             setError('');
                                             try {
                                                 const dataURL = await readBotProfileImage(file);
+                                                if (session !== profileSessionRef.current) {
+                                                    return;
+                                                }
                                                 setProfileImage(dataURL);
                                                 setProfilePreview(dataURL);
                                             } catch (err) {
+                                                if (session !== profileSessionRef.current) {
+                                                    return;
+                                                }
                                                 setProfileImage('');
                                                 setProfilePreview('');
                                                 if (profileInputRef.current) {
@@ -735,7 +759,9 @@ export const RequestBotModal = () => {
                                                 }
                                                 setError(err instanceof Error ? err.message : 'Could not use that image.');
                                             } finally {
-                                                setProfileBusy(false);
+                                                if (session === profileSessionRef.current) {
+                                                    setProfileBusy(false);
+                                                }
                                             }
                                         }}
                                     />
@@ -788,58 +814,32 @@ export const RequestBotModal = () => {
                                 disabled={submitting}
                                 loading={loadingTeams}
                                 placeholder={loadingTeams ? 'Loading teams…' : 'Add a team…'}
-                                help='Teams you belong to. The bot joins each on approval. Pick one at a time; remove with ×.'
+                                help='Required. Pick teams you belong to — nothing is pre-selected. The bot joins each on approval.'
                             />
-                            <div style={fieldStyle}>
-                                <label htmlFor='bot-home-channel'>{'Home channel'}</label>
-                                <select
-                                    id='bot-home-channel'
-                                    className='form-control'
-                                    value={homeChannelId}
-                                    disabled={!teamIds.length || loadingChannels || submitting}
-                                    onChange={(e) => setHomeChannelId(e.target.value)}
-                                >
-                                    <option value=''>{loadingChannels ? 'Loading channels…' : 'Select a channel'}</option>
-                                    {channels.map((c) => {
-                                        const teamName = teamIds.length > 1 ?
-                                            (teams.find((t) => t.id === c.team_id)?.display_name || teams.find((t) => t.id === c.team_id)?.name) :
-                                            undefined;
-                                        return (
-                                            <option
-                                                key={c.id}
-                                                value={c.id}
-                                            >{channelLabel(c, teamName)}</option>
-                                        );
-                                    })}
-                                </select>
-                                <small style={{opacity: 0.6}}>{'Primary channel on one of the teams above. The bot is auto-joined here on approval.'}</small>
-                                {homeLoadError ? <div
-                                    className='alert alert-danger'
-                                    style={{marginTop: 8}}
-                                                 >{homeLoadError}</div> : null}
-                            </div>
                             <ChipMultiSelect
                                 id='bot-channels'
-                                label='Channels (optional)'
-                                options={channels.
-                                    filter((c) => c.id !== homeChannelId).
-                                    map((c) => {
-                                        const teamName = teamIds.length > 1 ?
-                                            (teams.find((t) => t.id === c.team_id)?.display_name || teams.find((t) => t.id === c.team_id)?.name) :
-                                            undefined;
-                                        return {
-                                            id: c.id,
-                                            label: `~${c.name}`,
-                                            menuLabel: channelLabel(c, teamName),
-                                        };
-                                    })}
-                                selectedIds={joinChannelIds}
-                                onChange={setJoinChannelIds}
+                                label='Channels'
+                                options={channels.map((c) => {
+                                    const teamName = teamIds.length > 1 ?
+                                        (teams.find((t) => t.id === c.team_id)?.display_name || teams.find((t) => t.id === c.team_id)?.name) :
+                                        undefined;
+                                    return {
+                                        id: c.id,
+                                        label: `~${c.name}`,
+                                        menuLabel: channelLabel(c, teamName),
+                                    };
+                                })}
+                                selectedIds={channelIds}
+                                onChange={setChannelIds}
                                 disabled={submitting || !teamIds.length}
                                 loading={loadingChannels}
-                                placeholder={loadingChannels ? 'Loading channels…' : 'Add a channel…'}
-                                help='Extra channels on the selected teams. Pick one at a time; each appears as a chip you can remove with ×.'
+                                placeholder={channelPickerPlaceholder(teamIds.length > 0, loadingChannels)}
+                                help='Required. Pick channels on the teams above. The first chip is used for optional webhooks; the bot joins all listed channels on approval.'
                             />
+                            {homeLoadError ? <div
+                                className='alert alert-danger'
+                                style={{marginBottom: 16}}
+                                             >{homeLoadError}</div> : null}
                             <div style={fieldStyle}>
                                 <label>{'Mattermost role'}</label>
                                 <div style={readOnlyFieldStyle}>{'Regular user (member); never Team Admin or System Admin'}</div>
@@ -952,7 +952,7 @@ export const RequestBotModal = () => {
                                     </div>
                                     <div style={subFieldStyle}>
                                         <label>{'Target channel'}</label>
-                                        <div style={readOnlyFieldStyle}>{homeLabel}</div>
+                                        <div style={readOnlyFieldStyle}>{primaryChannelLabel}</div>
                                     </div>
                                 </div>
                             )}
@@ -987,7 +987,7 @@ export const RequestBotModal = () => {
                                     </div>
                                     <div style={subFieldStyle}>
                                         <label>{'Source channel'}</label>
-                                        <div style={readOnlyFieldStyle}>{homeLabel}</div>
+                                        <div style={readOnlyFieldStyle}>{primaryChannelLabel}</div>
                                     </div>
                                     <div style={subFieldStyle}>
                                         <label htmlFor='owh-callback'>{'Callback URL'}</label>
@@ -1024,9 +1024,9 @@ export const RequestBotModal = () => {
                             <button
                                 className='btn btn-primary'
                                 onClick={beginSubmit}
-                                disabled={submitting}
+                                disabled={submitting || profileBusy}
                             >
-                                {submitting ? 'Submitting…' : 'Submit request'}
+                                {submitButtonLabel(submitting, profileBusy)}
                             </button>
                         </div>
                     </div>
@@ -1063,7 +1063,7 @@ export const RequestBotModal = () => {
                                 <button
                                     className='btn btn-primary'
                                     onClick={continueAfterArch}
-                                    disabled={submitting}
+                                    disabled={submitting || profileBusy}
                                 >{'Submit without architecture link'}</button>
                             </div>
                         </div>
@@ -1119,13 +1119,17 @@ export const RequestBotModal = () => {
                                 <button
                                     className='btn btn-primary'
                                     onClick={() => {
+                                        if (profileBusy) {
+                                            setError('Wait for the profile image to finish preparing.');
+                                            return;
+                                        }
                                         if (!termsAccepted) {
                                             setError('Check the box to agree to the Terms and Conditions.');
                                             return;
                                         }
                                         sendRequest();
                                     }}
-                                    disabled={submitting || !termsAccepted}
+                                    disabled={submitting || profileBusy || !termsAccepted}
                                 >
                                     {submitting ? 'Submitting…' : 'Agree and submit'}
                                 </button>

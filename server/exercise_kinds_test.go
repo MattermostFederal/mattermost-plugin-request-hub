@@ -766,11 +766,13 @@ func TestExercise_SeedsToSystemAdminDMsWithoutAnApprovalChannel(t *testing.T) {
 
 func TestTwoStepHeadersMentionNobodyForExercises(t *testing.T) {
 	p := &Plugin{}
-	for _, header := range []string{p.botApprovalHeader(true), botRetryHeader(true), p.webhookApprovalHeader(true), webhookRetryHeader(true)} {
+	for _, header := range []string{p.botApprovalHeader(true), p.botRetryHeader(true), p.webhookApprovalHeader(true), p.webhookRetryHeader(true)} {
 		require.True(t, strings.HasPrefix(header, "EXERCISE: "), header)
 		require.NotContains(t, header, "@")
 	}
-	for _, header := range []string{p.botApprovalHeader(false), botRetryHeader(false), p.webhookApprovalHeader(false), webhookRetryHeader(false)} {
+	// Empty plugin (no API) falls back to @channel when the security pool
+	// cannot be resolved.
+	for _, header := range []string{p.botApprovalHeader(false), p.botRetryHeader(false), p.webhookApprovalHeader(false), p.webhookRetryHeader(false)} {
 		require.True(t, strings.HasPrefix(header, "@channel "), header)
 	}
 }

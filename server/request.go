@@ -1142,6 +1142,8 @@ func (p *Plugin) mentionList(userIDs []string) string {
 
 // mentionBulletList is mentionList as one @user per line for approval-card
 // Fields so nominated people stay readable when several are requested.
+// Usernames only — cards also go to requesters, so full names must not
+// bypass PrivacySettings.ShowFullName.
 func (p *Plugin) mentionBulletList(userIDs []string) string {
 	lines := make([]string, 0, len(userIDs))
 	seen := map[string]bool{}
@@ -1156,11 +1158,7 @@ func (p *Plugin) mentionBulletList(userIDs []string) string {
 			lines = append(lines, "• "+id)
 			continue
 		}
-		line := "• @" + user.Username
-		if name := strings.TrimSpace(user.GetDisplayName(model.ShowFullName)); name != "" && name != user.Username {
-			line += " — " + escapeMarkdown(name)
-		}
-		lines = append(lines, line)
+		lines = append(lines, "• @"+user.Username)
 	}
 	return strings.Join(lines, "\n")
 }

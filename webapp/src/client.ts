@@ -376,6 +376,7 @@ export type BotRequestPayload = {
     home_channel_id: string;
     join_team_ids?: string[];
     join_channel_ids?: string[];
+
     /** Optional PNG/JPEG as a data URL or bare base64 payload. */
     profile_image?: string;
     request_token?: boolean;

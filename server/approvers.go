@@ -188,6 +188,75 @@ func (c *configuration) securityPoolConfigured() bool {
 	}
 }
 
+// twoStepApprovalLead opens a two-step approval post header. Exercise cards
+// mention nobody. On the initial live post (notifySecurity), prefer the
+// configured security pool so those reviewers are notified; @channel is the
+// fallback when the pool is empty or system_admin mode is in use. Card
+// updates pass notifySecurity=false so partial approvals do not re-ping the pool.
+func (p *Plugin) twoStepApprovalLead(exercise, notifySecurity bool) string {
+	if exercise {
+		return cardMention(true)
+	}
+	if notifySecurity {
+		if lead := p.securityApproverHeaderLead(); lead != "" {
+			return lead + " — "
+		}
+	}
+	return cardMention(false)
+}
+
+// securityApproverHeaderLead formats the security pool for a post header:
+// "@security-approvers: @alice, @bob" (usergroup) or
+// "security_approver: @alice, @bob" (attribute). Empty when there is nothing
+// useful to mention.
+func (p *Plugin) securityApproverHeaderLead() string {
+	if p == nil || p.API == nil {
+		return ""
+	}
+	cfg := p.getConfiguration()
+	var label string
+	switch cfg.twoStepMode() {
+	case twoStepModeSystemAdmin:
+		return ""
+	case twoStepModeUserGroup:
+		name := cfg.approverGroupName(stepSecurity)
+		if name == "" {
+			return ""
+		}
+		label = "@" + name
+	default:
+		name := cfg.approverAttributeName(stepSecurity)
+		if name == "" {
+			return ""
+		}
+		// CPA attributes are not @mentionable groups — plain label only.
+		label = name
+	}
+	mentions := p.securityApproverMentions()
+	if mentions == "" {
+		return ""
+	}
+	return label + ": " + mentions
+}
+
+// securityApproverMentions lists notifiable members of the security pool as
+// "@user" strings (comma-separated). Best-effort: lookup failures are skipped.
+func (p *Plugin) securityApproverMentions() string {
+	ids := p.listTwoStepApproverUserIDs()
+	if len(ids) == 0 {
+		return ""
+	}
+	mentions := make([]string, 0, len(ids))
+	for _, id := range ids {
+		user, appErr := p.API.GetUser(id)
+		if appErr != nil || !isNotifiableUser(user) || user.Id == p.botUserID {
+			continue
+		}
+		mentions = append(mentions, "@"+user.Username)
+	}
+	return strings.Join(mentions, ", ")
+}
+
 // approverAttributePoolReady reports whether the named attribute resolves to a
 // trusted CPA field. Empty name, missing group/field, or untrusted field → false.
 func (p *Plugin) approverAttributePoolReady(attrName string) bool {

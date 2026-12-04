@@ -74,14 +74,14 @@ func validateBotProfileImageBytes(data []byte) ([]byte, botProfileImageContentTy
 	if len(data) > maxBotProfileImageBytes {
 		return nil, "", errors.Errorf("Profile image must be at most %d KB.", maxBotProfileImageBytes/1024)
 	}
-	ctype, ok := sniffBotProfileImage(data)
-	if !ok {
+	if _, ok := sniffBotProfileImage(data); !ok {
 		return nil, "", errors.New("Profile image must be a PNG or JPEG file.")
 	}
 	cfg, format, err := image.DecodeConfig(bytes.NewReader(data))
 	if err != nil {
 		return nil, "", errors.New("Profile image could not be decoded. Try another PNG or JPEG.")
 	}
+	var ctype botProfileImageContentType
 	switch format {
 	case "png":
 		ctype = botProfileImagePNG
@@ -147,12 +147,13 @@ func (p *Plugin) applyBotProfileImage(requestID, botUserID string) {
 	if requestID == "" || botUserID == "" {
 		return
 	}
+	// Always clear staged bytes once approval created the bot, even if load fails.
+	defer p.deleteBotProfileImage(requestID)
 	data, err := p.loadBotProfileImage(requestID)
 	if err != nil {
 		p.API.LogWarn("failed to load bot profile image for approve", "request_id", requestID, "error", err.Error())
 		return
 	}
-	defer p.deleteBotProfileImage(requestID)
 	if len(data) == 0 {
 		return
 	}
@@ -207,6 +208,8 @@ func (p *Plugin) handleBotRequestIcon(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", string(ctype))
 	w.Header().Set("Cache-Control", "private, max-age=60")
 	w.WriteHeader(http.StatusOK)
+	// data is PNG/JPEG bytes validated on upload and re-sniffed above; not HTML.
+	// #nosec G705 -- binary image response with fixed image/* Content-Type
 	_, _ = w.Write(data)
 }
 

@@ -193,10 +193,33 @@ func checkSecureHTTPSURL(field, raw string, limit int) error {
 	if err != nil || u == nil || u.Host == "" || !strings.EqualFold(u.Scheme, "https") {
 		return errors.Errorf("%s must be a valid https address with a host", field)
 	}
+	if u.User != nil {
+		return errors.Errorf("%s must not include credentials in the URL", field)
+	}
 	if strings.ContainsAny(u.Host, " <>\"'`") {
 		return errors.Errorf("%s host is not valid", field)
 	}
 	return nil
+}
+
+// markdownHTTPSLink renders a clickable https link for approval cards. The
+// URL must already pass checkSecureHTTPSURL; otherwise the value is defanged
+// with escapeMarkdown so it cannot become an active link.
+func markdownHTTPSLink(raw string) string {
+	trimmed := strings.TrimSpace(raw)
+	if err := checkSecureHTTPSURL("URL", trimmed, maxBotURLLen); err != nil {
+		return escapeMarkdown(trimmed)
+	}
+	u, err := url.Parse(trimmed)
+	if err != nil || u == nil {
+		return escapeMarkdown(trimmed)
+	}
+	u.User = nil
+	safe := u.String()
+	// Label is escaped; the href stays a raw https URL so Mattermost can link it.
+	label := markdownSpecial.ReplaceAllString(safe, `\$1`)
+	label = strings.ReplaceAll(label, "@", "@\u200b")
+	return fmt.Sprintf("[%s](%s)", label, safe)
 }
 
 // botHomeMissingMsg is the reply when a request names no home channel,
@@ -261,6 +284,10 @@ func (p *Plugin) botHomeBlocker(req *botRequest, requester *model.User) string {
 		teamID = strings.TrimSpace(teamID)
 		if teamID == "" || teamID == req.HomeTeamID {
 			continue
+		}
+		joinTeam, joinTeamErr := p.API.GetTeam(teamID)
+		if msg := p.teamBlocker(teamID, joinTeam, joinTeamErr); msg != "" {
+			return msg
 		}
 		if msg := p.requesterTeamBlocker(teamID, requester); msg != "" {
 			return msg
