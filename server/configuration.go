@@ -133,9 +133,9 @@ type configuration struct {
 	// BotComplianceSections is JSON [{id,title,text,required},...]. When blank,
 	// BotComplianceStatement (legacy single blob) is used if set; otherwise the
 	// built-in multi-section pack (see BotComplianceSections()).
-	BotComplianceEnabled    bool
-	BotComplianceStatement  string
-	BotComplianceSections   string
+	BotComplianceEnabled   bool
+	BotComplianceStatement string
+	BotComplianceSections  string
 	AllowWebhookRequests   bool
 	// AllowBugReportRequests lets any user file a bug/feedback report about
 	// Request Hub into the audit channel.
