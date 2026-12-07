@@ -125,7 +125,12 @@ func TestBotApprovalAttachment_ShowsTheAcceptance(t *testing.T) {
 
 	att := p.botApprovalAttachment(req, &model.User{Username: "reqer"})
 
-	require.Contains(t, att.Text, "**Compliance:** accepted (sha256 abcdef01)")
+	fieldByTitle := map[string]string{}
+	for _, f := range att.Fields {
+		v, _ := f.Value.(string)
+		fieldByTitle[f.Title] = v
+	}
+	require.Equal(t, "accepted (sha256 abcdef01)", fieldByTitle["Compliance"])
 }
 
 func TestBotRequestDialog_AddsTheStatementWhenRequired(t *testing.T) {

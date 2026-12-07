@@ -957,8 +957,8 @@ func isNotifiableUser(u *model.User) bool {
 // approvalAttachment builds the Slack attachment (with Approve/Deny buttons) describing a request.
 // Team is first and full-width so approvers scanning root or per-team queues see which
 // team the channel will live in without relying on the message preamble alone.
-// Verbose details (purpose, members, admins) go in Text so Mattermost's native "Show more"
-// collapses them on long requests — the approval channel stays scannable.
+// Members and Channel Admins stay in Fields (always visible). Purpose and prefix
+// notes go in Text so Mattermost's "Show more" collapses long prose.
 func (p *Plugin) approvalAttachment(req *channelRequest, requester *model.User) *model.MessageAttachment {
 	visibility := "Public"
 	if req.ChannelType == channelTypePrivate {
@@ -976,16 +976,16 @@ func (p *Plugin) approvalAttachment(req *channelRequest, requester *model.User) 
 	if req.CategoryName != "" {
 		fields = append(fields, &model.MessageAttachmentField{Title: "Sidebar category", Value: escapeMarkdown(req.CategoryName), Short: true})
 	}
+	if list := p.mentionBulletList(req.MemberIDs); list != "" {
+		fields = append(fields, &model.MessageAttachmentField{Title: "Members to add", Value: list, Short: false})
+	}
+	if list := p.mentionBulletList(req.AdminMemberIDs); list != "" {
+		fields = append(fields, &model.MessageAttachmentField{Title: "Channel Admins to add", Value: list, Short: false})
+	}
 
 	var details []string
 	if req.Purpose != "" {
 		details = append(details, fmt.Sprintf("**Purpose:** %s", escapeMarkdown(req.Purpose)))
-	}
-	if len(req.MemberIDs) > 0 {
-		details = append(details, fmt.Sprintf("**Members to add:** %s", p.mentionList(req.MemberIDs)))
-	}
-	if len(req.AdminMemberIDs) > 0 {
-		details = append(details, fmt.Sprintf("**Channel Admins to add:** %s", p.mentionList(req.AdminMemberIDs)))
 	}
 	if d, ok := p.getConfiguration().defaultsForChannelName(req.Name); ok {
 		if summary := prefixDefaultsSummary(d); summary != "" {
@@ -1138,4 +1138,27 @@ func (p *Plugin) mentionList(userIDs []string) string {
 		}
 	}
 	return strings.Join(mentions, ", ")
+}
+
+// mentionBulletList is mentionList as one @user per line for approval-card
+// Fields so nominated people stay readable when several are requested.
+// Usernames only — cards also go to requesters, so full names must not
+// bypass PrivacySettings.ShowFullName.
+func (p *Plugin) mentionBulletList(userIDs []string) string {
+	lines := make([]string, 0, len(userIDs))
+	seen := map[string]bool{}
+	for _, id := range userIDs {
+		id = strings.TrimSpace(id)
+		if id == "" || seen[id] {
+			continue
+		}
+		seen[id] = true
+		user, appErr := p.API.GetUser(id)
+		if appErr != nil || user == nil {
+			lines = append(lines, "• "+id)
+			continue
+		}
+		lines = append(lines, "• @"+user.Username)
+	}
+	return strings.Join(lines, "\n")
 }

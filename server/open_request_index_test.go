@@ -51,6 +51,7 @@ func TestRebuildOpenRequestIndex_UsesCASAgainstPreScanValue(t *testing.T) {
 	partial, err := marshalPartialKeyIndex([]string{key})
 	require.NoError(t, err)
 	api.On("KVGet", kvOpenRequestIndex).Return(nil, nil).Once()
+	// bootstrapFromScans: partial publish scan + complete persist scan.
 	api.On("KVList", 0, 200).Return([]string{key, "noise"}, nil).Twice()
 	api.On("KVCompareAndSet", kvOpenRequestIndex, []byte(nil), mock.MatchedBy(func(b []byte) bool {
 		keys, complete, ok := parseKeyIndex(b)
