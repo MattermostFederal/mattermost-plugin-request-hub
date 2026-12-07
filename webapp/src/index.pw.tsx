@@ -76,6 +76,7 @@ test.describe('plugin entry point', () => {
             'SecurityApproverAttribute',
             'SecurityApproverGroup',
             'ApprovalTeam',
+            'BotComplianceSections',
             'ChannelNamePrefixes',
             'ChannelPrefixDefaults',
             'BotQuestionnaireTemplate',

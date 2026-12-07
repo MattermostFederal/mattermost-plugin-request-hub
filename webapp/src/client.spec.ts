@@ -188,12 +188,22 @@ test.describe('fetchSidebarCategories', () => {
 test.describe('fetchBotForm', () => {
     test('maps the compliance statement', async () => {
         mockFetch(200, {
-            compliance: {enabled: true, text: 'Be good.', sha256: 'abc'},
+            compliance: {
+                enabled: true,
+                text: 'Be good.',
+                sha256: 'abc',
+                sections: [{id: 's1', title: 'One', text: 'Body', required: true, sha256: 'def'}],
+            },
             hosting_envs: [{value: 'ci_cd', label: 'CI/CD pipeline'}, {value: 7}],
             questionnaire: {enabled: true, required: true},
         });
         expect(await fetchBotForm()).toEqual({
-            compliance: {enabled: true, text: 'Be good.', sha256: 'abc'},
+            compliance: {
+                enabled: true,
+                text: 'Be good.',
+                sha256: 'abc',
+                sections: [{id: 's1', title: 'One', text: 'Body', required: true, sha256: 'def'}],
+            },
             hosting_envs: [{value: 'ci_cd', label: 'CI/CD pipeline'}],
             questionnaire: {enabled: true, required: true},
         });
@@ -203,7 +213,7 @@ test.describe('fetchBotForm', () => {
     test('a statement that is off has no text', async () => {
         mockFetch(200, {compliance: {enabled: false}});
         expect(await fetchBotForm()).toEqual({
-            compliance: {enabled: false, text: undefined, sha256: undefined},
+            compliance: {enabled: false, text: undefined, sha256: undefined, sections: undefined},
             hosting_envs: [],
             questionnaire: {enabled: false, required: false},
         });
