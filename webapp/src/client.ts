@@ -387,6 +387,7 @@ export type BotRequestPayload = {
     outgoing_webhook_callback_url?: string;
     compliance_accepted?: boolean;
     compliance_text_hash?: string;
+    compliance_section_hashes?: Record<string, string>;
 };
 
 export type BotHomeTeam = {
@@ -403,11 +404,20 @@ export type BotHomeChannel = {
     team_id?: string;
 };
 
+export type BotComplianceSection = {
+    id: string;
+    title: string;
+    text: string;
+    required: boolean;
+    sha256: string;
+};
+
 export type BotForm = {
     compliance: {
         enabled: boolean;
         text?: string;
         sha256?: string;
+        sections?: BotComplianceSection[];
     };
     hosting_envs?: Array<{value: string; label: string}>;
 };
@@ -453,11 +463,30 @@ export async function fetchBotForm(): Promise<BotForm | null> {
             return null;
         }
         const body = await response.json();
+        const sectionsRaw = Array.isArray(body?.compliance?.sections) ? body.compliance.sections : [];
+        const sections: BotComplianceSection[] = [];
+        for (const s of sectionsRaw) {
+            if (!s || typeof s !== 'object') {
+                continue;
+            }
+            const row = s as Record<string, unknown>;
+            if (typeof row.id !== 'string' || typeof row.title !== 'string' || typeof row.text !== 'string' || typeof row.sha256 !== 'string') {
+                continue;
+            }
+            sections.push({
+                id: row.id,
+                title: row.title,
+                text: row.text,
+                required: row.required !== false,
+                sha256: row.sha256,
+            });
+        }
         return {
             compliance: {
                 enabled: Boolean(body?.compliance?.enabled),
                 text: typeof body?.compliance?.text === 'string' ? body.compliance.text : undefined,
                 sha256: typeof body?.compliance?.sha256 === 'string' ? body.compliance.sha256 : undefined,
+                sections: sections.length > 0 ? sections : undefined,
             },
             hosting_envs: Array.isArray(body?.hosting_envs) ? body.hosting_envs.filter((e: unknown): e is {value: string; label: string} => (
                 typeof (e as {value?: unknown})?.value === 'string' && typeof (e as {label?: unknown})?.label === 'string'

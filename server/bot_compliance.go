@@ -6,31 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"strings"
-
-	"github.com/mattermost/mattermost/server/public/model"
-	"github.com/pkg/errors"
 )
-
-// defaultBotComplianceText is the built-in Terms and Conditions a bot
-// requester must accept when BotComplianceStatement is blank. System Console
-// can replace this text; the request stores the exact wording that was shown.
-const defaultBotComplianceText = `MATTERMOST REQUEST HUB — BOT ACCOUNT TERMS AND CONDITIONS
-
-By requesting a bot account you agree to the following:
-
-1. Authorized use only. You will not use this bot, its access tokens, or any associated webhooks for unauthorized, abusive, harmful, deceptive, or illegal activity.
-
-2. Responsibility. You are responsible for all actions taken with this bot account, including posts, API calls, file access, and webhook traffic, whether performed by you or by systems you connect to the bot.
-
-3. Credentials. You will protect tokens and webhook URLs, store them in an approved secrets manager where required, and revoke or rotate them if they may have been exposed. Delivery DMs that contain secrets may auto-delete; save secrets before they disappear.
-
-4. Least privilege. The bot remains a regular Mattermost user (not Team Admin or System Admin). You will not attempt to escalate the bot's role outside approved organizational process.
-
-5. Audit and review. Activity may be audited. Request Hub may retain declaration fields, compliance acceptance, and related history. Misuse may result in revocation of access and other actions under organizational policy.
-
-6. Accuracy. The purpose, hosting, architecture, and integration details you declare are accurate to the best of your knowledge.
-
-If your organization has published a replacement statement in System Console, that statement controls instead of this built-in text.`
 
 const (
 	botComplianceRequiredMsg = "Accept the bot compliance statement to submit this request."
@@ -45,11 +21,13 @@ const (
 
 // botCompliance records the requester's acceptance of the compliance
 // statement: when, and the exact text, so a later change to the setting
-// doesn't rewrite what they accepted.
+// doesn't rewrite what they accepted. Sections holds per-step acceptances
+// when the Terms pack has more than a single blob.
 type botCompliance struct {
-	AcceptedAt int64  `json:"accepted_at"`
-	TextSHA256 string `json:"text_sha256"`
-	Text       string `json:"text"`
+	AcceptedAt int64                        `json:"accepted_at"`
+	TextSHA256 string                       `json:"text_sha256"`
+	Text       string                       `json:"text"`
+	Sections   []botComplianceSectionAccept `json:"sections,omitempty"`
 }
 
 // BotComplianceRequired reports whether bot requesters must accept the
@@ -58,13 +36,10 @@ func (c *configuration) BotComplianceRequired() bool {
 	return c.BotComplianceEnabled
 }
 
-// BotComplianceText returns the statement bot requesters accept: the
-// setting, or the built-in default when it is blank.
+// BotComplianceText returns the pack text bot requesters accept (joined
+// section titles + bodies). Used for slash-command display and the pack hash.
 func (c *configuration) BotComplianceText() string {
-	if text := strings.TrimSpace(c.BotComplianceStatement); text != "" {
-		return text
-	}
-	return defaultBotComplianceText
+	return joinBotComplianceSections(c.effectiveBotComplianceSections())
 }
 
 // complianceHash is the SHA-256 of a compliance statement, in hex.
@@ -86,22 +61,8 @@ func shortHash(hash string) string {
 // stored acceptance names text they actually saw. A missing hash is refused
 // too: only the slash command, whose --accept-compliance means "the
 // statement configured now", passes the current hash itself.
-func checkBotCompliance(c *configuration, accepted bool, shownHash string) (*botCompliance, error) {
-	if !c.BotComplianceRequired() {
-		return nil, nil
-	}
-	if !accepted {
-		return nil, errors.New(botComplianceRequiredMsg)
-	}
-	text := c.BotComplianceText()
-	hash := complianceHash(text)
-	switch shownHash = strings.TrimSpace(shownHash); {
-	case shownHash == "":
-		return nil, errors.New(botComplianceUnseenMsg)
-	case shownHash != hash:
-		return nil, errors.New(botComplianceChangedMsg)
-	}
-	return &botCompliance{AcceptedAt: model.GetMillis(), TextSHA256: hash, Text: text}, nil
+func checkBotCompliance(c *configuration, accepted bool, shownHash string, sectionHashes map[string]string) (*botCompliance, error) {
+	return checkBotComplianceSections(c, accepted, shownHash, sectionHashes)
 }
 
 // complianceAuditDetail is what a submission records about the acceptance.
@@ -143,13 +104,22 @@ type botOptionDTO struct {
 }
 
 type botComplianceDTO struct {
-	Enabled bool   `json:"enabled"`
-	Text    string `json:"text,omitempty"`
-	SHA256  string `json:"sha256,omitempty"`
+	Enabled  bool                      `json:"enabled"`
+	Text     string                    `json:"text,omitempty"`
+	SHA256   string                    `json:"sha256,omitempty"`
+	Sections []botComplianceSectionDTO `json:"sections,omitempty"`
+}
+
+type botComplianceSectionDTO struct {
+	ID       string `json:"id"`
+	Title    string `json:"title"`
+	Text     string `json:"text"`
+	Required bool   `json:"required"`
+	SHA256   string `json:"sha256"`
 }
 
 // handleBotForm serves whether the compliance statement is required and
-// its text/hash for the Terms and Conditions popup on submit.
+// its sections/text/hash for the Terms and Conditions popup on submit.
 func (p *Plugin) handleBotForm(w http.ResponseWriter, r *http.Request) {
 	if _, ok := requireUserID(w, r); !ok {
 		return
@@ -160,8 +130,14 @@ func (p *Plugin) handleBotForm(w http.ResponseWriter, r *http.Request) {
 		out.HostingEnvs = append(out.HostingEnvs, botOptionDTO{Value: code, Label: hostingEnvLabel(code)})
 	}
 	if c.BotComplianceRequired() {
-		text := c.BotComplianceText()
-		out.Compliance = botComplianceDTO{Enabled: true, Text: text, SHA256: complianceHash(text)}
+		sections := c.effectiveBotComplianceSections()
+		text := joinBotComplianceSections(sections)
+		out.Compliance = botComplianceDTO{
+			Enabled:  true,
+			Text:     text,
+			SHA256:   complianceHash(text),
+			Sections: botComplianceSectionDTOs(sections),
+		}
 	}
 	writeJSON(w, out)
 }

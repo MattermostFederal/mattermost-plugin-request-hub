@@ -8,6 +8,7 @@ import {TeamPicker} from './ApprovalChannelPicker';
 import {AuditHistoryModal} from './AuditHistoryModal';
 import {installChannelCreationOverride} from './channelCreationOverride';
 import {fetchEnabledRequestTypes} from './client';
+import {ComplianceSectionsEditor} from './ComplianceSectionsEditor';
 import {HeaderIcon} from './HeaderIcon';
 import {installIntegrationsPageOverride} from './integrationsPageOverride';
 import {installMembersPanelButton} from './membersPanelButton';
@@ -290,6 +291,11 @@ export default class Plugin {
             registry.registerAdminConsoleCustomSetting(
                 'ApprovalTeam',
                 TeamPicker,
+                {showTitle: true},
+            );
+            registry.registerAdminConsoleCustomSetting(
+                'BotComplianceSections',
+                ComplianceSectionsEditor,
                 {showTitle: true},
             );
             registry.registerAdminConsoleCustomSetting(

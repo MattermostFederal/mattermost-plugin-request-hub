@@ -129,11 +129,13 @@ type configuration struct {
 	AllowTeamMemberRequests   bool
 	AllowTeamGuestRequests    bool
 	AllowBotTokenRequests     bool // covers full bot-account requests
-	// BotComplianceEnabled makes bot requesters accept a compliance
-	// statement; BotComplianceStatement replaces the built-in one when set
-	// (see BotComplianceText).
-	BotComplianceEnabled   bool
-	BotComplianceStatement string
+	// BotComplianceEnabled makes bot requesters accept Terms sections.
+	// BotComplianceSections is JSON [{id,title,text,required},...]. When blank,
+	// BotComplianceStatement (legacy single blob) is used if set; otherwise the
+	// built-in multi-section pack (see BotComplianceSections()).
+	BotComplianceEnabled    bool
+	BotComplianceStatement  string
+	BotComplianceSections   string
 	AllowWebhookRequests   bool
 	// AllowBugReportRequests lets any user file a bug/feedback report about
 	// Request Hub into the audit channel.
