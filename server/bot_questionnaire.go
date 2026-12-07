@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"strings"
 	"unicode/utf8"
+
+	"github.com/mattermost/mattermost/server/public/model"
 )
 
 // The bot questionnaire is a fillable PDF a bot requester downloads from the
@@ -210,22 +212,28 @@ func questionnaireSummary(q *questionnaireAnswers, cardFields []string) []questi
 	return out
 }
 
-// questionnaireCardLines are the questionnaire's lines on a bot approval
-// card: its status and the answers to the card fields. q is nil when none
-// was attached. Labels come from the template, so they are escaped too.
-func questionnaireCardLines(q *questionnaireAnswers, cardFields []string) []string {
+// questionnaireAttachmentFields are the questionnaire's fields on a bot
+// approval card: its status and the answers to the card fields. q is nil
+// when none was attached. Labels and answers come from the PDF, so both are
+// escaped.
+func questionnaireAttachmentFields(q *questionnaireAnswers, cardFields []string) []*model.MessageAttachmentField {
 	if q == nil {
-		return []string{"**Questionnaire:** not attached"}
+		return []*model.MessageAttachmentField{{Title: "Questionnaire", Value: "not attached", Short: true}}
 	}
-	lines := []string{fmt.Sprintf("**Questionnaire:** %s (full answers in the approval thread)", escapeMarkdown(questionnaireStatus(q)))}
+	out := []*model.MessageAttachmentField{{
+		Title: "Questionnaire",
+		Value: escapeMarkdown(questionnaireStatus(q)) + " (full answers in the approval thread)",
+	}}
 	for _, a := range questionnaireSummary(q, cardFields) {
 		answer := escapeMarkdown(clip(oneLine(a.Value), questionnaireCardSummaryLen))
 		if answer == "" {
 			answer = "_(no answer)_"
 		}
-		lines = append(lines, fmt.Sprintf("**%s:** %s", escapeMarkdown(clip(oneLine(a.Label), questionnaireCardLabelLen)), answer))
+		out = append(out, &model.MessageAttachmentField{
+			Title: escapeMarkdown(clip(oneLine(a.Label), questionnaireCardLabelLen)), Value: answer,
+		})
 	}
-	return lines
+	return out
 }
 
 // questionnaireThreadMessages renders every answer for the approval thread,

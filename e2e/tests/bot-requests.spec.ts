@@ -133,10 +133,13 @@ test.describe('submit', () => {
         expect(s.card.channel_id).toBe(await hub.channelId(REQUEST_CHANNELS.bot));
         expect(s.card.message).toContain(HEADER);
         expect(actionIds(s.card)).toEqual(['approve', 'deny']);
+        expect(fieldValue(s.card, 'Teams')).toBe('• Test');
+        expect(fieldValue(s.card, 'Channels')).toContain('town-square');
         expect(fieldValue(s.card, 'Requested by')).toBe(`@${requester.username}`);
         expect(fieldValue(s.card, 'Bot username')).toBe(`@${username}`);
         expect(fieldValue(s.card, 'Approvals')).toBe(AWAITING_BOTH);
-        expect(attachmentOf(s.card)?.text).toContain('**Token:** requested');
+        expect(fieldValue(s.card, 'Token')).toContain('requested');
+        expect(attachmentOf(s.card)?.text || '').not.toContain('**Home:**');
 
         const ticket = await hub.findDM(requester.username, `@${username}`);
         expect(ticket.message).toContain('Your bot account request has been submitted for approval.');
@@ -155,17 +158,19 @@ test.describe('submit', () => {
         expect(reply).toBe(SUBMITTED);
 
         const card = await hub.findCardIn(REQUEST_CHANNELS.bot, `@${username}`);
-        expect(attachmentOf(card)?.text).toContain('**Display name:** Slash Bot');
-        expect(attachmentOf(card)?.text).toContain(`**Owner:** @${owner.username}`);
-        expect(attachmentOf(card)?.text).toContain(`**Backup owner:** @${ADMIN}`);
-        expect(attachmentOf(card)?.text).toContain('**Purpose:** E2E test bot');
-        expect(attachmentOf(card)?.text).toContain('**Mattermost role:** Regular user (member); never Team Admin or System Admin');
-        expect(attachmentOf(card)?.text).toContain('**Channel access:** member permissions in channels the bot is added to \\(Mattermost user role\\)');
+        expect(fieldValue(card, 'Display name')).toBe('Slash Bot');
+        expect(fieldValue(card, 'Owner')).toBe(`@${owner.username}`);
+        expect(fieldValue(card, 'Backup owner')).toBe(`@${ADMIN}`);
+        expect(fieldValue(card, 'Purpose')).toBe('E2E test bot');
+        expect(fieldValue(card, 'Mattermost role')).toContain('never Team Admin or System Admin');
 
         // Endpoint, hosting and architecture come from the questionnaire.
-        expect(attachmentOf(card)?.text).not.toContain('**Integration endpoint:**');
-        expect(attachmentOf(card)?.text).not.toContain('**Transit security:**');
-        expect(attachmentOf(card)?.text).toContain('**Home:** #town-square (Team: Test)');
+        expect(fieldValue(card, 'Integration endpoint')).toBeUndefined();
+        expect(fieldValue(card, 'Architecture link')).toBeUndefined();
+        expect(fieldValue(card, 'Runs from')).toBeUndefined();
+        expect(attachmentOf(card)?.text || '').not.toContain('**Home:**');
+        expect(fieldValue(card, 'Teams')).toBe('• Test');
+        expect(fieldValue(card, 'Channels')).toContain('town-square');
         const s = {card, requestId: cardRequestId(card)};
         const stored = await storedBotRequest(hub, s.requestId);
         expect(stored).toMatchObject({requester_id: requester.id, owner_user_id: owner.id});
@@ -390,7 +395,7 @@ test.describe('compliance statement', () => {
         const s = await submitOK(hub, requester, {username, compliance_text_hash: form.compliance.sha256});
         const stored = await storedBotRequest(hub, s.requestId);
         expect(stored?.compliance).toMatchObject({text: form.compliance.text, text_sha256: form.compliance.sha256});
-        expect(attachmentOf(s.card)?.text).toContain(`**Compliance:** accepted (sha256 ${form.compliance.sha256.slice(0, 8)})`);
+        expect(fieldValue(s.card, 'Compliance')).toBe(`accepted (sha256 ${form.compliance.sha256.slice(0, 8)})`);
 
         const history = await hub.kv<History>(`history_${s.requestId}`);
         const submitted = history?.events.find((e) => e.event === 'submitted');
@@ -523,12 +528,10 @@ test.describe('bot questionnaire', () => {
 
             const username = botName();
             const s = await submitOK(hub, requester, {username, questionnaire_id: staged.id});
-            const text = attachmentOf(s.card)?.text ?? '';
-            expect(text).toContain('**Questionnaire:** Bot Request Questionnaire, 4/4 answered');
-            expect(text).toContain(`**Backup owner:** @${ADMIN}`);
-            expect(text).toContain('**Integration endpoint:** https:\u200b//ci\\.example/hooks/mm');
-            expect(text).toContain('**Script / service runs from:** Cloud VM / Kubernetes');
-            expect(text).toContain('**Transit security:** ');
+            expect(fieldValue(s.card, 'Questionnaire')).toContain('Bot Request Questionnaire, 4/4 answered');
+            expect(fieldValue(s.card, 'Backup owner')).toBe(`@${ADMIN}`);
+            expect(fieldValue(s.card, 'Integration endpoint')).toContain('(https://ci.example/hooks/mm)');
+            expect(fieldValue(s.card, 'Runs from')).toBe('Cloud VM / Kubernetes');
 
             const stored = await hub.kv<{questionnaire?: Answers; questionnaire_file_id?: string}>(`bot_request_${s.requestId}`);
             expect(answer(stored?.questionnaire, 'data')).toBe('Build status only.\nSecond line.\n@channel never; see [docs](https://evil.example) **bold**');
@@ -582,8 +585,8 @@ test.describe('bot questionnaire', () => {
                 const staged = await upload(hub, requester.username, 'custom_any_bot.pdf');
                 expect(staged).toMatchObject({answered: 3, total: 4});
                 const s = await submitOK(hub, requester, {username: botName(), questionnaire_id: staged.id});
-                const text = attachmentOf(s.card)?.text ?? '';
-                expect(text).toContain('**Questionnaire:** Acme Bot Intake, 3/4 answered');
+                const text = (attachmentOf(s.card)?.fields ?? []).map((f) => `${f.title}: ${f.value}`).join('\n');
+                expect(fieldValue(s.card, 'Questionnaire')).toContain('Acme Bot Intake, 3/4 answered');
                 expect(text).toContain('Why does Acme need this bot');
                 expect(text).toContain('Deploy alerts');
                 const stored = await hub.kv<{questionnaire?: Answers}>(`bot_request_${s.requestId}`);

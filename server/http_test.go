@@ -89,8 +89,9 @@ func TestHandleUserAutocomplete_NoBotsDropsBots(t *testing.T) {
 	api.On("GetTeamMember", "t1", "u1").Return(&model.TeamMember{TeamId: "t1", UserId: "u1"}, nil)
 	api.On("GetUser", "u1").Return(&model.User{Id: "u1", Roles: "system_user"}, nil)
 	api.On("GetConfig").Return(&model.Config{})
-	api.On("SearchUsers", mock.Anything).Return([]*model.User{
-		{Id: "id_alice", Username: "alice"}, {Id: "id_ci", Username: "ci-bot", IsBot: true},
+	// A fresh slice per call: the handler filters the search results in place.
+	api.On("SearchUsers", mock.Anything).Return(func(*model.UserSearch) ([]*model.User, *model.AppError) {
+		return []*model.User{{Id: "id_alice", Username: "alice"}, {Id: "id_ci", Username: "ci-bot", IsBot: true}}, nil
 	}, nil)
 
 	for query, want := range map[string][]string{
@@ -169,6 +170,32 @@ func TestServeHTTP_RejectsOversizedBody(t *testing.T) {
 
 	require.Equal(t, http.StatusBadRequest, w.Code)
 	api.AssertNotCalled(t, "GetUserByUsername", mock.Anything)
+}
+
+func TestServeHTTP_BotSubmitAllowsLargerBody(t *testing.T) {
+	api := &plugintest.API{}
+	stubLogs(api)
+	p := newTestPlugin(api)
+	// Bots must be enabled so the handler reads the body; otherwise the
+	// disabled short-circuit never exercises MaxBytesReader.
+	p.setConfiguration(&configuration{AllowBotTokenRequests: true, TwoStepApproverMode: twoStepModeSystemAdmin})
+	api.On("GetUser", "u1").Return(&model.User{Id: "u1", Username: "u1"}, nil)
+
+	// Between the default 64 KiB cap and the bot-submit cap — must not 413
+	// from MaxBytesReader before JSON decode runs.
+	mid := strings.Repeat("a", maxRequestBodyBytes+1024)
+	body := `{"username":"x","display_name":"X","purpose":"p","integration_endpoint":"https://ex.example/h","hosting_env":"ci_cd","home_team_id":"t","home_channel_id":"c","profile_image":"` + mid + `"}`
+	require.Greater(t, len(body), maxRequestBodyBytes)
+	require.Less(t, len(body), maxBotSubmitBodyBytes)
+
+	r := httptest.NewRequest(http.MethodPost, routeSubmitBotWebapp, strings.NewReader(body))
+	r.Header.Set(headerUserID, "u1")
+	w := httptest.NewRecorder()
+	p.ServeHTTP(nil, w, r)
+
+	require.NotEqual(t, http.StatusRequestEntityTooLarge, w.Code)
+	require.NotContains(t, w.Body.String(), botRequestsDisabledMsg)
+	require.Contains(t, w.Body.String(), "error")
 }
 
 func TestHandleUserAutocomplete_SoftDeletedMemberGetsEmpty(t *testing.T) {
@@ -1353,8 +1380,8 @@ func TestHandleListChannels(t *testing.T) {
 
 		require.Equal(t, http.StatusOK, w.Code)
 		require.JSONEq(t, `[
-			{"id":"c1","name":"town-square","display_name":"Town Square","type":"O"},
-			{"id":"c2","name":"secret","display_name":"Secret","type":"P"}
+			{"id":"c1","name":"town-square","display_name":"Town Square","team_id":"","type":"O"},
+			{"id":"c2","name":"secret","display_name":"Secret","team_id":"","type":"P"}
 		]`, w.Body.String())
 	})
 }

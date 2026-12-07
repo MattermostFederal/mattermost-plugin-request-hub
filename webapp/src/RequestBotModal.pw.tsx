@@ -12,11 +12,11 @@ const open = {botRequestModalOpen: true};
 
 const TEAMS = [{id: 'team1', name: 'team-one', display_name: 'Team One'}, {id: 'team2', name: 'crimson', display_name: 'Crimson'}];
 const CHANNELS_T1 = [
-    {id: 'chan1', name: 'town-square', display_name: 'Town Square', type: 'O'},
-    {id: 'chan2', name: 'ops', display_name: 'Ops', type: 'P'},
+    {id: 'chan1', name: 'town-square', display_name: 'Town Square', type: 'O', team_id: 'team1'},
+    {id: 'chan2', name: 'ops', display_name: 'Ops', type: 'P', team_id: 'team1'},
 ];
 const CHANNELS_T2 = [
-    {id: 'chan9', name: 'alerts', display_name: 'Alerts', type: 'O'},
+    {id: 'chan9', name: 'alerts', display_name: 'Alerts', type: 'O', team_id: 'team2'},
 ];
 
 async function stubBotForm(page: import('@playwright/test').Page, compliance: {enabled: boolean; text?: string; sha256?: string} = {enabled: false}) {
@@ -48,12 +48,25 @@ async function pickBackupOwner(page: import('@playwright/test').Page) {
     await page.getByText('@pat').click();
 }
 
+// ChipMultiSelect only commits after pointerdown/Enter so Windows browsers do
+// not add options on arrow-key change. Playwright selectOption must arm that.
+async function selectChipOption(page: import('@playwright/test').Page, label: string, value: string) {
+    const select = page.getByLabel(label);
+    await select.dispatchEvent('pointerdown');
+    await select.selectOption(value);
+}
+
+async function pickTeamAndChannel(page: import('@playwright/test').Page, teamId = 'team1', channelId = 'chan1') {
+    await selectChipOption(page, 'Teams', teamId);
+    await expect(page.getByLabel('Channels')).toBeEnabled();
+    await selectChipOption(page, 'Channels', channelId);
+}
+
 async function fillRequired(page: import('@playwright/test').Page, username = 'helper-bot', display = 'Helper Bot', purpose = 'CI notifier for builds') {
     await page.getByLabel('Bot username').fill(username);
     await page.getByLabel('Display name').fill(display);
     await page.getByLabel('Purpose').fill(purpose);
-    await expect(page.getByLabel('Home team')).toHaveValue('team1');
-    await expect(page.getByLabel('Home channel')).toHaveValue('chan1');
+    await pickTeamAndChannel(page);
     await pickBackupOwner(page);
 }
 
@@ -75,6 +88,12 @@ test.describe('RequestBotModal', () => {
         await expect(page.getByRole('alert')).toHaveText('A bot username is required.');
     });
 
+    test('shows optional profile image upload', async ({mount, page}) => {
+        await mount(<StoreHarness pluginState={open}><RequestBotModal/></StoreHarness>);
+        await expect(page.getByLabel('Profile image (optional)')).toBeVisible();
+        await expect(page.getByText('PNG or JPEG, resized to fit under 512 KB')).toBeVisible();
+    });
+
     test('requires a backup owner, searched among people on the home team', async ({mount, page}) => {
         let search = '';
         await page.unroute(`${API}/user_autocomplete**`);
@@ -86,7 +105,7 @@ test.describe('RequestBotModal', () => {
         await page.getByLabel('Bot username').fill('helper-bot');
         await page.getByLabel('Display name').fill('Helper Bot');
         await page.getByLabel('Purpose').fill('CI notifier');
-        await expect(page.getByLabel('Home channel')).toHaveValue('chan1');
+        await pickTeamAndChannel(page);
         await page.getByRole('button', {name: 'Submit request'}).click();
         await expect(page.getByRole('alert')).toHaveText('Pick a backup owner: someone who can look after the bot when you can’t.');
 
@@ -138,9 +157,9 @@ test.describe('RequestBotModal', () => {
         await mount(<StoreHarness pluginState={open}><RequestBotModal/></StoreHarness>);
         await expect(page.getByTestId('bot-mattermost-role')).toContainText('Regular user (member)');
         await expect(page.getByTestId('bot-mattermost-role').locator('input, select, textarea')).toHaveCount(0);
-        await expect(page.getByLabel('Home team')).toHaveValue('team1');
-        await page.getByLabel('Home team').selectOption('team2');
-        await expect(page.getByLabel('Home channel')).toHaveValue('chan9');
+        await pickTeamAndChannel(page, 'team2', 'chan9');
+        await expect(page.getByRole('button', {name: 'Remove Crimson'})).toBeVisible();
+        await expect(page.getByRole('button', {name: 'Remove ~alerts · Crimson (home / webhooks)'})).toBeVisible();
         await page.getByLabel('Bot username').fill(' helper-bot ');
         await page.getByLabel('Display name').fill(' Helper Bot ');
         await page.getByLabel('Purpose').fill('CI notifier for builds');
@@ -158,7 +177,7 @@ test.describe('RequestBotModal', () => {
             home_team_id: 'team2',
             home_channel_id: 'chan9',
         });
-        for (const gone of ['architecture_url', 'integration_endpoint', 'hosting_env', 'hosting_other_detail']) {
+        for (const gone of ['architecture_url', 'integration_endpoint', 'hosting_env', 'hosting_other_detail', 'join_team_ids']) {
             expect(sent).not.toHaveProperty(gone);
         }
     });
@@ -232,7 +251,7 @@ test.describe('RequestBotModal', () => {
 
         test('download link carries the form values and waits for the top fields', async ({mount, page}) => {
             await mount(<StoreHarness pluginState={open}><RequestBotModal/></StoreHarness>);
-            const wait = page.getByText('Fill in the bot username, purpose, home team and channel, and backup owner to download the questionnaire.');
+            const wait = page.getByText('Fill in the bot username, purpose, a team and channel, and the backup owner to download the questionnaire.');
             await expect(wait).toBeVisible();
             await page.getByLabel('Bot username').fill('helper-bot');
             await page.getByLabel('Purpose').fill('CI notifier for builds');
@@ -258,9 +277,9 @@ test.describe('RequestBotModal', () => {
             await link.click();
             const again = page.getByText('Download the questionnaire again so it matches.');
             await expect(again).toBeHidden();
-            await page.getByLabel('Home channel').selectOption('chan2');
+            await page.getByLabel('Purpose').fill('CI notifier for deploys');
             await expect(again).toBeVisible();
-            await page.getByLabel('Home channel').selectOption('chan1');
+            await page.getByLabel('Purpose').fill('CI notifier for builds');
             await expect(again).toBeHidden();
             await page.getByLabel('Request an access token').uncheck();
             await expect(again).toBeVisible();

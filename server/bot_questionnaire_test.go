@@ -332,24 +332,31 @@ func sampleAnswers() *questionnaireAnswers {
 	}}
 }
 
-func TestQuestionnaireCardLines_UseCardFieldsAndEscape(t *testing.T) {
+func TestQuestionnaireAttachmentFields_UseCardFieldsAndEscape(t *testing.T) {
 	cardFields := questionnaireCardFields("backup_owner, data,external_systems  missing_field")
 	require.Equal(t, []string{"backup_owner", "data", "external_systems", "missing_field"}, cardFields)
 	require.Len(t, questionnaireCardFields("a,b,c,d,e,f,g,h"), maxQuestionnaireCardFields)
 
-	require.Equal(t, []string{"**Questionnaire:** not attached"}, questionnaireCardLines(nil, cardFields))
+	none := questionnaireAttachmentFields(nil, cardFields)
+	require.Len(t, none, 1)
+	require.Equal(t, "Questionnaire", none[0].Title)
+	require.Equal(t, "not attached", none[0].Value)
 
-	lines := questionnaireCardLines(sampleAnswers(), cardFields)
-	require.Len(t, lines, 4, "status plus the three card fields the questionnaire has")
+	fields := questionnaireAttachmentFields(sampleAnswers(), cardFields)
+	require.Len(t, fields, 4, "status plus the three card fields the questionnaire has")
+	var lines []string
+	for _, f := range fields {
+		lines = append(lines, f.Title+": "+f.Value.(string))
+	}
 	joined := strings.Join(lines, "\n")
 	require.NotContains(t, joined, "@channel")
 	require.NotContains(t, joined, "@all")
 	require.NotContains(t, joined, "](https://")
-	require.Contains(t, joined, "**Backup owner:** @\u200ball")
+	require.Contains(t, joined, "Backup owner: @\u200ball")
 	require.Contains(t, joined, "…")
-	require.Contains(t, joined, "**Questionnaire:** Acme Intake, 3/4 answered")
+	require.Contains(t, joined, "Questionnaire: Acme Intake, 3/4 answered")
 
-	require.Len(t, questionnaireCardLines(sampleAnswers(), nil), 1, "no card fields: the status only")
+	require.Len(t, questionnaireAttachmentFields(sampleAnswers(), nil), 1, "no card fields: the status only")
 }
 
 func TestQuestionnaireThreadMessages_QuoteAndSplit(t *testing.T) {
@@ -396,6 +403,16 @@ func uploadQuestionnaire(p *Plugin, pdf []byte) map[string]any {
 	return out
 }
 
+// cardField is the value of the attachment field titled title, or "".
+func cardField(att *model.MessageAttachment, title string) string {
+	for _, f := range att.Fields {
+		if f.Title == title {
+			return f.Value.(string)
+		}
+	}
+	return ""
+}
+
 func TestHandleBotQuestionnaireUpload(t *testing.T) {
 	api := &plugintest.API{}
 	stubLogs(api)
@@ -429,7 +446,7 @@ func TestHandleBotQuestionnaireUpload(t *testing.T) {
 	require.Contains(t, out["error"], "2 MB or smaller")
 
 	// The upload route's limit doesn't loosen any other route's.
-	w := serve(p, http.MethodPost, routeSubmitBotWebapp, "u_req", `{"username":"`+strings.Repeat("a", maxRequestBodyBytes)+`"}`)
+	w := serve(p, http.MethodPost, routeSubmitBotWebapp, "u_req", `{"username":"`+strings.Repeat("a", maxBotSubmitBodyBytes)+`"}`)
 	require.Equal(t, http.StatusBadRequest, w.Code)
 
 	p.setConfiguration(&configuration{})
@@ -782,16 +799,15 @@ func TestSubmitBotRequest_Questionnaire(t *testing.T) {
 		require.Equal(t, []string{"file-1"}, []string(a.reply.FileIds))
 		require.Contains(t, a.reply.Message, "Bot Request Questionnaire, 4/4 answered")
 		require.NotNil(t, a.card)
-		text := a.card.Attachments()[0].Text
-		require.Contains(t, text, "**Questionnaire:** Bot Request Questionnaire, 4/4 answered")
-		require.Contains(t, text, "**Backup owner:** @backup")
-		require.Contains(t, text, "**Integration endpoint:** "+escapeMarkdown("https://ci.example/hooks/mm"))
-		require.Contains(t, text, "**Script / service runs from:** Cloud VM / Kubernetes")
-		require.Contains(t, text, "**Transit security:** HTTPS required for declared URLs")
+		card := a.card.Attachments()[0]
+		require.Contains(t, cardField(card, "Questionnaire"), "Bot Request Questionnaire, 4/4 answered")
+		require.Equal(t, "@backup", cardField(card, "Backup owner"))
+		require.Equal(t, markdownHTTPSLink("https://ci.example/hooks/mm"), cardField(card, "Integration endpoint"))
+		require.Equal(t, "Cloud VM / Kubernetes", cardField(card, "Runs from"))
 		require.Equal(t, hostingCloudOrK8s, a.final.HostingEnv, "a known hosting answer keeps its code")
 		require.Equal(t, "https://docs.example/arch", a.final.ArchitectureURL)
 		require.Equal(t, testBackupOwnerID, a.final.BackupOwnerUserID)
-		require.Contains(t, text, "Build status only")
+		require.Contains(t, fieldValues(card), "Build status only")
 
 		submitted := find(*a.events, eventSubmitted)
 		require.NotNil(t, submitted)

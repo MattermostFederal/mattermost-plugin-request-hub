@@ -37,7 +37,7 @@ func declared(in botRequestInput) botRequestInput {
 func stubBotHome(api *plugintest.API) {
 	api.On("GetTeamMember", "team1", mock.Anything).Return(&model.TeamMember{TeamId: "team1"}, nil).Maybe()
 	api.On("GetChannel", testHomeChannelID).
-		Return(&model.Channel{Id: testHomeChannelID, Name: "builds", TeamId: "team1", Type: model.ChannelTypeOpen}, nil).Maybe()
+		Return(&model.Channel{Id: testHomeChannelID, Name: "builds", DisplayName: "Builds", TeamId: "team1", Type: model.ChannelTypeOpen}, nil).Maybe()
 	api.On("GetChannelMember", testHomeChannelID, mock.Anything).Return(&model.ChannelMember{}, nil).Maybe()
 	api.On("GetTeam", "team1").Return(&model.Team{Id: "team1", DisplayName: "Ops"}, nil).Maybe()
 	api.On("GetUserByUsername", "backup").Return(&model.User{Id: testBackupOwnerID, Username: "backup"}, nil).Maybe()
@@ -88,6 +88,14 @@ func TestCheckBotDeclaration_Required(t *testing.T) {
 	require.Equal(t, privilegeUserEquivalent, got.PrivilegeLevel)
 	require.Equal(t, mmPrivilegeMemberUserOnly, got.MMPrivilege)
 	require.Equal(t, defaultChannelAccessNote, got.DataIngestion)
+
+	require.Equal(t, "[https://docs\\.example/arch](https://docs.example/arch)", markdownHTTPSLink("https://docs.example/arch"))
+	parenURL := markdownHTTPSLink("https://docs.example/?x=)")
+	require.Contains(t, parenURL, "](https://docs.example/?x=%29)", "unbalanced ) in the query must not truncate the href")
+	require.True(t, strings.HasPrefix(parenURL, "["), parenURL)
+	unsafe := markdownHTTPSLink("javascript:alert(1)")
+	require.NotContains(t, unsafe, "](", "unsafe URLs must not become markdown links")
+	require.Equal(t, escapeMarkdown("javascript:alert(1)"), unsafe)
 }
 
 func TestCheckSecureHTTPSURL_SchemeOnly(t *testing.T) {
@@ -119,16 +127,84 @@ func TestBotApprovalAttachment_ShowsTheDeclarationAndHome(t *testing.T) {
 	req.twoStepState = twoStepState{}
 	att := p.botApprovalAttachment(req, &model.User{Username: "reqer"})
 
-	for _, line := range []string{
-		"**Purpose:** Posts CI results",
-		"**Architecture link:** " + escapeMarkdown(testBotArchURL),
-		"**Integration endpoint:** " + escapeMarkdown(testBotIntegURL),
-		"**Mattermost role:** Regular user (member); never Team Admin or System Admin",
-		"**Script / service runs from:** CI/CD pipeline",
-		"**Home:** #builds (Team: Ops)",
-	} {
-		require.Contains(t, att.Text, line)
+	require.Empty(t, att.Text, "card content lives in Fields for spacing, not a dense Text wall")
+
+	fieldByTitle := map[string]string{}
+	order := make([]string, 0, len(att.Fields))
+	for _, f := range att.Fields {
+		v, _ := f.Value.(string)
+		fieldByTitle[f.Title] = v
+		order = append(order, f.Title)
 	}
+	require.Equal(t, "• Ops", fieldByTitle["Teams"])
+	require.Equal(t, "• Builds (~builds)", fieldByTitle["Channels"])
+	require.Equal(t, "Posts CI results", fieldByTitle["Purpose"])
+	require.Equal(t, markdownHTTPSLink(testBotArchURL), fieldByTitle["Architecture link"])
+	require.Equal(t, markdownHTTPSLink(testBotIntegURL), fieldByTitle["Integration endpoint"])
+	require.Equal(t, "CI/CD pipeline", fieldByTitle["Runs from"])
+	require.Contains(t, fieldByTitle["Mattermost role"], "never Team Admin or System Admin")
+	require.Less(t, indexOf(order, "Teams"), indexOf(order, "Requested by"), "placement before identity")
+	require.Less(t, indexOf(order, "Channels"), indexOf(order, "Purpose"))
+	require.Less(t, indexOf(order, "Purpose"), indexOf(order, "Architecture link"))
+	require.Less(t, indexOf(order, "Integration endpoint"), indexOf(order, "Approvals"))
+}
+
+func indexOf(items []string, want string) int {
+	for i, s := range items {
+		if s == want {
+			return i
+		}
+	}
+	return -1
+}
+
+func TestBotHomeFields_EmptyAndFallback(t *testing.T) {
+	api := &plugintest.API{}
+	p := newTestPlugin(api)
+
+	require.Nil(t, p.botHomeFields(&botRequest{}))
+
+	api.On("GetChannel", "gone").Return(nil, testAppErr("missing"))
+	api.On("GetTeam", "team1").Return(&model.Team{Id: "team1", DisplayName: "Ops"}, nil)
+	fields := p.botHomeFields(&botRequest{HomeTeamID: "team1", HomeChannelID: "gone"})
+	require.Len(t, fields, 2)
+	require.Equal(t, "Teams", fields[0].Title)
+	require.Equal(t, "• Ops", fields[0].Value)
+	require.Equal(t, "Channels", fields[1].Title)
+	require.Equal(t, "• gone", fields[1].Value)
+}
+
+func TestBotHomeFields_TeamsAndChannels(t *testing.T) {
+	api := &plugintest.API{}
+	stubBotHome(api)
+	api.On("GetChannel", "alerts").Return(&model.Channel{Id: "alerts", Name: "alerts", DisplayName: "Alerts", TeamId: "team1"}, nil)
+	api.On("GetTeam", "team2").Return(&model.Team{Id: "team2", DisplayName: "Crimson"}, nil)
+	p := newTestPlugin(api)
+
+	fields := p.botHomeFields(&botRequest{
+		HomeTeamID: "team1", HomeChannelID: testHomeChannelID,
+		JoinTeamIDs: []string{"team2", "team1"}, JoinChannelIDs: []string{"alerts", testHomeChannelID, "alerts"},
+	})
+	byTitle := map[string]string{}
+	for _, f := range fields {
+		v, _ := f.Value.(string)
+		byTitle[f.Title] = v
+	}
+	require.Equal(t, "• Ops\n• Crimson", byTitle["Teams"])
+	require.Equal(t, "• Builds (~builds)\n• Alerts (~alerts)", byTitle["Channels"])
+}
+
+func TestNormalizeBotJoinChannels(t *testing.T) {
+	api := &plugintest.API{}
+	stubBotHome(api)
+	api.On("GetChannel", "alerts").Return(&model.Channel{Id: "alerts", Name: "alerts", TeamId: "team1", Type: model.ChannelTypeOpen}, nil).Maybe()
+	api.On("GetChannelMember", "alerts", "u_req").Return(&model.ChannelMember{}, nil).Maybe()
+	p := newTestPlugin(api)
+	requester := &model.User{Id: "u_req", Username: "reqer"}
+
+	got, err := p.normalizeBotJoinChannels(requester, "team1", testHomeChannelID, nil, []string{testHomeChannelID, "alerts", "alerts", ""})
+	require.NoError(t, err)
+	require.Equal(t, []string{"alerts"}, got)
 }
 
 func TestBotRequestDialog_HasTheDeclarationAndHome(t *testing.T) {

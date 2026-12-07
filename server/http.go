@@ -44,6 +44,9 @@ const (
 	routeBotDialog          = "/api/v1/bot_dialog"
 	routeApproveBot         = "/api/v1/approve_bot"
 	routeDenyBot            = "/api/v1/deny_bot"
+	// routeBotRequestIcon serves a pending bot avatar for approval-card ImageURL
+	// (GET /api/v1/bot_request_icon/<requestID>). Matched by prefix, not switch.
+	routeBotRequestIcon = "/api/v1/bot_request_icon"
 
 	routeIncomingWebhookDialog = "/api/v1/incoming_webhook_dialog"
 	routeOutgoingWebhookDialog = "/api/v1/outgoing_webhook_dialog"
@@ -131,10 +134,18 @@ func (p *Plugin) ServeHTTP(_ *plugin.Context, w http.ResponseWriter, r *http.Req
 	if p.serveMCPIfMatch(w, r) {
 		return
 	}
+	// Pending bot profile images are served by path prefix (request ID suffix).
+	if r.URL.Path == routeBotRequestIcon || strings.HasPrefix(r.URL.Path, routeBotRequestIcon+"/") {
+		p.handleBotRequestIcon(w, r)
+		return
+	}
 	bodyLimit := int64(maxRequestBodyBytes)
 	if r.URL.Path == routeBotQuestionnaire || r.URL.Path == routeQuestionnaireTemplate {
 		// A questionnaire or template upload is a PDF, not a JSON form.
 		bodyLimit = maxQuestionnaireBytes
+	} else if r.URL.Path == routeSubmitBotWebapp {
+		// The bot form may carry a profile image.
+		bodyLimit = maxBotSubmitBodyBytes
 	}
 	r.Body = http.MaxBytesReader(w, r.Body, bodyLimit)
 
@@ -378,6 +389,7 @@ func (p *Plugin) handleListChannels(w http.ResponseWriter, r *http.Request) {
 		Name        string `json:"name"`
 		DisplayName string `json:"display_name"`
 		Type        string `json:"type"`
+		TeamID      string `json:"team_id"`
 	}
 	out := make([]channelDTO, 0, len(channels))
 	for _, c := range channels {
@@ -390,6 +402,7 @@ func (p *Plugin) handleListChannels(w http.ResponseWriter, r *http.Request) {
 			Name:        c.Name,
 			DisplayName: c.DisplayName,
 			Type:        string(c.Type),
+			TeamID:      c.TeamId,
 		})
 	}
 	writeJSON(w, out)
@@ -1518,6 +1531,9 @@ func (p *Plugin) resolvedCard(post *model.Post, status string) *model.Post {
 		if att := extractFirstAttachment(post); att != nil {
 			kept := *att
 			kept.Actions = nil
+			// Staged icon bytes are deleted with the request; drop dead thumbs.
+			kept.ThumbURL = ""
+			kept.ImageURL = ""
 			model.ParseMessageAttachment(post, []*model.MessageAttachment{&kept})
 		}
 		return post
@@ -1541,6 +1557,8 @@ func (p *Plugin) archiveApprovalDetailsInThread(post *model.Post) error {
 	}
 	archived := *original
 	archived.Actions = nil
+	archived.ThumbURL = ""
+	archived.ImageURL = ""
 	if archived.Title == "" {
 		archived.Title = "Original request"
 	} else if !strings.HasPrefix(archived.Title, "Original request") {
@@ -1927,22 +1945,25 @@ func (p *Plugin) handleSubmitBotWebapp(w http.ResponseWriter, r *http.Request) {
 	}
 
 	var payload struct {
-		Username                   string `json:"username"`
-		DisplayName                string `json:"display_name"`
-		BotOwner                   string `json:"bot_owner"`
-		BackupOwner                string `json:"backup_owner"`
-		Purpose                    string `json:"purpose"`
-		HomeTeamID                 string `json:"home_team_id"`
-		HomeChannelID              string `json:"home_channel_id"`
-		RequestToken               bool   `json:"request_token"`
-		IncomingWebhookChannelID   string `json:"incoming_webhook_channel_id"`
-		IncomingWebhookDisplayName string `json:"incoming_webhook_display_name"`
-		OutgoingWebhookChannelID   string `json:"outgoing_webhook_channel_id"`
-		OutgoingWebhookDisplayName string `json:"outgoing_webhook_display_name"`
-		OutgoingWebhookCallbackURL string `json:"outgoing_webhook_callback_url"`
-		ComplianceAccepted         bool   `json:"compliance_accepted"`
-		ComplianceTextHash         string `json:"compliance_text_hash"`
-		QuestionnaireID            string `json:"questionnaire_id"`
+		Username                   string   `json:"username"`
+		DisplayName                string   `json:"display_name"`
+		BotOwner                   string   `json:"bot_owner"`
+		BackupOwner                string   `json:"backup_owner"`
+		Purpose                    string   `json:"purpose"`
+		HomeTeamID                 string   `json:"home_team_id"`
+		HomeChannelID              string   `json:"home_channel_id"`
+		JoinTeamIDs                []string `json:"join_team_ids"`
+		JoinChannelIDs             []string `json:"join_channel_ids"`
+		ProfileImage               string   `json:"profile_image"`
+		RequestToken               bool     `json:"request_token"`
+		IncomingWebhookChannelID   string   `json:"incoming_webhook_channel_id"`
+		IncomingWebhookDisplayName string   `json:"incoming_webhook_display_name"`
+		OutgoingWebhookChannelID   string   `json:"outgoing_webhook_channel_id"`
+		OutgoingWebhookDisplayName string   `json:"outgoing_webhook_display_name"`
+		OutgoingWebhookCallbackURL string   `json:"outgoing_webhook_callback_url"`
+		ComplianceAccepted         bool     `json:"compliance_accepted"`
+		ComplianceTextHash         string   `json:"compliance_text_hash"`
+		QuestionnaireID            string   `json:"questionnaire_id"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&payload); err != nil {
 		http.Error(w, "invalid request body", http.StatusBadRequest)
@@ -1971,6 +1992,9 @@ func (p *Plugin) handleSubmitBotWebapp(w http.ResponseWriter, r *http.Request) {
 		Purpose:                    payload.Purpose,
 		HomeTeamID:                 payload.HomeTeamID,
 		HomeChannelID:              payload.HomeChannelID,
+		JoinTeamIDs:                payload.JoinTeamIDs,
+		JoinChannelIDs:             payload.JoinChannelIDs,
+		ProfileImage:               payload.ProfileImage,
 		RequestToken:               payload.RequestToken,
 		IncomingWebhookChannelID:   payload.IncomingWebhookChannelID,
 		IncomingWebhookDisplayName: payload.IncomingWebhookDisplayName,

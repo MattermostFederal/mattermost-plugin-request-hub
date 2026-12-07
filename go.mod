@@ -3,7 +3,7 @@ module github.com/MattermostFederal/mattermost-plugin-request-hub
 go 1.27.4
 
 require (
-	github.com/mattermost/mattermost-plugin-agents/v2 v2.13.0
+	github.com/mattermost/mattermost-plugin-agents/v2 v2.14.0
 	github.com/mattermost/mattermost/server/public v0.6.1
 	github.com/modelcontextprotocol/go-sdk v1.9.0
 	github.com/pdfcpu/pdfcpu v0.16.4

@@ -28,6 +28,8 @@ export type BotRequestBody = {
     home_team_id?: string;
     home_channel_id?: string;
     questionnaire_id?: string;
+    join_team_ids?: string[];
+    join_channel_ids?: string[];
 };
 
 export type SubmitReply = {message?: string; error?: string};

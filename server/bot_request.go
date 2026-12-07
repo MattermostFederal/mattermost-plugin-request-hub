@@ -64,6 +64,16 @@ type botRequest struct {
 	HostingOtherDetail string `json:"hosting_other_detail,omitempty"`
 	HomeTeamID         string `json:"home_team_id,omitempty"`
 	HomeChannelID      string `json:"home_channel_id,omitempty"`
+	// JoinTeamIDs are extra teams the bot should join on approval (in
+	// addition to HomeTeamID), even when no channel on that team is listed.
+	JoinTeamIDs []string `json:"join_team_ids,omitempty"`
+	// JoinChannelIDs are extra public/private channels the bot should join
+	// on approval (in addition to HomeChannelID). Each must sit on the home
+	// team or a JoinTeamIDs team.
+	JoinChannelIDs []string `json:"join_channel_ids,omitempty"`
+	// HasProfileImage is true when bytes were stored under
+	// bot_icon_req_<id> / bot_icon_thumb_<id> for this pending request.
+	HasProfileImage bool `json:"has_profile_image,omitempty"`
 
 	// Optional extras — requested alongside the bot account in the same ticket.
 	// All three are created at approve-time using the approver's session token.
@@ -104,6 +114,10 @@ type botRequestInput struct {
 	Purpose                    string
 	HomeTeamID                 string
 	HomeChannelID              string
+	JoinTeamIDs                []string
+	JoinChannelIDs             []string
+	// ProfileImage is optional base64 or data-URL PNG/JPEG for the bot avatar.
+	ProfileImage               string
 	RequestToken               bool
 	IncomingWebhookChannelID   string
 	IncomingWebhookDisplayName string
@@ -119,6 +133,12 @@ type botRequestInput struct {
 	// attached (see handleBotQuestionnaireUpload).
 	QuestionnaireID string
 }
+
+// maxBotJoinChannels caps extra channels beyond home on one bot request.
+const maxBotJoinChannels = 20
+
+// maxBotJoinTeams caps extra teams beyond home on one bot request.
+const maxBotJoinTeams = 20
 
 // submitBotRequest validates the input and stores a pending request for
 // two-step approval.
@@ -203,6 +223,18 @@ func (p *Plugin) submitBotRequest(requesterID string, input botRequestInput) (su
 	if err := p.requireBotHome(requester, homeTeamID, homeChannelID); err != nil {
 		return "", err
 	}
+	joinTeamIDs, teamJoinErr := p.normalizeBotJoinTeams(requester, homeTeamID, input.JoinTeamIDs)
+	if teamJoinErr != nil {
+		return "", teamJoinErr
+	}
+	joinChannelIDs, joinErr := p.normalizeBotJoinChannels(requester, homeTeamID, homeChannelID, joinTeamIDs, input.JoinChannelIDs)
+	if joinErr != nil {
+		return "", joinErr
+	}
+	profileImage, _, imgErr := decodeBotProfileImageInput(input.ProfileImage)
+	if imgErr != nil {
+		return "", imgErr
+	}
 
 	// Purpose is the required declaration text and also becomes the Mattermost
 	// bot profile description.
@@ -221,6 +253,9 @@ func (p *Plugin) submitBotRequest(requesterID string, input botRequestInput) (su
 		DataIngestion:              declared.DataIngestion,
 		HomeTeamID:                 homeTeamID,
 		HomeChannelID:              homeChannelID,
+		JoinTeamIDs:                joinTeamIDs,
+		JoinChannelIDs:             joinChannelIDs,
+		HasProfileImage:            len(profileImage) > 0,
 		RequestToken:               input.RequestToken,
 		IncomingWebhookChannelID:   incomingChID,
 		IncomingWebhookDisplayName: strings.TrimSpace(input.IncomingWebhookDisplayName),
@@ -251,10 +286,19 @@ func (p *Plugin) submitBotRequest(requesterID string, input botRequestInput) (su
 		p.API.LogError("failed to store bot request", "error", err.Error())
 		return "", errors.New("could not save your request; try again")
 	}
+	if len(profileImage) > 0 {
+		if err := p.storeBotProfileImage(req.ID, profileImage); err != nil {
+			p.deletePendingRequestKV(kvBotRequestPrefix + req.ID)
+			p.releasePending(pendingKindBot, req.RequesterID, req.ID)
+			p.API.LogError("failed to store bot profile image", "error", err.Error())
+			return "", errors.New("could not save the profile image; try a smaller PNG or JPEG")
+		}
+	}
 	sa.markStored()
 	rawBefore, snapErr := json.Marshal(req)
 	if snapErr != nil {
 		p.deletePendingRequestKV(kvBotRequestPrefix + req.ID)
+		p.deleteBotProfileImage(req.ID)
 		p.releasePending(pendingKindBot, req.RequesterID, req.ID)
 		return "", errors.Wrap(snapErr, "failed to snapshot bot request")
 	}
@@ -262,6 +306,7 @@ func (p *Plugin) submitBotRequest(requesterID string, input botRequestInput) (su
 	approvalPostID, approvalChannelID, err := p.postBotApprovalRequest(req, requester)
 	if err != nil {
 		p.deletePendingRequestKV(kvBotRequestPrefix + req.ID)
+		p.deleteBotProfileImage(req.ID)
 		p.releasePending(pendingKindBot, req.RequesterID, req.ID)
 		p.API.LogError("failed to post bot request for approval", "error", err.Error())
 		return "", errors.New("could not send your request to the approvers; try again or contact a System Admin")
@@ -339,15 +384,21 @@ func (p *Plugin) postBotApprovalRequest(req *botRequest, requester *model.User) 
 	)
 }
 
-// botApprovalHeader is the bot card's header. Exercise cards mention
-// nobody, so seeding doesn't notify the channel.
+// botApprovalHeader is the initial bot card header. Live cards lead with the
+// security pool so those reviewers are notified; exercise cards mention nobody.
 func (p *Plugin) botApprovalHeader(exercise bool) string {
-	return cardMention(exercise) + "a bot account request needs review (requires a security approval and a system approval)."
+	return p.twoStepApprovalLead(exercise, true) + "a bot account request needs review (requires a security approval and a system approval)."
+}
+
+// botProgressHeader is used when repainting a bot card so pool members are
+// not notified again on every partial approval.
+func (p *Plugin) botProgressHeader(exercise bool) string {
+	return p.twoStepApprovalLead(exercise, false) + "a bot account request needs review (requires a security approval and a system approval)."
 }
 
 // botRetryHeader is the bot card's header after a failed final approval.
-func botRetryHeader(exercise bool) string {
-	return cardMention(exercise) + "a bot account request needs review (a previous approval attempt failed)."
+func (p *Plugin) botRetryHeader(exercise bool) string {
+	return p.twoStepApprovalLead(exercise, false) + "a bot account request needs review (a previous approval attempt failed)."
 }
 
 // botWebhookOwnerLabel is the ownership chain for webhooks created with a
@@ -369,85 +420,289 @@ func (p *Plugin) botWebhookOwnerLabel(req *botRequest) string {
 	return fmt.Sprintf("@%s (bot owned by %s)", req.Username, owner)
 }
 
+// botApprovalAttachment builds the bot request card. Thumb avatar (if any)
+// sits under the title; Teams/Channels come next; identity, links, hosting,
+// and extras follow in Fields so the card stays scannable without a dense Text wall.
 func (p *Plugin) botApprovalAttachment(req *botRequest, requester *model.User) *model.MessageAttachment {
-	fields := []*model.MessageAttachmentField{
-		{Title: "Requested by", Value: fmt.Sprintf("@%s", requester.Username), Short: true},
-		{Title: "Bot username", Value: fmt.Sprintf("@%s", req.Username), Short: true},
-	}
+	fields := make([]*model.MessageAttachmentField, 0, 16)
+	// 1) Placement
+	fields = append(fields, p.botHomeFields(req)...)
 
-	var details []string
-	details = append(details, fmt.Sprintf("**Display name:** %s", escapeMarkdown(req.DisplayName)))
+	// 2) Identity
+	fields = append(fields,
+		&model.MessageAttachmentField{Title: "Requested by", Value: fmt.Sprintf("@%s", requester.Username), Short: true},
+		&model.MessageAttachmentField{Title: "Bot username", Value: fmt.Sprintf("@%s", req.Username), Short: true},
+		&model.MessageAttachmentField{Title: "Display name", Value: escapeMarkdown(req.DisplayName), Short: true},
+	)
 	if req.OwnerUserID != "" {
-		details = append(details, fmt.Sprintf("**Owner:** %s", p.mentionList([]string{req.OwnerUserID})))
+		fields = append(fields, &model.MessageAttachmentField{
+			Title: "Owner", Value: p.mentionList([]string{req.OwnerUserID}), Short: true,
+		})
 	}
 	if req.BackupOwnerUserID != "" {
-		details = append(details, fmt.Sprintf("**Backup owner:** %s", p.mentionList([]string{req.BackupOwnerUserID})))
+		fields = append(fields, &model.MessageAttachmentField{
+			Title: "Backup owner", Value: p.mentionList([]string{req.BackupOwnerUserID}), Short: true,
+		})
 	}
 	if req.Purpose != "" {
-		details = append(details, fmt.Sprintf("**Purpose:** %s", escapeMarkdown(req.Purpose)))
+		fields = append(fields, &model.MessageAttachmentField{
+			Title: "Purpose", Value: escapeMarkdown(req.Purpose), Short: false,
+		})
 	}
+
+	// 3) Links (https-only; clickable markdown — not escapeMarkdown, which defangs URLs)
 	if req.ArchitectureURL != "" {
-		details = append(details, fmt.Sprintf("**Architecture link:** %s", escapeMarkdown(req.ArchitectureURL)))
+		fields = append(fields, &model.MessageAttachmentField{
+			Title: "Architecture link", Value: markdownHTTPSLink(req.ArchitectureURL), Short: false,
+		})
 	}
 	if req.IntegrationURL != "" {
-		details = append(details, fmt.Sprintf("**Integration endpoint:** %s", escapeMarkdown(req.IntegrationURL)))
+		fields = append(fields, &model.MessageAttachmentField{
+			Title: "Integration endpoint", Value: markdownHTTPSLink(req.IntegrationURL), Short: false,
+		})
 	}
-	details = append(details, fmt.Sprintf("**Mattermost role:** %s", mmPrivilegeLabel(req.MMPrivilege)))
-	if req.DataIngestion != "" {
-		details = append(details, fmt.Sprintf("**Channel access:** %s", escapeMarkdown(req.DataIngestion)))
-	}
+
+	// 4) Hosting / role
 	if req.HostingEnv != "" {
 		hostLabel := hostingEnvLabel(req.HostingEnv)
 		if req.HostingEnv == hostingOther && req.HostingOtherDetail != "" {
 			hostLabel = fmt.Sprintf("%s (%s)", hostLabel, escapeMarkdown(req.HostingOtherDetail))
 		}
-		details = append(details, fmt.Sprintf("**Script / service runs from:** %s", hostLabel))
+		fields = append(fields, &model.MessageAttachmentField{
+			Title: "Runs from", Value: hostLabel, Short: true,
+		})
 	}
-	if transit := inventoryTransitSecurity(req.IntegrationURL); transit != "" {
-		details = append(details, "**Transit security:** "+escapeMarkdown(transit))
-	}
-	details = append(details, "**Activity logs:** Request Hub audit history; forensic pull by bot user ID after approval")
-	if req.HomeChannelID != "" {
-		details = append(details, fmt.Sprintf("**Home:** %s", p.channelDisplayRef(req.HomeChannelID)))
-	}
+	fields = append(fields, &model.MessageAttachmentField{
+		Title: "Mattermost role", Value: mmPrivilegeLabel(req.MMPrivilege), Short: true,
+	})
+
+	// 5) Extras
 	if req.Compliance != nil {
-		details = append(details, fmt.Sprintf("**Compliance:** accepted (sha256 %s)", shortHash(req.Compliance.TextSHA256)))
+		fields = append(fields, &model.MessageAttachmentField{
+			Title: "Compliance", Value: fmt.Sprintf("accepted (sha256 %s)", shortHash(req.Compliance.TextSHA256)), Short: true,
+		})
 	}
-	details = append(details, questionnaireCardLines(req.Questionnaire, p.getConfiguration().QuestionnaireCardFields())...)
+	fields = append(fields, questionnaireAttachmentFields(req.Questionnaire, p.getConfiguration().QuestionnaireCardFields())...)
 	if req.RequestToken {
-		details = append(details, "**Token:** requested (generated at approve-time, sent in DM)")
+		fields = append(fields, &model.MessageAttachmentField{
+			Title: "Token", Value: "requested (created on approve, sent in DM)", Short: true,
+		})
 	}
 	if req.IncomingWebhookChannelID != "" {
 		name := req.IncomingWebhookDisplayName
 		if name == "" {
 			name = "incoming webhook"
 		}
-		details = append(details, fmt.Sprintf("**Incoming webhook:** %s → %s", escapeMarkdown(name), p.channelDisplayRef(req.IncomingWebhookChannelID)))
+		fields = append(fields, &model.MessageAttachmentField{
+			Title: "Incoming webhook",
+			Value: fmt.Sprintf("%s → %s", escapeMarkdown(name), p.channelDisplayRef(req.IncomingWebhookChannelID)),
+			Short: false,
+		})
 	}
 	if req.OutgoingWebhookChannelID != "" {
 		name := req.OutgoingWebhookDisplayName
 		if name == "" {
 			name = "outgoing webhook"
 		}
-		details = append(details, fmt.Sprintf("**Outgoing webhook:** %s → %s (callback: %s)", escapeMarkdown(name), p.channelDisplayRef(req.OutgoingWebhookChannelID), escapeMarkdown(req.OutgoingWebhookCallbackURL)))
+		callback := escapeMarkdown(req.OutgoingWebhookCallbackURL)
+		if checkSecureHTTPSURL("URL", req.OutgoingWebhookCallbackURL, maxBotURLLen) == nil {
+			callback = markdownHTTPSLink(req.OutgoingWebhookCallbackURL)
+		}
+		fields = append(fields, &model.MessageAttachmentField{
+			Title: "Outgoing webhook",
+			Value: fmt.Sprintf("%s → %s\nCallback: %s", escapeMarkdown(name), p.channelDisplayRef(req.OutgoingWebhookChannelID), callback),
+			Short: false,
+		})
 	}
 	if req.IncomingWebhookChannelID != "" || req.OutgoingWebhookChannelID != "" {
-		details = append(details, fmt.Sprintf("**Webhook owner:** %s", p.botWebhookOwnerLabel(req)))
+		fields = append(fields, &model.MessageAttachmentField{
+			Title: "Webhook owner", Value: p.botWebhookOwnerLabel(req), Short: false,
+		})
 	}
 
+	// 6) Approvals last
 	fields = append(fields, &model.MessageAttachmentField{
 		Title: "Approvals", Value: p.twoStepStatusValue(req.twoStepState), Short: false,
 	})
 
 	siteURL := "/plugins/" + manifest.Id
-	return &model.MessageAttachment{
+	att := &model.MessageAttachment{
 		Title:   exerciseLabel(req.Exercise) + "Bot account request",
 		Color:   "#8B008B",
 		Fields:  fields,
 		Footer:  requestIDFooter(req.ID),
-		Text:    strings.Join(details, "\n"),
 		Actions: p.botApprovalActions(req.ID, siteURL),
 	}
+	// ThumbURL is the small avatar-style preview under the title (not the large ImageURL).
+	if req.HasProfileImage {
+		if imgURL := p.botProfileImageURL(req.ID); imgURL != "" {
+			att.ThumbURL = imgURL
+		}
+	}
+	return att
+}
+
+// botHomeFields returns the always-visible Teams / Channels fields for the
+// bot approval card. Empty when the request has no home (legacy).
+func (p *Plugin) botHomeFields(req *botRequest) []*model.MessageAttachmentField {
+	if req.HomeTeamID == "" && req.HomeChannelID == "" && len(req.JoinTeamIDs) == 0 && len(req.JoinChannelIDs) == 0 {
+		return nil
+	}
+	teamID := req.HomeTeamID
+	if teamID == "" && req.HomeChannelID != "" {
+		if ch, appErr := p.API.GetChannel(req.HomeChannelID); appErr == nil && ch != nil {
+			teamID = ch.TeamId
+		}
+	}
+	fields := make([]*model.MessageAttachmentField, 0, 2)
+	teamIDs := make([]string, 0, 1+len(req.JoinTeamIDs))
+	if teamID != "" {
+		teamIDs = append(teamIDs, teamID)
+	}
+	for _, id := range req.JoinTeamIDs {
+		if id = strings.TrimSpace(id); id != "" && id != teamID {
+			teamIDs = append(teamIDs, id)
+		}
+	}
+	if list := p.teamBulletList(teamIDs); list != "" {
+		fields = append(fields, &model.MessageAttachmentField{
+			Title: "Teams", Value: list, Short: false,
+		})
+	} else if teamID != "" {
+		fields = append(fields, &model.MessageAttachmentField{
+			Title: "Teams", Value: escapeMarkdown(p.teamDisplayName(teamID)), Short: false,
+		})
+	}
+	channelIDs := make([]string, 0, 1+len(req.JoinChannelIDs))
+	if req.HomeChannelID != "" {
+		channelIDs = append(channelIDs, req.HomeChannelID)
+	}
+	for _, id := range req.JoinChannelIDs {
+		if id = strings.TrimSpace(id); id != "" && id != req.HomeChannelID {
+			channelIDs = append(channelIDs, id)
+		}
+	}
+	if list := p.channelBulletList(channelIDs); list != "" {
+		fields = append(fields, &model.MessageAttachmentField{
+			Title: "Channels", Value: list, Short: false,
+		})
+	}
+	return fields
+}
+
+// normalizeBotJoinTeams validates extra teams beyond home, drops
+// blanks/duplicates/home, and caps the list. Requester must belong to each.
+func (p *Plugin) normalizeBotJoinTeams(requester *model.User, homeTeamID string, ids []string) ([]string, error) {
+	if len(ids) == 0 {
+		return nil, nil
+	}
+	out := make([]string, 0, len(ids))
+	seen := map[string]bool{}
+	if homeTeamID != "" {
+		seen[homeTeamID] = true
+	}
+	for _, id := range ids {
+		id = strings.TrimSpace(id)
+		if id == "" || seen[id] {
+			continue
+		}
+		team, teamErr := p.API.GetTeam(id)
+		if teamErr != nil || team == nil || team.DeleteAt != 0 {
+			return nil, errors.New("Teams: pick an active team the bot should join.")
+		}
+		if msg := p.requesterTeamBlocker(id, requester); msg != "" {
+			return nil, errors.New("Teams: " + msg)
+		}
+		seen[id] = true
+		out = append(out, id)
+		if len(out) > maxBotJoinTeams {
+			return nil, errors.Errorf("Pick at most %d additional teams for the bot to join.", maxBotJoinTeams)
+		}
+	}
+	return out, nil
+}
+
+// normalizeBotJoinChannels validates extra join targets on the home team or
+// any join team, drops blanks/duplicates/home, and caps the list.
+func (p *Plugin) normalizeBotJoinChannels(requester *model.User, homeTeamID, homeChannelID string, joinTeamIDs, ids []string) ([]string, error) {
+	if len(ids) == 0 {
+		return nil, nil
+	}
+	allowedTeams := map[string]bool{}
+	if homeTeamID != "" {
+		allowedTeams[homeTeamID] = true
+	}
+	for _, id := range joinTeamIDs {
+		if id = strings.TrimSpace(id); id != "" {
+			allowedTeams[id] = true
+		}
+	}
+	out := make([]string, 0, len(ids))
+	seen := map[string]bool{}
+	if homeChannelID != "" {
+		seen[homeChannelID] = true
+	}
+	for _, id := range ids {
+		id = strings.TrimSpace(id)
+		if id == "" || seen[id] {
+			continue
+		}
+		ch, appErr := p.API.GetChannel(id)
+		if appErr != nil || ch == nil {
+			return nil, errors.New("Channels: that channel could not be found.")
+		}
+		if !allowedTeams[ch.TeamId] {
+			return nil, errors.New("Channels: pick channels only on the teams selected above.")
+		}
+		if err := p.requireBotHome(requester, ch.TeamId, id); err != nil {
+			return nil, errors.Errorf("Channels: %s", err.Error())
+		}
+		seen[id] = true
+		out = append(out, id)
+		if len(out) > maxBotJoinChannels {
+			return nil, errors.Errorf("Pick at most %d additional channels for the bot to join.", maxBotJoinChannels)
+		}
+	}
+	return out, nil
+}
+
+// teamBulletList formats team IDs as one display-name line each.
+func (p *Plugin) teamBulletList(teamIDs []string) string {
+	lines := make([]string, 0, len(teamIDs))
+	seen := map[string]bool{}
+	for _, id := range teamIDs {
+		id = strings.TrimSpace(id)
+		if id == "" || seen[id] {
+			continue
+		}
+		seen[id] = true
+		lines = append(lines, "• "+escapeMarkdown(p.teamDisplayName(id)))
+	}
+	return strings.Join(lines, "\n")
+}
+
+// channelBulletList formats channel IDs as one "~name — Display" line each.
+func (p *Plugin) channelBulletList(channelIDs []string) string {
+	lines := make([]string, 0, len(channelIDs))
+	seen := map[string]bool{}
+	for _, id := range channelIDs {
+		id = strings.TrimSpace(id)
+		if id == "" || seen[id] {
+			continue
+		}
+		seen[id] = true
+		ch, appErr := p.API.GetChannel(id)
+		if appErr != nil || ch == nil {
+			lines = append(lines, "• "+id)
+			continue
+		}
+		label := "~" + ch.Name
+		if name := strings.TrimSpace(ch.DisplayName); name != "" && name != ch.Name {
+			label = escapeMarkdown(name) + " (" + label + ")"
+		}
+		lines = append(lines, "• "+label)
+	}
+	return strings.Join(lines, "\n")
 }
 
 func (p *Plugin) botApprovalAttachmentWithNotice(req *botRequest, requester *model.User, notice string) *model.MessageAttachment {
