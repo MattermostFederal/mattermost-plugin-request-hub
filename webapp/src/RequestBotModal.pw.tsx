@@ -36,9 +36,18 @@ async function mockHomeLists(page: import('@playwright/test').Page) {
     });
 }
 
+// ChipMultiSelect only commits after pointerdown/Enter so Windows browsers do
+// not add options on arrow-key change. Playwright selectOption must arm that.
+async function selectChipOption(page: import('@playwright/test').Page, label: string, value: string) {
+    const select = page.getByLabel(label);
+    await select.dispatchEvent('pointerdown');
+    await select.selectOption(value);
+}
+
 async function pickTeamAndChannel(page: import('@playwright/test').Page, teamId = 'team1', channelId = 'chan1') {
-    await page.getByLabel('Teams').selectOption(teamId);
-    await page.getByLabel('Channels').selectOption(channelId);
+    await selectChipOption(page, 'Teams', teamId);
+    await expect(page.getByLabel('Channels')).toBeEnabled();
+    await selectChipOption(page, 'Channels', channelId);
 }
 
 async function fillRequired(page: import('@playwright/test').Page, username = 'helper-bot', display = 'Helper Bot', purpose = 'CI notifier for builds') {
@@ -174,8 +183,8 @@ test.describe('RequestBotModal', () => {
         await mount(<StoreHarness pluginState={open}><RequestBotModal/></StoreHarness>);
         await expect(page.getByText('Regular user (member); never Team Admin or System Admin')).toBeVisible();
         await pickTeamAndChannel(page, 'team2', 'chan9');
-        await expect(page.getByText('Crimson')).toBeVisible();
-        await expect(page.getByText('~alerts')).toBeVisible();
+        await expect(page.getByRole('button', {name: 'Remove Crimson'})).toBeVisible();
+        await expect(page.getByRole('button', {name: 'Remove ~alerts · Crimson (home / webhooks)'})).toBeVisible();
         await page.getByLabel('Bot username').fill(' helper-bot ');
         await page.getByLabel('Display name').fill(' Helper Bot ');
         await page.getByLabel('Purpose').fill('CI notifier for builds');
