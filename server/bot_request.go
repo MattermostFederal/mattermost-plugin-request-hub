@@ -107,15 +107,15 @@ type botRequest struct {
 // Every path sets the account fields, the purpose, the backup owner and the
 // home team and channel; only the webapp path sets the token/webhook extras.
 type botRequestInput struct {
-	Username                   string
-	DisplayName                string
-	OwnerUserID                string
-	BackupOwnerUserID          string
-	Purpose                    string
-	HomeTeamID                 string
-	HomeChannelID              string
-	JoinTeamIDs                []string
-	JoinChannelIDs             []string
+	Username          string
+	DisplayName       string
+	OwnerUserID       string
+	BackupOwnerUserID string
+	Purpose           string
+	HomeTeamID        string
+	HomeChannelID     string
+	JoinTeamIDs       []string
+	JoinChannelIDs    []string
 	// ProfileImage is optional base64 or data-URL PNG/JPEG for the bot avatar.
 	ProfileImage               string
 	RequestToken               bool

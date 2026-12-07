@@ -109,6 +109,20 @@ const (
 	maxRequestBodyBytes = 64 << 10
 )
 
+// requestBodyLimit is the most a route's request body may hold.
+func requestBodyLimit(path string) int64 {
+	switch path {
+	case routeBotQuestionnaire, routeQuestionnaireTemplate:
+		// A questionnaire or template upload is a PDF, not a JSON form.
+		return maxQuestionnaireBytes
+	case routeSubmitBotWebapp:
+		// The bot form may carry a profile image.
+		return maxBotSubmitBodyBytes
+	default:
+		return maxRequestBodyBytes
+	}
+}
+
 func (p *Plugin) ServeHTTP(_ *plugin.Context, w http.ResponseWriter, r *http.Request) {
 	// Same rationale as ExecuteCommand: a handler panic must not kill the plugin.
 	defer func() {
@@ -139,15 +153,7 @@ func (p *Plugin) ServeHTTP(_ *plugin.Context, w http.ResponseWriter, r *http.Req
 		p.handleBotRequestIcon(w, r)
 		return
 	}
-	bodyLimit := int64(maxRequestBodyBytes)
-	if r.URL.Path == routeBotQuestionnaire || r.URL.Path == routeQuestionnaireTemplate {
-		// A questionnaire or template upload is a PDF, not a JSON form.
-		bodyLimit = maxQuestionnaireBytes
-	} else if r.URL.Path == routeSubmitBotWebapp {
-		// The bot form may carry a profile image.
-		bodyLimit = maxBotSubmitBodyBytes
-	}
-	r.Body = http.MaxBytesReader(w, r.Body, bodyLimit)
+	r.Body = http.MaxBytesReader(w, r.Body, requestBodyLimit(r.URL.Path))
 
 	switch r.URL.Path {
 	case routeAuditExport:
