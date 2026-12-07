@@ -707,10 +707,28 @@ func (p *Plugin) requestChannels() []*model.Channel {
 	return out
 }
 
-// reconcileManagedSidebarCategoriesLight re-places Request Hub channels into
-// the managed sidebar category for System Admins and two-step pool members.
-// Unlike the one-shot migration, it does not page every channel member — only
-// the known approver sets — so the 2m reconciler stays cheap.
+const kvSidebarPlacedPrefix = "sidebar_placed_"
+
+func sidebarPlacedKVKey(userID, channelID string) string {
+	return kvSidebarPlacedPrefix + userID + "_" + channelID
+}
+
+func (p *Plugin) sidebarPlacementDone(userID, channelID string) bool {
+	raw, appErr := p.API.KVGet(sidebarPlacedKVKey(userID, channelID))
+	return appErr == nil && raw != nil
+}
+
+func (p *Plugin) markSidebarPlacementDone(userID, channelID string) {
+	if appErr := p.API.KVSet(sidebarPlacedKVKey(userID, channelID), []byte("1")); appErr != nil {
+		p.API.LogWarn("sidebar: failed to record placement",
+			"user_id", userID, "channel_id", channelID, "error", appErr.Error())
+	}
+}
+
+// reconcileManagedSidebarCategoriesLight places Request Hub channels into the
+// managed sidebar category for System Admins and two-step pool members who are
+// actually channel members. Each user/channel pair is recorded in KV so a
+// later pass does not re-add a channel the user removed from the category.
 func (p *Plugin) reconcileManagedSidebarCategoriesLight() {
 	team, err := p.approvalTeam()
 	if err != nil || team == nil {
@@ -743,8 +761,30 @@ func (p *Plugin) reconcileManagedSidebarCategoriesLight() {
 		if appErr != nil || ch == nil || ch.TeamId == "" {
 			continue
 		}
-		for userID := range users {
-			p.addChannelToPermissionsCategory(userID, ch.TeamId, ch.Id)
+		const perPage = 200
+		for page := range 50 {
+			members, listErr := p.API.GetUsersInChannel(ch.Id, "username", page, perPage)
+			if listErr != nil {
+				p.API.LogWarn("sidebar light reconcile: failed to list channel members",
+					"channel_id", ch.Id, "error", listErr.Error())
+				break
+			}
+			for _, u := range members {
+				if u == nil {
+					continue
+				}
+				if _, ok := users[u.Id]; !ok {
+					continue
+				}
+				if p.sidebarPlacementDone(u.Id, ch.Id) {
+					continue
+				}
+				p.addChannelToPermissionsCategory(u.Id, ch.TeamId, ch.Id)
+				p.markSidebarPlacementDone(u.Id, ch.Id)
+			}
+			if len(members) < perPage {
+				break
+			}
 		}
 	}
 }

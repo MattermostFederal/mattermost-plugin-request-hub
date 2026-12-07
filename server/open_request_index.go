@@ -1,6 +1,9 @@
 package main
 
 import (
+	"strings"
+
+	"github.com/mattermost/mattermost/server/public/model"
 	"github.com/pkg/errors"
 )
 
@@ -25,10 +28,12 @@ func (p *Plugin) listRequestKeys() ([]string, error) {
 }
 
 // scanAllRequestKeys pages the entire plugin KV store for pending request
-// keys. Expensive — used only to rebuild the index.
+// keys. Expensive — used only to rebuild the index. Also deletes staged bot
+// profile icon/thumb keys whose bot_request_<id> record is gone.
 func (p *Plugin) scanAllRequestKeys() ([]string, error) {
 	const perPage = 200
 	var keys []string
+	var iconKeys []string
 	for page := 0; ; page++ {
 		batch, appErr := p.API.KVList(page, perPage)
 		if appErr != nil {
@@ -37,11 +42,55 @@ func (p *Plugin) scanAllRequestKeys() ([]string, error) {
 		for _, key := range batch {
 			if _, ok := pendingKindForKey(key); ok {
 				keys = append(keys, key)
+				continue
+			}
+			if isStagedBotProfileImageKey(key) {
+				iconKeys = append(iconKeys, key)
 			}
 		}
 		if len(batch) < perPage {
+			p.deleteOrphanBotProfileImageKeys(keys, iconKeys)
 			return keys, nil
 		}
+	}
+}
+
+func isStagedBotProfileImageKey(key string) bool {
+	return strings.HasPrefix(key, kvBotProfileImagePrefix) ||
+		strings.HasPrefix(key, kvBotProfileThumbPrefix) ||
+		strings.HasPrefix(key, kvBotRequestIconPrefixLegacy)
+}
+
+func (p *Plugin) deleteOrphanBotProfileImageKeys(requestKeys, iconKeys []string) {
+	if len(iconKeys) == 0 {
+		return
+	}
+	live := map[string]struct{}{}
+	for _, key := range requestKeys {
+		if id, ok := strings.CutPrefix(key, kvBotRequestPrefix); ok {
+			live[id] = struct{}{}
+		}
+	}
+	seen := map[string]struct{}{}
+	for _, key := range iconKeys {
+		var requestID string
+		for _, prefix := range []string{kvBotProfileImagePrefix, kvBotProfileThumbPrefix, kvBotRequestIconPrefixLegacy} {
+			if id, ok := strings.CutPrefix(key, prefix); ok {
+				requestID = id
+				break
+			}
+		}
+		if requestID == "" || !model.IsValidId(requestID) {
+			continue
+		}
+		if _, ok := live[requestID]; ok {
+			continue
+		}
+		if _, done := seen[requestID]; done {
+			continue
+		}
+		seen[requestID] = struct{}{}
+		p.deleteBotProfileImage(requestID)
 	}
 }
 
@@ -63,7 +112,8 @@ func (p *Plugin) untrackOpenRequestKey(kvKey string) {
 
 // rebuildOpenRequestIndex rescans the store and replaces the index. Used on
 // activate and the periodic reconciler so rolling HA upgrades and older
-// writers still get into the approval queue.
+// writers still get into the approval queue. The scan also drops staged bot
+// profile icons whose request record is gone.
 func (p *Plugin) rebuildOpenRequestIndex() {
 	p.openRequestKeyIndex().rebuild(p.scanAllRequestKeys)
 }

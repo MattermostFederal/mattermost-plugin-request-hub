@@ -333,11 +333,6 @@ func (p *Plugin) decideBotRequest(actingUserID, requestID, clickedPostID string,
 		return result
 	}
 	p.releasePending(pendingKindBot, req.RequesterID, req.ID)
-	if req.HasProfileImage {
-		p.applyBotProfileImage(req.ID, bot.UserId)
-	} else {
-		p.deleteBotProfileImage(req.ID)
-	}
 	return p.fulfillBotRequest(req, bot, actingUser, requester, cards)
 }
 
@@ -352,6 +347,15 @@ func (p *Plugin) fulfillBotRequest(req *botRequest, bot *model.Bot, actingUser, 
 	}
 	recordHook := func(hook exerciseWebhook) bool {
 		return !req.Exercise || p.recordExerciseWebhook(req.ExerciseTeamID, hook, actingUser.Id)
+	}
+
+	var partialErrors []string
+	if req.HasProfileImage {
+		if imgErr := p.applyBotProfileImage(req.ID, bot.UserId); imgErr != nil {
+			partialErrors = append(partialErrors, imgErr.Error())
+		}
+	} else {
+		p.deleteBotProfileImage(req.ID)
 	}
 
 	authToken := ""
@@ -371,7 +375,6 @@ func (p *Plugin) fulfillBotRequest(req *botRequest, bot *model.Bot, actingUser, 
 	var tokenExpiresAt int64
 	var incomingWebhookURL string
 	var outgoingWebhookCreated bool
-	var partialErrors []string
 
 	// The bot joins extra teams (no channel required), then its home channel
 	// and any extra join channels, so it is visible where its requester said.

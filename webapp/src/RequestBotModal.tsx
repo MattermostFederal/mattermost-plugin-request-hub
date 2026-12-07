@@ -18,6 +18,10 @@ import {
 const MAX_BOT_PROFILE_BYTES = 512 * 1024;
 const MAX_BOT_PROFILE_EDGE = 512;
 
+/** Matches server maxBotJoinTeams / maxBotJoinChannels (extras beyond home). */
+const MAX_BOT_JOIN_TEAMS = 20;
+const MAX_BOT_JOIN_CHANNELS = 20;
+
 const overlayStyle: React.CSSProperties = {
     position: 'fixed',
     inset: 0,
@@ -144,6 +148,8 @@ const ChipMultiSelect = ({
     placeholder,
     help,
 }: ChipMultiSelectProps) => {
+    const selectRef = useRef<HTMLSelectElement>(null);
+    const commitRef = useRef(false);
     const byId = new Map(options.map((o) => [o.id, o]));
     const available = options.filter((o) => !selectedIds.includes(o.id));
     return (
@@ -177,7 +183,12 @@ const ChipMultiSelect = ({
                                     lineHeight: 1,
                                 }}
                                 disabled={disabled}
-                                onClick={() => onChange(selectedIds.filter((x) => x !== sid))}
+                                onClick={() => {
+                                    onChange(selectedIds.filter((x) => x !== sid));
+
+                                    // Keep focus in the picker after removing a chip.
+                                    window.setTimeout(() => selectRef.current?.focus(), 0);
+                                }}
                             >
                                 {'×'}
                             </button>
@@ -186,15 +197,30 @@ const ChipMultiSelect = ({
                 })}
             </div>
             <select
+                ref={selectRef}
                 id={id}
                 className='form-control'
                 value=''
                 disabled={disabled || loading || available.length === 0}
+                onPointerDown={() => {
+                    commitRef.current = true;
+                }}
+                onKeyDown={(e) => {
+                    if (e.key === 'Enter') {
+                        commitRef.current = true;
+                    }
+                }}
                 onChange={(e) => {
                     const next = e.target.value;
-                    if (!next) {
+                    e.target.value = '';
+
+                    // Windows Chrome/Edge/Firefox fire change on arrow keys while
+                    // the closed <select> has focus; only commit pointer/Enter picks.
+                    if (!next || !commitRef.current) {
+                        commitRef.current = false;
                         return;
                     }
+                    commitRef.current = false;
                     onChange(selectedIds.includes(next) ? selectedIds : [...selectedIds, next]);
                 }}
             >
@@ -216,6 +242,11 @@ export const readBotProfileImage = (file: File): Promise<string> => {
     return new Promise((resolve, reject) => {
         if (!file.type.match(/^image\/(png|jpe?g)$/i)) {
             reject(new Error('Profile image must be a PNG or JPEG file.'));
+            return;
+        }
+        if (file.size > MAX_BOT_PROFILE_BYTES * 4) {
+            // Raw file can be larger than the decoded cap before resize; reject obvious giants early.
+            reject(new Error(`Profile image file is too large (max about ${MAX_BOT_PROFILE_BYTES / 1024} KB after resize).`));
             return;
         }
         const reader = new FileReader();
@@ -240,13 +271,24 @@ export const readBotProfileImage = (file: File): Promise<string> => {
                     reject(new Error('Could not prepare the profile image.'));
                     return;
                 }
-                ctx.drawImage(img, 0, 0, width, height);
                 const preferJPEG = file.type.toLowerCase().includes('jpeg') || file.type.toLowerCase().includes('jpg');
+                const paint = (asJPEG: boolean) => {
+                    if (asJPEG) {
+                        // JPEG has no alpha — fill white so transparent PNG areas are not black.
+                        ctx.fillStyle = '#ffffff';
+                        ctx.fillRect(0, 0, width, height);
+                    } else {
+                        ctx.clearRect(0, 0, width, height);
+                    }
+                    ctx.drawImage(img, 0, 0, width, height);
+                };
+                paint(preferJPEG);
                 let out = canvas.toDataURL(preferJPEG ? 'image/jpeg' : 'image/png', 0.9);
 
                 // If still oversized, force JPEG at lower quality.
                 const approxBytes = (s: string) => Math.floor((s.length - (s.indexOf(',') + 1)) * 0.75);
                 if (approxBytes(out) > MAX_BOT_PROFILE_BYTES) {
+                    paint(true);
                     for (const q of [0.8, 0.65, 0.5, 0.35]) {
                         out = canvas.toDataURL('image/jpeg', q);
                         if (approxBytes(out) <= MAX_BOT_PROFILE_BYTES) {
@@ -467,16 +509,21 @@ export const RequestBotModal = () => {
         }
         let cancelled = false;
         setLoadingChannels(true);
-        Promise.all(teamIds.map((id) => fetchBotHomeChannels(id))).
-            then((lists) => {
+        Promise.allSettled(teamIds.map((id) => fetchBotHomeChannels(id))).
+            then((results) => {
                 if (cancelled) {
                     return;
                 }
                 const merged: BotHomeChannel[] = [];
                 const seen = new Set<string>();
-                lists.forEach((list, i) => {
+                let anyFailed = false;
+                results.forEach((result, i) => {
+                    if (result.status !== 'fulfilled') {
+                        anyFailed = true;
+                        return;
+                    }
                     const teamId = teamIds[i];
-                    list.forEach((ch) => {
+                    result.value.forEach((ch) => {
                         if (seen.has(ch.id)) {
                             return;
                         }
@@ -486,12 +533,12 @@ export const RequestBotModal = () => {
                 });
                 setChannels(merged);
                 setChannelIds((prev) => prev.filter((id) => seen.has(id)));
-            }).
-            catch(() => {
-                if (!cancelled) {
-                    setChannels([]);
-                    setChannelIds([]);
+                if (anyFailed && merged.length === 0) {
                     setHomeLoadError('Could not load channels for those teams.');
+                } else if (anyFailed) {
+                    setHomeLoadError('Some teams could not load channels; selections for the others were kept.');
+                } else {
+                    setHomeLoadError('');
                 }
             }).
             finally(() => {
@@ -560,8 +607,14 @@ export const RequestBotModal = () => {
         if (!teamIds.length) {
             return 'Pick at least one team.';
         }
+        if (teamIds.length > MAX_BOT_JOIN_TEAMS + 1) {
+            return `Pick at most ${MAX_BOT_JOIN_TEAMS + 1} teams (home plus ${MAX_BOT_JOIN_TEAMS} more).`;
+        }
         if (!channelIds.length) {
             return 'Pick at least one channel.';
+        }
+        if (channelIds.length > MAX_BOT_JOIN_CHANNELS + 1) {
+            return `Pick at most ${MAX_BOT_JOIN_CHANNELS + 1} channels (home plus ${MAX_BOT_JOIN_CHANNELS} more).`;
         }
         if (requestOutgoingWebhook) {
             if (!outgoingCallbackURL.trim()) {
@@ -821,7 +874,7 @@ export const RequestBotModal = () => {
                                     label: t.display_name || t.name,
                                 }))}
                                 selectedIds={teamIds}
-                                onChange={setTeamIds}
+                                onChange={(ids) => setTeamIds(ids.slice(0, MAX_BOT_JOIN_TEAMS + 1))}
                                 disabled={submitting}
                                 loading={loadingTeams}
                                 placeholder={loadingTeams ? 'Loading teams…' : 'Add a team…'}
@@ -831,21 +884,22 @@ export const RequestBotModal = () => {
                                 id='bot-channels'
                                 label='Channels'
                                 options={channels.map((c) => {
-                                    const teamName = teamIds.length > 1 ?
-                                        (teams.find((t) => t.id === c.team_id)?.display_name || teams.find((t) => t.id === c.team_id)?.name) :
-                                        undefined;
+                                    const teamName = teams.find((t) => t.id === c.team_id)?.display_name ||
+                                        teams.find((t) => t.id === c.team_id)?.name;
+                                    const showTeam = teamIds.length > 1 || Boolean(teamName);
+                                    const base = showTeam ? `~${c.name} · ${teamName || 'team'}` : `~${c.name}`;
                                     return {
                                         id: c.id,
-                                        label: `~${c.name}`,
-                                        menuLabel: channelLabel(c, teamName),
+                                        label: channelIds[0] === c.id ? `${base} (home / webhooks)` : base,
+                                        menuLabel: channelLabel(c, showTeam ? teamName : undefined),
                                     };
                                 })}
                                 selectedIds={channelIds}
-                                onChange={setChannelIds}
+                                onChange={(ids) => setChannelIds(ids.slice(0, MAX_BOT_JOIN_CHANNELS + 1))}
                                 disabled={submitting || !teamIds.length}
                                 loading={loadingChannels}
                                 placeholder={channelPickerPlaceholder(teamIds.length > 0, loadingChannels)}
-                                help='Required. Pick channels on the teams above. The first chip is used for optional webhooks; the bot joins all listed channels on approval.'
+                                help='Required. Pick channels on the teams above. The first chip is the home channel and optional webhook target; the bot joins all listed channels on approval.'
                             />
                             {homeLoadError ? <div
                                 className='alert alert-danger'

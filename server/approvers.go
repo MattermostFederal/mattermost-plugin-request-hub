@@ -219,11 +219,17 @@ func (p *Plugin) securityApproverHeaderLead() string {
 	case twoStepModeSystemAdmin:
 		return ""
 	case twoStepModeUserGroup:
-		name := cfg.approverGroupName(stepSecurity)
-		if name == "" {
+		configured := cfg.approverGroupName(stepSecurity)
+		if configured == "" {
 			return ""
 		}
-		label = "@" + name
+		// Prefer the resolved group's @-mentionable Name over a display-name
+		// match from config, which would render as "@Security Approvers".
+		group, err := p.resolveApproverGroup(configured)
+		if err != nil || group == nil || group.Name == nil || strings.TrimSpace(*group.Name) == "" {
+			return ""
+		}
+		label = "@" + *group.Name
 	default:
 		name := cfg.approverAttributeName(stepSecurity)
 		if name == "" {

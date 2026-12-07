@@ -22,7 +22,10 @@ func stubRelayLookups(api *plugintest.API) {
 		return strings.HasPrefix(key, kvApprovalPostPrefix) || strings.HasPrefix(key, kvDMRootPrefix)
 	}), mock.Anything).Return(nil).Maybe()
 	api.On("KVDelete", mock.MatchedBy(func(key string) bool {
-		return strings.HasPrefix(key, kvApprovalCardsPrefix) || strings.HasPrefix(key, kvBotRequestIconPrefix)
+		return strings.HasPrefix(key, kvApprovalCardsPrefix) ||
+			strings.HasPrefix(key, kvBotProfileImagePrefix) ||
+			strings.HasPrefix(key, kvBotProfileThumbPrefix) ||
+			strings.HasPrefix(key, kvBotRequestIconPrefixLegacy)
 	})).Return(nil).Maybe()
 }
 
@@ -382,6 +385,9 @@ func TestHandleBotAction_DenyClosesTicket(t *testing.T) {
 	require.Contains(t, resp.Update.Message, "Denied by @admin for @reqer. Bot **@svcbot**.")
 	api.AssertCalled(t, "KVCompareAndDelete", kvBotRequestPrefix+"r1", raw)
 	api.AssertCalled(t, "KVDelete", kvApprovalCardsPrefix+"r1")
+	api.AssertCalled(t, "KVDelete", botProfileImageKVKey("r1"))
+	api.AssertCalled(t, "KVDelete", botProfileThumbKVKey("r1"))
+	api.AssertCalled(t, "KVDelete", botProfileImageLegacyKVKey("r1"))
 	api.AssertNotCalled(t, "CreateBot", mock.Anything)
 }
 

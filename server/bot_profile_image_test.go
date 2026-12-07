@@ -87,6 +87,7 @@ func TestSubmitBotRequest_StoresProfileImage(t *testing.T) {
 	pngBytes := testPNGBytes(t)
 	api.On("GetUser", "u_req").Return(&model.User{Id: "u_req", Username: "reqer", Roles: "system_user"}, nil)
 	api.On("KVSet", mock.Anything, mock.Anything).Return(nil)
+	api.On("KVDelete", mock.Anything).Return(nil).Maybe()
 	api.On("GetTeamByName", "appteam").Return(&model.Team{Id: "appteam-id", DisplayName: "App Team"}, nil)
 	stubApprovalTeamRecord(api)
 	api.On("GetChannelByName", "appteam-id", "mattermost-bot-requests", true).
@@ -106,8 +107,11 @@ func TestSubmitBotRequest_StoresProfileImage(t *testing.T) {
 	require.Contains(t, msg, "submitted for approval")
 
 	api.AssertCalled(t, "KVSet", mock.MatchedBy(func(key string) bool {
-		return strings.HasPrefix(key, kvBotRequestIconPrefix)
+		return strings.HasPrefix(key, kvBotProfileImagePrefix)
 	}), pngBytes)
+	api.AssertCalled(t, "KVSet", mock.MatchedBy(func(key string) bool {
+		return strings.HasPrefix(key, kvBotProfileThumbPrefix)
+	}), mock.Anything)
 }
 
 func TestBotApprovalAttachment_SetsThumbURL(t *testing.T) {
@@ -135,7 +139,7 @@ func TestBotApprovalAttachment_SetsThumbURL(t *testing.T) {
 
 func TestCircularBotProfilePNG_TransparentCorners(t *testing.T) {
 	src := testOpaquePNGBytes(t, 32)
-	out, err := circularBotProfilePNG(src)
+	out, err := circularBotProfilePNG(src, 0)
 	require.NoError(t, err)
 	img, err := png.Decode(bytes.NewReader(out))
 	require.NoError(t, err)
@@ -146,12 +150,23 @@ func TestCircularBotProfilePNG_TransparentCorners(t *testing.T) {
 	require.Equal(t, uint32(0xffff), midA, "center stays opaque")
 }
 
+func TestCircularBotProfilePNG_Downscales(t *testing.T) {
+	src := testOpaquePNGBytes(t, 64)
+	out, err := circularBotProfilePNG(src, 16)
+	require.NoError(t, err)
+	img, err := png.Decode(bytes.NewReader(out))
+	require.NoError(t, err)
+	require.Equal(t, 16, img.Bounds().Dx())
+}
+
 func TestHandleBotRequestIcon_ServesForRequester(t *testing.T) {
 	api := &plugintest.API{}
 	stubLogs(api)
 	p := newTestPlugin(api)
 	reqID := "abcdefghijklmnopqrstuvwxyz"
 	pngBytes := testOpaquePNGBytes(t, 16)
+	thumb, err := circularBotProfilePNG(pngBytes, botProfileThumbEdge)
+	require.NoError(t, err)
 	req := &botRequest{
 		ID: reqID, RequesterID: "u_req", Username: "iconbot", HasProfileImage: true,
 	}
@@ -159,7 +174,7 @@ func TestHandleBotRequestIcon_ServesForRequester(t *testing.T) {
 	require.NoError(t, err)
 
 	api.On("KVGet", kvBotRequestPrefix+reqID).Return(raw, nil)
-	api.On("KVGet", botProfileImageKVKey(reqID)).Return(pngBytes, nil)
+	api.On("KVGet", botProfileThumbKVKey(reqID)).Return(thumb, nil)
 
 	r := httptest.NewRequest(http.MethodGet, routeBotRequestIcon+"/"+reqID, nil)
 	r.Header.Set(headerUserID, "u_req")
@@ -168,14 +183,10 @@ func TestHandleBotRequestIcon_ServesForRequester(t *testing.T) {
 
 	require.Equal(t, http.StatusOK, w.Code)
 	require.Equal(t, "image/png", w.Header().Get("Content-Type"))
-	require.NotEqual(t, pngBytes, w.Body.Bytes(), "card thumb is circularized, not the raw square")
-	img, err := png.Decode(bytes.NewReader(w.Body.Bytes()))
-	require.NoError(t, err)
-	_, _, _, cornerA := img.At(0, 0).RGBA()
-	require.Equal(t, uint32(0), cornerA)
+	require.Equal(t, thumb, w.Body.Bytes(), "handler serves the stored thumb without re-encoding")
 }
 
-func TestHandleBotRequestIcon_ForbiddenForStranger(t *testing.T) {
+func TestHandleBotRequestIcon_UnknownIsNotFound(t *testing.T) {
 	api := &plugintest.API{}
 	stubLogs(api)
 	p := newTestPlugin(api)
@@ -195,7 +206,7 @@ func TestHandleBotRequestIcon_ForbiddenForStranger(t *testing.T) {
 	w := httptest.NewRecorder()
 	p.ServeHTTP(nil, w, r)
 
-	require.Equal(t, http.StatusForbidden, w.Code)
+	require.Equal(t, http.StatusNotFound, w.Code, "unauthorized must not leak request existence via 403")
 }
 
 func TestHandleBotRequestIcon_MissingUserHeader401(t *testing.T) {
@@ -224,6 +235,16 @@ func TestApplyBotProfileImage(t *testing.T) {
 	api.On("KVGet", botProfileImageKVKey(reqID)).Return(pngBytes, nil)
 	api.On("SetProfileImage", "bot-user", pngBytes).Return(nil)
 	api.On("KVDelete", botProfileImageKVKey(reqID)).Return(nil)
+	api.On("KVDelete", botProfileThumbKVKey(reqID)).Return(nil)
+	api.On("KVDelete", botProfileImageLegacyKVKey(reqID)).Return(nil)
 
-	p.applyBotProfileImage(reqID, "bot-user")
+	require.NoError(t, p.applyBotProfileImage(reqID, "bot-user"))
+}
+
+func TestBotProfileImagePrefixDoesNotCollideWithBotRequest(t *testing.T) {
+	require.False(t, strings.HasPrefix(kvBotProfileImagePrefix, kvBotRequestPrefix))
+	require.False(t, strings.HasPrefix(kvBotProfileThumbPrefix, kvBotRequestPrefix))
+	kind, ok := pendingKindForKey(kvBotProfileImagePrefix + "abcdefghijklmnopqrstuvwxyz")
+	require.False(t, ok)
+	require.Empty(t, kind)
 }

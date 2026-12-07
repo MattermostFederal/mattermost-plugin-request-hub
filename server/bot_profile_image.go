@@ -5,6 +5,7 @@ import (
 	"encoding/base64"
 	"fmt"
 	"image"
+	"image/draw"
 	_ "image/jpeg"
 	"image/png"
 	"net/http"
@@ -15,12 +16,22 @@ import (
 )
 
 const (
-	kvBotRequestIconPrefix = "bot_request_icon_"
+	// kvBotProfileImagePrefix stores the full PNG/JPEG used for SetProfileImage.
+	// Must not share a HasPrefix with kvBotRequestPrefix ("bot_request_").
+	kvBotProfileImagePrefix = "bot_icon_req_"
+	// kvBotProfileThumbPrefix stores a small circular PNG for card ThumbURL.
+	kvBotProfileThumbPrefix = "bot_icon_thumb_"
+	// kvBotRequestIconPrefixLegacy is the pre-collision-fix key. Kept for
+	// load/delete of in-flight requests submitted before the rename.
+	kvBotRequestIconPrefixLegacy = "bot_request_icon_"
+
 	// maxBotProfileImageBytes caps decoded PNG/JPEG payloads. Client should
 	// resize before upload; this is a hard server guard.
 	maxBotProfileImageBytes = 512 << 10
 	// maxBotSubmitBodyBytes covers JSON with a base64 profile image.
 	maxBotSubmitBodyBytes = 900 << 10
+	// botProfileThumbEdge is the side length of the precomputed circular thumb.
+	botProfileThumbEdge = 256
 )
 
 // botProfileImageContentType is the sniffed image type after validation.
@@ -32,7 +43,15 @@ const (
 )
 
 func botProfileImageKVKey(requestID string) string {
-	return kvBotRequestIconPrefix + requestID
+	return kvBotProfileImagePrefix + requestID
+}
+
+func botProfileThumbKVKey(requestID string) string {
+	return kvBotProfileThumbPrefix + requestID
+}
+
+func botProfileImageLegacyKVKey(requestID string) string {
+	return kvBotRequestIconPrefixLegacy + requestID
 }
 
 // decodeBotProfileImageInput accepts a raw data URL or bare base64 payload,
@@ -56,8 +75,14 @@ func decodeBotProfileImageInput(raw string) ([]byte, botProfileImageContentType,
 	}
 	data, err := base64.StdEncoding.DecodeString(payload)
 	if err != nil {
-		// Some browsers emit URL-safe base64 in data URLs.
-		data, err = base64.RawStdEncoding.DecodeString(payload)
+		// Some browsers emit URL-safe or unpadded base64 in data URLs.
+		data, err = base64.RawURLEncoding.DecodeString(payload)
+		if err != nil {
+			data, err = base64.URLEncoding.DecodeString(payload)
+		}
+		if err != nil {
+			data, err = base64.RawStdEncoding.DecodeString(payload)
+		}
 		if err != nil {
 			return nil, "", errors.New("Profile image could not be read. Try another PNG or JPEG.")
 		}
@@ -115,9 +140,19 @@ func (p *Plugin) storeBotProfileImage(requestID string, data []byte) error {
 	if requestID == "" || len(data) == 0 {
 		return nil
 	}
+	thumb, err := circularBotProfilePNG(data, botProfileThumbEdge)
+	if err != nil {
+		return errors.Wrap(err, "failed to build bot profile thumb")
+	}
 	if appErr := p.API.KVSet(botProfileImageKVKey(requestID), data); appErr != nil {
 		return errors.Wrap(appErr, "failed to store bot profile image")
 	}
+	if appErr := p.API.KVSet(botProfileThumbKVKey(requestID), thumb); appErr != nil {
+		_ = p.API.KVDelete(botProfileImageKVKey(requestID))
+		return errors.Wrap(appErr, "failed to store bot profile thumb")
+	}
+	// Drop any legacy key left from an earlier attempt on this ID.
+	_ = p.API.KVDelete(botProfileImageLegacyKVKey(requestID))
 	return nil
 }
 
@@ -129,37 +164,80 @@ func (p *Plugin) loadBotProfileImage(requestID string) ([]byte, error) {
 	if appErr != nil {
 		return nil, errors.Wrap(appErr, "failed to load bot profile image")
 	}
-	return data, nil
+	if len(data) > 0 {
+		return data, nil
+	}
+	// In-flight requests submitted before the prefix rename.
+	legacy, legacyErr := p.API.KVGet(botProfileImageLegacyKVKey(requestID))
+	if legacyErr != nil {
+		return nil, errors.Wrap(legacyErr, "failed to load legacy bot profile image")
+	}
+	return legacy, nil
+}
+
+func (p *Plugin) loadBotProfileThumb(requestID string) ([]byte, error) {
+	if requestID == "" {
+		return nil, nil
+	}
+	data, appErr := p.API.KVGet(botProfileThumbKVKey(requestID))
+	if appErr != nil {
+		return nil, errors.Wrap(appErr, "failed to load bot profile thumb")
+	}
+	if len(data) > 0 {
+		return data, nil
+	}
+	// One-time migration: build and store a thumb from the full image.
+	full, err := p.loadBotProfileImage(requestID)
+	if err != nil || len(full) == 0 {
+		return full, err
+	}
+	thumb, circErr := circularBotProfilePNG(full, botProfileThumbEdge)
+	if circErr != nil {
+		return nil, circErr
+	}
+	if setErr := p.API.KVSet(botProfileThumbKVKey(requestID), thumb); setErr != nil {
+		p.API.LogWarn("failed to cache bot profile thumb", "request_id", requestID, "error", setErr.Error())
+	}
+	return thumb, nil
 }
 
 func (p *Plugin) deleteBotProfileImage(requestID string) {
 	if requestID == "" {
 		return
 	}
-	if appErr := p.API.KVDelete(botProfileImageKVKey(requestID)); appErr != nil {
-		p.API.LogWarn("failed to delete bot profile image", "request_id", requestID, "error", appErr.Error())
+	for _, key := range []string{
+		botProfileImageKVKey(requestID),
+		botProfileThumbKVKey(requestID),
+		botProfileImageLegacyKVKey(requestID),
+	} {
+		if appErr := p.API.KVDelete(key); appErr != nil {
+			p.API.LogWarn("failed to delete bot profile image key", "key", key, "request_id", requestID, "error", appErr.Error())
+		}
 	}
 }
 
 // applyBotProfileImage sets the bot avatar from the pending request icon, then
-// deletes the stored bytes. Failures are non-fatal (bot still works).
-func (p *Plugin) applyBotProfileImage(requestID, botUserID string) {
+// deletes the stored bytes. Returns an error when SetProfileImage fails so
+// callers can surface it in partialErrors.
+func (p *Plugin) applyBotProfileImage(requestID, botUserID string) error {
 	if requestID == "" || botUserID == "" {
-		return
+		return nil
 	}
 	// Always clear staged bytes once approval created the bot, even if load fails.
 	defer p.deleteBotProfileImage(requestID)
 	data, err := p.loadBotProfileImage(requestID)
 	if err != nil {
 		p.API.LogWarn("failed to load bot profile image for approve", "request_id", requestID, "error", err.Error())
-		return
+		return errors.Wrap(err, "could not load the requested bot profile image")
 	}
 	if len(data) == 0 {
-		return
+		return nil
 	}
 	if appErr := p.API.SetProfileImage(botUserID, data); appErr != nil {
 		p.API.LogWarn("failed to set requested bot profile image", "bot_user_id", botUserID, "error", appErr.Error())
+		return errors.Errorf("could not apply the bot profile image: %s", appErr.Error())
 	}
+	return nil
 }
 
 func (p *Plugin) botProfileImageURL(requestID string) string {
@@ -170,10 +248,10 @@ func (p *Plugin) botProfileImageURL(requestID string) string {
 	return fmt.Sprintf("%s/plugins/%s%s/%s", base, manifest.Id, routeBotRequestIcon, requestID)
 }
 
-// circularBotProfilePNG center-crops to a square and masks outside a circle to
-// transparent so approval-card ThumbURL matches Mattermost's circular avatars.
-// Stored bytes stay rectangular for SetProfileImage.
-func circularBotProfilePNG(data []byte) ([]byte, error) {
+// circularBotProfilePNG center-crops to a square, optionally downscales to
+// maxEdge, and masks outside a circle to transparent so approval-card ThumbURL
+// matches Mattermost's circular avatars.
+func circularBotProfilePNG(data []byte, maxEdge int) ([]byte, error) {
 	src, _, err := image.Decode(bytes.NewReader(data))
 	if err != nil {
 		return nil, errors.Wrap(err, "decode profile image")
@@ -186,19 +264,39 @@ func circularBotProfilePNG(data []byte) ([]byte, error) {
 	}
 	originX := bounds.Min.X + (width-side)/2
 	originY := bounds.Min.Y + (height-side)/2
-	out := image.NewRGBA(image.Rect(0, 0, side, side))
-	radius := float64(side) / 2
-	cx := float64(side-1) / 2
-	cy := float64(side-1) / 2
+	cropped := image.NewRGBA(image.Rect(0, 0, side, side))
+	draw.Draw(cropped, cropped.Bounds(), src, image.Pt(originX, originY), draw.Src)
+
+	outSide := side
+	if maxEdge > 0 && side > maxEdge {
+		outSide = maxEdge
+	}
+	squared := cropped
+	if outSide != side {
+		squared = image.NewRGBA(image.Rect(0, 0, outSide, outSide))
+		// Nearest-neighbor scale — fine for small card thumbs.
+		for y := range outSide {
+			for x := range outSide {
+				sx := x * side / outSide
+				sy := y * side / outSide
+				squared.Set(x, y, cropped.At(sx, sy))
+			}
+		}
+	}
+
+	out := image.NewRGBA(image.Rect(0, 0, outSide, outSide))
+	radius := float64(outSide) / 2
+	cx := float64(outSide-1) / 2
+	cy := float64(outSide-1) / 2
 	r2 := radius * radius
-	for y := range side {
-		for x := range side {
+	for y := range outSide {
+		for x := range outSide {
 			dx := float64(x) - cx
 			dy := float64(y) - cy
 			if dx*dx+dy*dy > r2 {
 				continue
 			}
-			out.Set(x, y, src.At(originX+x, originY+y))
+			out.Set(x, y, squared.At(x, y))
 		}
 	}
 	var buf bytes.Buffer
@@ -208,9 +306,12 @@ func circularBotProfilePNG(data []byte) ([]byte, error) {
 	return buf.Bytes(), nil
 }
 
-// handleBotRequestIcon serves the pending bot profile image for the requester
-// or an eligible two-step / System Admin approver (used by approval-card ThumbURL).
+// handleBotRequestIcon serves the pending bot profile thumb for the requester
+// or an eligible two-step / System Admin approver (approval-card ThumbURL).
 func (p *Plugin) handleBotRequestIcon(w http.ResponseWriter, r *http.Request) {
+	notFound := func() {
+		http.Error(w, "not found", http.StatusNotFound)
+	}
 	if r.Method != http.MethodGet {
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 		return
@@ -221,39 +322,40 @@ func (p *Plugin) handleBotRequestIcon(w http.ResponseWriter, r *http.Request) {
 	}
 	requestID := strings.TrimPrefix(r.URL.Path, routeBotRequestIcon+"/")
 	if !model.IsValidId(requestID) {
-		http.Error(w, "not found", http.StatusNotFound)
+		notFound()
 		return
 	}
 	req, _, err := p.loadBotRequest(requestID)
-	if err != nil || req == nil || !req.HasProfileImage {
-		http.Error(w, "not found", http.StatusNotFound)
+	if err != nil {
+		p.API.LogWarn("failed to load bot request for icon", "request_id", requestID, "error", err.Error())
+		notFound()
 		return
 	}
-	if !p.canViewBotProfileImage(userID, req) {
-		http.Error(w, "forbidden", http.StatusForbidden)
+	// Always 404 for missing/unauthorized so existence of request IDs is not leaked.
+	if req == nil || !req.HasProfileImage || !p.canViewBotProfileImage(userID, req) {
+		notFound()
 		return
 	}
-	data, loadErr := p.loadBotProfileImage(requestID)
-	if loadErr != nil || len(data) == 0 {
-		http.Error(w, "not found", http.StatusNotFound)
+	data, loadErr := p.loadBotProfileThumb(requestID)
+	if loadErr != nil {
+		p.API.LogWarn("failed to load bot profile thumb", "request_id", requestID, "error", loadErr.Error())
+		notFound()
+		return
+	}
+	if len(data) == 0 {
+		notFound()
 		return
 	}
 	if _, ok := sniffBotProfileImage(data); !ok {
-		http.Error(w, "not found", http.StatusNotFound)
-		return
-	}
-	circular, circErr := circularBotProfilePNG(data)
-	if circErr != nil || len(circular) == 0 {
-		p.API.LogWarn("failed to circularize bot profile image for card", "request_id", requestID, "error", fmt.Sprint(circErr))
-		http.Error(w, "not found", http.StatusNotFound)
+		notFound()
 		return
 	}
 	w.Header().Set("Content-Type", string(botProfileImagePNG))
 	w.Header().Set("Cache-Control", "private, max-age=60")
 	w.WriteHeader(http.StatusOK)
-	// circular is PNG bytes we just encoded; not HTML.
+	// data is PNG bytes validated on upload / rebuild; not HTML.
 	// #nosec G705 -- binary image response with fixed image/png Content-Type
-	_, _ = w.Write(circular)
+	_, _ = w.Write(data)
 }
 
 func (p *Plugin) canViewBotProfileImage(userID string, req *botRequest) bool {

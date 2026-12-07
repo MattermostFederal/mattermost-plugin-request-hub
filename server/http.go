@@ -1514,6 +1514,9 @@ func (p *Plugin) resolvedCard(post *model.Post, status string) *model.Post {
 		if att := extractFirstAttachment(post); att != nil {
 			kept := *att
 			kept.Actions = nil
+			// Staged icon bytes are deleted with the request; drop dead thumbs.
+			kept.ThumbURL = ""
+			kept.ImageURL = ""
 			model.ParseMessageAttachment(post, []*model.MessageAttachment{&kept})
 		}
 		return post
@@ -1537,6 +1540,8 @@ func (p *Plugin) archiveApprovalDetailsInThread(post *model.Post) error {
 	}
 	archived := *original
 	archived.Actions = nil
+	archived.ThumbURL = ""
+	archived.ImageURL = ""
 	if archived.Title == "" {
 		archived.Title = "Original request"
 	} else if !strings.HasPrefix(archived.Title, "Original request") {
