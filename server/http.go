@@ -1225,8 +1225,9 @@ func (p *Plugin) handleBotDialogSubmit(w http.ResponseWriter, r *http.Request) {
 		HomeTeamID:        submission.TeamId,
 		HomeChannelID:     submission.ChannelId,
 
-		ComplianceAccepted: submissionBool(submission.Submission, fieldBotCompliance),
-		ComplianceTextHash: submission.State,
+		ComplianceAccepted:      submissionBool(submission.Submission, fieldBotCompliance),
+		ComplianceTextHash:      submission.State,
+		ComplianceSectionHashes: botComplianceSectionHashMap(p.getConfiguration().effectiveBotComplianceSections()),
 	})
 	if err != nil {
 		writeJSON(w, model.SubmitDialogResponse{Error: err.Error()})
@@ -1981,25 +1982,26 @@ func (p *Plugin) handleSubmitBotWebapp(w http.ResponseWriter, r *http.Request) {
 	}
 
 	var payload struct {
-		Username                   string   `json:"username"`
-		DisplayName                string   `json:"display_name"`
-		BotOwner                   string   `json:"bot_owner"`
-		BackupOwner                string   `json:"backup_owner"`
-		Purpose                    string   `json:"purpose"`
-		HomeTeamID                 string   `json:"home_team_id"`
-		HomeChannelID              string   `json:"home_channel_id"`
-		JoinTeamIDs                []string `json:"join_team_ids"`
-		JoinChannelIDs             []string `json:"join_channel_ids"`
-		ProfileImage               string   `json:"profile_image"`
-		RequestToken               bool     `json:"request_token"`
-		IncomingWebhookChannelID   string   `json:"incoming_webhook_channel_id"`
-		IncomingWebhookDisplayName string   `json:"incoming_webhook_display_name"`
-		OutgoingWebhookChannelID   string   `json:"outgoing_webhook_channel_id"`
-		OutgoingWebhookDisplayName string   `json:"outgoing_webhook_display_name"`
-		OutgoingWebhookCallbackURL string   `json:"outgoing_webhook_callback_url"`
-		ComplianceAccepted         bool     `json:"compliance_accepted"`
-		ComplianceTextHash         string   `json:"compliance_text_hash"`
-		QuestionnaireID            string   `json:"questionnaire_id"`
+		Username                   string            `json:"username"`
+		DisplayName                string            `json:"display_name"`
+		BotOwner                   string            `json:"bot_owner"`
+		BackupOwner                string            `json:"backup_owner"`
+		Purpose                    string            `json:"purpose"`
+		HomeTeamID                 string            `json:"home_team_id"`
+		HomeChannelID              string            `json:"home_channel_id"`
+		JoinTeamIDs                []string          `json:"join_team_ids"`
+		JoinChannelIDs             []string          `json:"join_channel_ids"`
+		ProfileImage               string            `json:"profile_image"`
+		RequestToken               bool              `json:"request_token"`
+		IncomingWebhookChannelID   string            `json:"incoming_webhook_channel_id"`
+		IncomingWebhookDisplayName string            `json:"incoming_webhook_display_name"`
+		OutgoingWebhookChannelID   string            `json:"outgoing_webhook_channel_id"`
+		OutgoingWebhookDisplayName string            `json:"outgoing_webhook_display_name"`
+		OutgoingWebhookCallbackURL string            `json:"outgoing_webhook_callback_url"`
+		ComplianceAccepted         bool              `json:"compliance_accepted"`
+		ComplianceTextHash         string            `json:"compliance_text_hash"`
+		ComplianceSectionHashes    map[string]string `json:"compliance_section_hashes"`
+		QuestionnaireID            string            `json:"questionnaire_id"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&payload); err != nil {
 		http.Error(w, "invalid request body", http.StatusBadRequest)
@@ -2026,6 +2028,7 @@ func (p *Plugin) handleSubmitBotWebapp(w http.ResponseWriter, r *http.Request) {
 		QuestionnaireID:            payload.QuestionnaireID,
 		ComplianceAccepted:         payload.ComplianceAccepted,
 		ComplianceTextHash:         payload.ComplianceTextHash,
+		ComplianceSectionHashes:    payload.ComplianceSectionHashes,
 		Username:                   payload.Username,
 		DisplayName:                payload.DisplayName,
 		OwnerUserID:                payload.BotOwner,
