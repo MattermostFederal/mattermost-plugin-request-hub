@@ -194,7 +194,7 @@ func (p *Plugin) teamMemberApprovalAttachment(req *teamMemberRequest, requester 
 	fields := []*model.MessageAttachmentField{
 		{Title: "Requested by", Value: fmt.Sprintf("@%s", requester.Username), Short: true},
 		{Title: "Team", Value: escapeMarkdown(team.DisplayName), Short: true},
-		{Title: "Users to add", Value: p.mentionList(req.NomineeIDs), Short: false},
+		{Title: "Users to add", Value: p.mentionBulletList(req.NomineeIDs), Short: false},
 	}
 	if req.Reason != "" {
 		fields = append(fields, &model.MessageAttachmentField{Title: "Reason", Value: escapeMarkdown(req.Reason), Short: false})

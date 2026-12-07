@@ -443,6 +443,9 @@ func (p *Plugin) expireRequest(cards decisionCards, e expiredRequest) decisionRe
 	if res, ok := p.claimRecord(e.kvKey, e.raw, cards, "expired request"); !ok {
 		return res
 	}
+	if e.kind == pendingKindBot {
+		p.deleteBotProfileImage(e.requestID)
+	}
 	if e.transferAssetKey != "" {
 		p.releaseTransferTicket(e.kind, e.requesterID, e.requestID, e.transferAssetKey)
 	} else {

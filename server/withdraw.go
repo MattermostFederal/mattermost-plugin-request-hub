@@ -97,6 +97,9 @@ func (p *Plugin) decideWithdraw(actingUserID, requestID, clickedPostID string) d
 	if res, ok := p.claimRecord(pendingKinds[kind].kvPrefix+requestID, raw, cards, "withdrawn request"); !ok {
 		return res
 	}
+	if kind == pendingKindBot {
+		p.deleteBotProfileImage(requestID)
+	}
 	if assetKey := transferPendingAssetKey(rec); assetKey != "" {
 		p.releaseTransferTicket(kind, requesterID, requestID, assetKey)
 	} else {
