@@ -65,6 +65,8 @@ When a template has one of these fields, Request Hub fills it in from the bot fo
 
 Make each of these a text field.
 
+Prefilled values are written in the field's own font, which covers Western European (Latin-1) text only. Curly quotes and dashes become their plain versions, accented letters outside Latin-1 lose the accent, and any other character (an emoji, Cyrillic or Chinese text) shows as `?`. The request itself keeps the values exactly as typed.
+
 **Always keep `bot_username`.** Without it Request Hub can't refuse a questionnaire filled in for a different bot.
 
 ## Known question names

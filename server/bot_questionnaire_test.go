@@ -323,6 +323,39 @@ func TestFillQuestionnaire_PrefillsAndLocks(t *testing.T) {
 	require.True(t, lockedFields(t, pdf)[qfBotUsername])
 }
 
+func TestFillQuestionnaire_TextBeyondLatin1(t *testing.T) {
+	require.Equal(t, `Pat's "bot" - builds...`, pdfFieldText("Pat’s “bot” — builds…"))
+	require.Equal(t, "José Müller", pdfFieldText("José Müller"), "Latin-1 is kept as is")
+	require.Equal(t, "?ukasz", pdfFieldText("Łukasz"), "a letter with no Latin-1 base becomes ?")
+	require.Equal(t, "Seyma", pdfFieldText("Şeyma"), "accents come off letters beyond Latin-1")
+	require.Equal(t, "Ops ?", pdfFieldText("Ops 🚀"))
+
+	// A curly quote, dash, emoji or non-Latin script in any prefilled value
+	// used to fail the whole download.
+	for _, tmpl := range []*questionnaireTemplate{builtinTemplate(t), mustInspect(t, "custom_template.pdf")} {
+		pdf, err := fillQuestionnaire(tmpl, map[string]string{
+			qfBotUsername: "svcbot", qfPurpose: "Posts the team’s builds — Привет",
+			qfOwner: "Rae 🚀", qfHomeTeam: "Ops – East",
+		})
+		require.NoError(t, err)
+		f, err := readPDFForm(pdf)
+		require.NoError(t, err)
+		require.Equal(t, "svcbot", f.Values[qfBotUsername])
+	}
+	pdf, err := fillQuestionnaire(builtinTemplate(t), map[string]string{qfPurpose: "Posts the team’s builds — fast"})
+	require.NoError(t, err)
+	f, err := readPDFForm(pdf)
+	require.NoError(t, err)
+	require.Equal(t, "Posts the team's builds - fast", f.Values[qfPurpose])
+}
+
+func mustInspect(t *testing.T, fixture string) *questionnaireTemplate {
+	t.Helper()
+	tmpl, _, err := inspectTemplate(questionnaireFixture(t, fixture))
+	require.NoError(t, err)
+	return tmpl
+}
+
 func sampleAnswers() *questionnaireAnswers {
 	return &questionnaireAnswers{Template: "Acme Intake", PDFSHA256: strings.Repeat("a", 64), TemplateSHA256: strings.Repeat("b", 64), Answers: []questionnaireAnswer{
 		{Field: "backup_owner", Label: "Backup owner", Value: "@all"},

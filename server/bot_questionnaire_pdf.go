@@ -19,6 +19,7 @@ import (
 	"github.com/pdfcpu/pdfcpu/pkg/pdfcpu/form"
 	pdfmodel "github.com/pdfcpu/pdfcpu/pkg/pdfcpu/model"
 	"github.com/pkg/errors"
+	"golang.org/x/text/unicode/norm"
 )
 
 const (
@@ -293,6 +294,11 @@ func fillQuestionnaire(tmpl *questionnaireTemplate, values map[string]string) ([
 		return nil, errors.Wrap(err, "failed to read the questionnaire template")
 	}
 	f := &fg.Forms[0]
+	safe := make(map[string]string, len(values))
+	for k, v := range values {
+		safe[k] = pdfFieldText(v)
+	}
+	values = safe
 	lock := func(name string) bool {
 		return values[name] != "" && slices.Contains(questionnairePrefillFields, name)
 	}
@@ -322,6 +328,42 @@ func fillQuestionnaire(tmpl *questionnaireTemplate, values map[string]string) ([
 		}
 		return out.Bytes(), nil
 	})
+}
+
+// pdfFieldTypography maps common punctuation outside Latin-1 to ASCII.
+var pdfFieldTypography = strings.NewReplacer(
+	"\u2018", "'", "\u2019", "'", "\u201a", "'", "\u201b", "'",
+	"\u201c", `"`, "\u201d", `"`, "\u201e", `"`, "\u201f", `"`,
+	"\u2013", "-", "\u2014", "-", "\u2212", "-",
+	"\u2026", "...", "\u2022", "*", "\u00a0", " ",
+)
+
+// pdfFieldText folds a prefill value into Latin-1, the most a form's own
+// font can draw. pdfcpu draws anything beyond Latin-1 with a Unicode font
+// it must load from disk, which the plugin doesn't ship, so a single curly
+// quote, dash or emoji in a name or purpose would fail the whole download.
+// Typographic punctuation becomes its ASCII look-alike, accented letters
+// lose their accents, and anything left becomes "?".
+func pdfFieldText(s string) string {
+	s = pdfFieldTypography.Replace(s)
+	if !slices.ContainsFunc([]rune(s), func(r rune) bool { return r > unicode.MaxLatin1 }) {
+		return s
+	}
+	var b strings.Builder
+	for _, r := range s {
+		if r <= unicode.MaxLatin1 {
+			b.WriteRune(r)
+			continue
+		}
+		// Decomposing splits a letter from its accents: keep the base letter
+		// when it is Latin-1.
+		if d := []rune(norm.NFD.String(string(r))); d[0] <= unicode.MaxLatin1 && d[0] != r {
+			b.WriteRune(d[0])
+			continue
+		}
+		b.WriteByte('?')
+	}
+	return b.String()
 }
 
 // questionnaireDownloadName is the downloaded file's name.
