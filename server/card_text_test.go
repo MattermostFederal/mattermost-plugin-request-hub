@@ -108,9 +108,25 @@ func TestBotCard_ShowsTextAsTyped(t *testing.T) {
 		OutgoingWebhookCallbackURL: "https://e.example/[x](y)",
 	}, cardRequester())
 
-	text := cardText(att)
-	requireShownAsTyped(t, text)
-	require.Contains(t, text, "**Webhook owner:** @svcbot (bot owned by @reqer)")
+	// Valid https callbacks stay clickable; user-typed fields must stay escaped.
+	for _, f := range att.Fields {
+		v, _ := f.Value.(string)
+		switch f.Title {
+		case "Outgoing webhook", "Architecture link", "Integration endpoint":
+			require.NotContains(t, v, "@channel")
+			continue
+		}
+		requireShownAsTyped(t, f.Title+"\n"+v)
+	}
+	requireShownAsTyped(t, att.Title+"\n"+att.Text)
+	var owner string
+	for _, f := range att.Fields {
+		if f.Title == "Webhook owner" {
+			owner, _ = f.Value.(string)
+		}
+	}
+	require.Contains(t, owner, "@svcbot")
+	require.Contains(t, owner, "@reqer")
 }
 
 func TestWebhookCard_ShowsTextAsTyped(t *testing.T) {

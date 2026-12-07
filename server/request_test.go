@@ -1320,9 +1320,8 @@ func TestApprovalAttachment_PrivateWithMembersAndUnknownTeam(t *testing.T) {
 	}
 	require.Equal(t, "Private", fields["Visibility"])
 	require.Equal(t, "team1", fields["Team"]) // falls back to the raw ID
-	// Member lists sit in the collapsible Text, not the fields.
-	require.Contains(t, att.Text, "**Members to add:** @mem")
-	require.Contains(t, att.Text, "**Channel Admins to add:** @adm")
+	require.Equal(t, "• @mem", fields["Members to add"])
+	require.Equal(t, "• @adm", fields["Channel Admins to add"])
 }
 
 func TestLoadRequest_Errors(t *testing.T) {

@@ -85,8 +85,13 @@ func TestHandleBotAction_UserGroupDualRoleFillsOnlySecurity(t *testing.T) {
 
 	// No other card copies to redraw.
 	api.On("KVGet", kvApprovalCardsPrefix+"bot-req-1").Return(nil, nil)
-	// repaintedApprovalPost + stepStatusLine GetUser for dual
+	// repaintedApprovalPost + stepStatusLine GetUser for dual; also used to
+	// post the @channel system-step ping under the approval card.
 	api.On("GetPost", "post1").Return(&model.Post{Id: "post1", ChannelId: "bot-ch"}, nil)
+	api.On("CreatePost", mock.MatchedBy(func(post *model.Post) bool {
+		return post.ChannelId == "bot-ch" && post.RootId == "post1" &&
+			strings.Contains(post.Message, "security approved")
+	})).Return(&model.Post{Id: "sys-ping"}, nil).Once()
 
 	r := httptest.NewRequest(http.MethodPost, routeApproveBot, strings.NewReader(actionBody(t, "bot-req-1")))
 	r.Header.Set(headerUserID, "dual")

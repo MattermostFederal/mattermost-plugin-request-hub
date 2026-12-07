@@ -269,11 +269,15 @@ func (p *Plugin) postBotTransferApprovalRequest(req *botTransferRequest, request
 }
 
 func (p *Plugin) botTransferApprovalHeader(exercise bool) string {
-	return cardMention(exercise) + "a bot transfer/retire request needs review (requires a security approval and a system approval)."
+	return p.twoStepApprovalLead(exercise, true) + "a bot transfer/retire request needs review (requires a security approval and a system approval)."
 }
 
-func botTransferRetryHeader(exercise bool) string {
-	return cardMention(exercise) + "a bot transfer/retire request needs review (a previous approval attempt failed)."
+func (p *Plugin) botTransferProgressHeader(exercise bool) string {
+	return p.twoStepApprovalLead(exercise, false) + "a bot transfer/retire request needs review (requires a security approval and a system approval)."
+}
+
+func (p *Plugin) botTransferRetryHeader(exercise bool) string {
+	return p.twoStepApprovalLead(exercise, false) + "a bot transfer/retire request needs review (a previous approval attempt failed)."
 }
 
 func (p *Plugin) botTransferApprovalAttachment(req *botTransferRequest, requester *model.User) *model.MessageAttachment {
@@ -464,7 +468,7 @@ func (p *Plugin) decideBotTransferRequest(actingUserID, requestID, clickedPostID
 
 	step, fill, reason := planApproval(req.twoStepState, canSec, canSys, actingUser.Id, req.RequesterID)
 	if !fill {
-		return twoStepBlocked(cards, actingUser.Username, reason, p.botTransferApprovalHeader(req.Exercise), func(title, notice string) *model.MessageAttachment {
+		return twoStepBlocked(cards, actingUser.Username, reason, p.botTransferProgressHeader(req.Exercise), func(title, notice string) *model.MessageAttachment {
 			cardRequester := requester
 			if cardRequester == nil {
 				cardRequester = &model.User{Username: requesterUsername(nil, req.RequesterID)}
@@ -485,7 +489,7 @@ func (p *Plugin) decideBotTransferRequest(actingUserID, requestID, clickedPostID
 			RequesterID: req.RequesterID, DMRootPostID: req.DMRootPostID, DMChannelID: req.DMChannelID,
 			Title: "Bot " + transferActionLabel(req.Action) + " Request Update",
 			Text:  fmt.Sprintf("Your request to %s bot **@%s** received the %s approval; awaiting the other approval.", verb, req.BotUsername, step),
-		}, p.botTransferApprovalHeader(req.Exercise), func() *model.MessageAttachment {
+		}, p.botTransferProgressHeader(req.Exercise), func() *model.MessageAttachment {
 			return p.botTransferApprovalAttachment(&newReq, requesterOrPlaceholder(requester, req.RequesterID))
 		})
 	}
@@ -949,7 +953,7 @@ func (p *Plugin) restoreBotTransferAfterFailure(req *botTransferRequest, actingU
 	}
 	p.approveFailed(cards, fmt.Sprintf("final approval to %s bot @%s could not be carried out", verb, req.BotUsername), cause)
 	result := p.repaintCards(cards, key, notice(cards.clickedPostID != ""),
-		botTransferRetryHeader(req.Exercise),
+		p.botTransferRetryHeader(req.Exercise),
 		p.botTransferApprovalAttachmentWithTitledNotice(req, requesterOrPlaceholder(requester, req.RequesterID), "⚠️ Action needed", notice(true)))
 	result.audited = true
 	return result
