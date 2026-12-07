@@ -126,6 +126,11 @@ const chipStyle: React.CSSProperties = {
     fontSize: 13,
 };
 
+// A change this soon after a navigation key came from that key, not a pick.
+const SELECT_NAV_KEY_MS = 300;
+
+const isSelectNavKey = (key: string) => key.length === 1 || ['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Home', 'End', 'PageUp', 'PageDown'].includes(key);
+
 const ChipMultiSelect = ({
     id,
     label,
@@ -138,7 +143,7 @@ const ChipMultiSelect = ({
     help,
 }: ChipMultiSelectProps) => {
     const selectRef = useRef<HTMLSelectElement>(null);
-    const commitRef = useRef(false);
+    const navKeyAt = useRef(0);
     const byId = new Map(options.map((o) => [o.id, o]));
     const available = options.filter((o) => !selectedIds.includes(o.id));
     return (
@@ -191,25 +196,21 @@ const ChipMultiSelect = ({
                 className='form-control'
                 value=''
                 disabled={disabled || loading || available.length === 0}
-                onPointerDown={() => {
-                    commitRef.current = true;
-                }}
                 onKeyDown={(e) => {
-                    if (e.key === 'Enter') {
-                        commitRef.current = true;
-                    }
+                    // Windows browsers change a closed <select> on arrow keys
+                    // and type-ahead. Remember when such a key was pressed so
+                    // the change it causes is not taken as a pick. Enter (or a
+                    // click) in an open list is a real pick.
+                    navKeyAt.current = isSelectNavKey(e.key) ? Date.now() : 0;
                 }}
                 onChange={(e) => {
                     const next = e.target.value;
                     e.target.value = '';
-
-                    // Windows Chrome/Edge/Firefox fire change on arrow keys while
-                    // the closed <select> has focus; only commit pointer/Enter picks.
-                    if (!next || !commitRef.current) {
-                        commitRef.current = false;
+                    const fromNavKey = Date.now() - navKeyAt.current < SELECT_NAV_KEY_MS;
+                    navKeyAt.current = 0;
+                    if (!next || fromNavKey) {
                         return;
                     }
-                    commitRef.current = false;
                     onChange(selectedIds.includes(next) ? selectedIds : [...selectedIds, next]);
                 }}
             >
@@ -777,32 +778,47 @@ export const RequestBotModal = () => {
                         <div style={fieldStyle}>
                             <label htmlFor='bot-profile-image'>{'Profile image (optional)'}</label>
                             <div style={{display: 'flex', alignItems: 'center', gap: 12}}>
-                                {profilePreview ? (
-                                    <img
-                                        src={profilePreview}
-                                        alt='Bot profile preview'
-                                        width={64}
-                                        height={64}
-                                        style={{borderRadius: '50%', objectFit: 'cover', border: '1px solid var(--center-channel-color-16, rgba(61,60,64,0.16))'}}
-                                    />
-                                ) : (
-                                    <div
-                                        aria-hidden={true}
-                                        style={{
-                                            width: 64,
-                                            height: 64,
-                                            borderRadius: '50%',
-                                            background: 'var(--center-channel-color-08, rgba(61,60,64,0.08))',
-                                            border: '1px dashed var(--center-channel-color-24, rgba(61,60,64,0.24))',
-                                        }}
-                                    />
-                                )}
+                                <button
+                                    type='button'
+                                    data-testid='bot-profile-image-pick'
+                                    aria-label={profilePreview ? 'Change profile image' : 'Choose a profile image'}
+                                    title={profilePreview ? 'Change image' : 'Choose an image'}
+                                    disabled={submitting || profileBusy}
+                                    onClick={() => profileInputRef.current?.click()}
+                                    style={{
+                                        width: 64,
+                                        height: 64,
+                                        flex: '0 0 64px',
+                                        padding: 0,
+                                        borderRadius: '50%',
+                                        overflow: 'hidden',
+                                        cursor: submitting || profileBusy ? 'default' : 'pointer',
+                                        background: 'var(--center-channel-color-08, rgba(61,60,64,0.08))',
+                                        border: profilePreview ? '1px solid var(--center-channel-color-16, rgba(61,60,64,0.16))' : '1px dashed var(--center-channel-color-32, rgba(61,60,64,0.32))',
+                                        display: 'flex',
+                                        alignItems: 'center',
+                                        justifyContent: 'center',
+                                        fontSize: 24,
+                                        color: 'var(--center-channel-color-56, rgba(61,60,64,0.56))',
+                                    }}
+                                >
+                                    {profilePreview ? (
+                                        <img
+                                            src={profilePreview}
+                                            alt='Bot profile preview'
+                                            width={64}
+                                            height={64}
+                                            style={{objectFit: 'cover'}}
+                                        />
+                                    ) : '+'}
+                                </button>
                                 <div style={{flex: 1}}>
                                     <input
                                         ref={profileInputRef}
                                         id='bot-profile-image'
                                         type='file'
                                         accept='image/png,image/jpeg'
+                                        style={{display: 'none'}}
                                         disabled={submitting || profileBusy}
                                         onChange={async (e) => {
                                             const file = e.target.files?.[0];
@@ -836,11 +852,18 @@ export const RequestBotModal = () => {
                                             }
                                         }}
                                     />
+                                    <button
+                                        type='button'
+                                        className='btn btn-link'
+                                        style={{paddingLeft: 0}}
+                                        disabled={submitting || profileBusy}
+                                        onClick={() => profileInputRef.current?.click()}
+                                    >{profilePreview ? 'Change image' : 'Upload image'}</button>
                                     {profilePreview ? (
                                         <button
                                             type='button'
                                             className='btn btn-link'
-                                            style={{paddingLeft: 0, marginTop: 4}}
+                                            style={{marginLeft: 8}}
                                             disabled={submitting || profileBusy}
                                             onClick={() => {
                                                 setProfileImage('');

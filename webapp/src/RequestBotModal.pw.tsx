@@ -48,12 +48,8 @@ async function pickBackupOwner(page: import('@playwright/test').Page) {
     await page.getByText('@pat').click();
 }
 
-// ChipMultiSelect only commits after pointerdown/Enter so Windows browsers do
-// not add options on arrow-key change. Playwright selectOption must arm that.
 async function selectChipOption(page: import('@playwright/test').Page, label: string, value: string) {
-    const select = page.getByLabel(label);
-    await select.dispatchEvent('pointerdown');
-    await select.selectOption(value);
+    await page.getByLabel(label).selectOption(value);
 }
 
 async function pickTeamAndChannel(page: import('@playwright/test').Page, teamId = 'team1', channelId = 'chan1') {
@@ -90,8 +86,24 @@ test.describe('RequestBotModal', () => {
 
     test('shows optional profile image upload', async ({mount, page}) => {
         await mount(<StoreHarness pluginState={open}><RequestBotModal/></StoreHarness>);
-        await expect(page.getByLabel('Profile image (optional)')).toBeVisible();
+        await expect(page.getByRole('button', {name: 'Choose a profile image'})).toBeVisible();
+        await expect(page.getByRole('button', {name: 'Upload image'})).toBeVisible();
         await expect(page.getByText('PNG or JPEG, resized to fit under 512 KB')).toBeVisible();
+
+        // Clicking the circle opens the file picker.
+        const chooser = page.waitForEvent('filechooser');
+        await page.getByTestId('bot-profile-image-pick').click();
+        const picker = await chooser;
+        expect(picker.isMultiple()).toBe(false);
+
+        // A picked image shows in the circle and can be changed or removed.
+        const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8DwHwAFBQIAX8jx0gAAAABJRU5ErkJggg==', 'base64');
+        await picker.setFiles({name: 'bot.png', mimeType: 'image/png', buffer: png});
+        await expect(page.getByAltText('Bot profile preview')).toBeVisible();
+        await expect(page.getByRole('button', {name: 'Change image'})).toBeVisible();
+        await page.getByRole('button', {name: 'Remove image'}).click();
+        await expect(page.getByAltText('Bot profile preview')).toHaveCount(0);
+        await expect(page.getByRole('button', {name: 'Choose a profile image'})).toBeVisible();
     });
 
     test('requires a backup owner, searched among people on the home team', async ({mount, page}) => {
@@ -146,6 +158,37 @@ test.describe('RequestBotModal', () => {
         await page.keyboard.press('Enter');
         await expect(page.getByText('Sent for approval.')).toBeVisible();
         expect(body).toMatchObject({compliance_accepted: true, compliance_text_hash: 'abc'});
+    });
+
+    test('several channels can be picked, and arrow keys on the closed picker add none', async ({mount, page}) => {
+        let sent: Record<string, unknown> = {};
+        await page.route(`${API}/submit_bot_request`, async (route) => {
+            sent = route.request().postDataJSON();
+            await route.fulfill({contentType: 'application/json', body: JSON.stringify({message: 'Sent for approval.'})});
+        });
+        await mount(<StoreHarness pluginState={open}><RequestBotModal/></StoreHarness>);
+        await fillRequired(page);
+        await selectChipOption(page, 'Channels', 'chan2');
+        await expect(page.getByRole('button', {name: /^Remove ~town-square/})).toBeVisible();
+        await expect(page.getByRole('button', {name: /^Remove ~ops/})).toBeVisible();
+
+        // A second team adds its channels; pick one of those too.
+        await selectChipOption(page, 'Teams', 'team2');
+        await expect(page.getByRole('option', {name: /alerts/})).toHaveCount(1);
+        const channels = page.getByLabel('Channels');
+        await channels.focus();
+        await channels.press('ArrowDown');
+        await channels.evaluate((el: HTMLSelectElement) => {
+            el.value = 'chan9';
+            el.dispatchEvent(new Event('change', {bubbles: true}));
+        });
+        await expect(page.getByRole('button', {name: /^Remove ~alerts/})).toHaveCount(0);
+        await selectChipOption(page, 'Channels', 'chan9');
+        await expect(page.getByRole('button', {name: /^Remove ~alerts/})).toBeVisible();
+
+        await page.getByRole('button', {name: 'Submit request'}).click();
+        await expect(page.getByText('Sent for approval.')).toBeVisible();
+        expect(sent).toMatchObject({home_team_id: 'team1', home_channel_id: 'chan1', join_team_ids: ['team2'], join_channel_ids: ['chan2', 'chan9']});
     });
 
     test('cascading team/channel dropdowns and submit payload', async ({mount, page}) => {
