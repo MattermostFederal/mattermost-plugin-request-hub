@@ -39,8 +39,7 @@ var isApprovalCardsKey = mock.MatchedBy(func(key string) bool { return strings.H
 // isBotRequestIconKey matches staged bot profile-image / thumb / legacy KV keys.
 var isBotRequestIconKey = mock.MatchedBy(func(key string) bool {
 	return strings.HasPrefix(key, kvBotProfileImagePrefix) ||
-		strings.HasPrefix(key, kvBotProfileThumbPrefix) ||
-		strings.HasPrefix(key, kvBotRequestIconPrefixLegacy)
+		strings.HasPrefix(key, kvBotProfileThumbPrefix)
 })
 
 // stubApprovalPosts lets production code record approval cards freely:

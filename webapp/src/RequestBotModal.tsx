@@ -18,6 +18,9 @@ import {
 const MAX_BOT_PROFILE_BYTES = 512 * 1024;
 const MAX_BOT_PROFILE_EDGE = 512;
 
+/** Reject giant originals before FileReader/decode freezes the tab. Canvas still shrinks typical phone photos. */
+const MAX_BOT_PROFILE_FILE_BYTES = 20 * 1024 * 1024;
+
 /** Matches server maxBotJoinTeams / maxBotJoinChannels (extras beyond home). */
 const MAX_BOT_JOIN_TEAMS = 20;
 const MAX_BOT_JOIN_CHANNELS = 20;
@@ -244,9 +247,8 @@ export const readBotProfileImage = (file: File): Promise<string> => {
             reject(new Error('Profile image must be a PNG or JPEG file.'));
             return;
         }
-        if (file.size > MAX_BOT_PROFILE_BYTES * 4) {
-            // Raw file can be larger than the decoded cap before resize; reject obvious giants early.
-            reject(new Error(`Profile image file is too large (max about ${MAX_BOT_PROFILE_BYTES / 1024} KB after resize).`));
+        if (file.size > MAX_BOT_PROFILE_FILE_BYTES) {
+            reject(new Error(`Profile image file is too large (max ${MAX_BOT_PROFILE_FILE_BYTES / (1024 * 1024)} MB before resize).`));
             return;
         }
         const reader = new FileReader();

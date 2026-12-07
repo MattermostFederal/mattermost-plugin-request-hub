@@ -21,9 +21,6 @@ const (
 	kvBotProfileImagePrefix = "bot_icon_req_"
 	// kvBotProfileThumbPrefix stores a small circular PNG for card ThumbURL.
 	kvBotProfileThumbPrefix = "bot_icon_thumb_"
-	// kvBotRequestIconPrefixLegacy is the pre-collision-fix key. Kept for
-	// load/delete of in-flight requests submitted before the rename.
-	kvBotRequestIconPrefixLegacy = "bot_request_icon_"
 
 	// maxBotProfileImageBytes caps decoded PNG/JPEG payloads. Client should
 	// resize before upload; this is a hard server guard.
@@ -48,10 +45,6 @@ func botProfileImageKVKey(requestID string) string {
 
 func botProfileThumbKVKey(requestID string) string {
 	return kvBotProfileThumbPrefix + requestID
-}
-
-func botProfileImageLegacyKVKey(requestID string) string {
-	return kvBotRequestIconPrefixLegacy + requestID
 }
 
 // decodeBotProfileImageInput accepts a raw data URL or bare base64 payload,
@@ -151,8 +144,6 @@ func (p *Plugin) storeBotProfileImage(requestID string, data []byte) error {
 		_ = p.API.KVDelete(botProfileImageKVKey(requestID))
 		return errors.Wrap(appErr, "failed to store bot profile thumb")
 	}
-	// Drop any legacy key left from an earlier attempt on this ID.
-	_ = p.API.KVDelete(botProfileImageLegacyKVKey(requestID))
 	return nil
 }
 
@@ -164,15 +155,7 @@ func (p *Plugin) loadBotProfileImage(requestID string) ([]byte, error) {
 	if appErr != nil {
 		return nil, errors.Wrap(appErr, "failed to load bot profile image")
 	}
-	if len(data) > 0 {
-		return data, nil
-	}
-	// In-flight requests submitted before the prefix rename.
-	legacy, legacyErr := p.API.KVGet(botProfileImageLegacyKVKey(requestID))
-	if legacyErr != nil {
-		return nil, errors.Wrap(legacyErr, "failed to load legacy bot profile image")
-	}
-	return legacy, nil
+	return data, nil
 }
 
 func (p *Plugin) loadBotProfileThumb(requestID string) ([]byte, error) {
@@ -208,7 +191,6 @@ func (p *Plugin) deleteBotProfileImage(requestID string) {
 	for _, key := range []string{
 		botProfileImageKVKey(requestID),
 		botProfileThumbKVKey(requestID),
-		botProfileImageLegacyKVKey(requestID),
 	} {
 		if appErr := p.API.KVDelete(key); appErr != nil {
 			p.API.LogWarn("failed to delete bot profile image key", "key", key, "request_id", requestID, "error", appErr.Error())

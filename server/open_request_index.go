@@ -57,14 +57,14 @@ func (p *Plugin) scanAllRequestKeys() ([]string, error) {
 
 func isStagedBotProfileImageKey(key string) bool {
 	return strings.HasPrefix(key, kvBotProfileImagePrefix) ||
-		strings.HasPrefix(key, kvBotProfileThumbPrefix) ||
-		strings.HasPrefix(key, kvBotRequestIconPrefixLegacy)
+		strings.HasPrefix(key, kvBotProfileThumbPrefix)
 }
 
 func (p *Plugin) deleteOrphanBotProfileImageKeys(requestKeys, iconKeys []string) {
 	if len(iconKeys) == 0 {
 		return
 	}
+	// Fast path: IDs seen as bot_request_* in this same scan are live.
 	live := map[string]struct{}{}
 	for _, key := range requestKeys {
 		if id, ok := strings.CutPrefix(key, kvBotRequestPrefix); ok {
@@ -74,7 +74,7 @@ func (p *Plugin) deleteOrphanBotProfileImageKeys(requestKeys, iconKeys []string)
 	seen := map[string]struct{}{}
 	for _, key := range iconKeys {
 		var requestID string
-		for _, prefix := range []string{kvBotProfileImagePrefix, kvBotProfileThumbPrefix, kvBotRequestIconPrefixLegacy} {
+		for _, prefix := range []string{kvBotProfileImagePrefix, kvBotProfileThumbPrefix} {
 			if id, ok := strings.CutPrefix(key, prefix); ok {
 				requestID = id
 				break
@@ -90,6 +90,17 @@ func (p *Plugin) deleteOrphanBotProfileImageKeys(requestKeys, iconKeys []string)
 			continue
 		}
 		seen[requestID] = struct{}{}
+		// Confirm with KVGet: paging can skip a live request key, and claimRecord
+		// deletes bot_request_<id> before bot create may rewrite it.
+		raw, getErr := p.API.KVGet(kvBotRequestPrefix + requestID)
+		if getErr != nil {
+			p.API.LogWarn("orphan bot icon sweep: request lookup failed",
+				"request_id", requestID, "error", getErr.Error())
+			continue
+		}
+		if raw != nil {
+			continue
+		}
 		p.deleteBotProfileImage(requestID)
 	}
 }

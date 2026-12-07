@@ -58,7 +58,7 @@ type botRequest struct {
 	// team or a JoinTeamIDs team.
 	JoinChannelIDs []string `json:"join_channel_ids,omitempty"`
 	// HasProfileImage is true when bytes were stored under
-	// bot_request_icon_<id> for this pending request.
+	// bot_icon_req_<id> / bot_icon_thumb_<id> for this pending request.
 	HasProfileImage bool `json:"has_profile_image,omitempty"`
 
 	// Optional extras — requested alongside the bot account in the same ticket.

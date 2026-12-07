@@ -236,7 +236,6 @@ func TestApplyBotProfileImage(t *testing.T) {
 	api.On("SetProfileImage", "bot-user", pngBytes).Return(nil)
 	api.On("KVDelete", botProfileImageKVKey(reqID)).Return(nil)
 	api.On("KVDelete", botProfileThumbKVKey(reqID)).Return(nil)
-	api.On("KVDelete", botProfileImageLegacyKVKey(reqID)).Return(nil)
 
 	require.NoError(t, p.applyBotProfileImage(reqID, "bot-user"))
 }
