@@ -11,7 +11,7 @@
   "devDependencies": {
     "@mattermost/client": "11.9.0",
     "@mattermost/types": "11.9.0",
-    "@playwright/test": "1.65.1",
+    "@playwright/test": "1.65.2",
     "@testcontainers/postgresql": "12.2.2",
     "@types/node": "26.6.11",
     "testcontainers": "12.2.2",
