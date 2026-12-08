@@ -64,7 +64,7 @@ test.describe('submit', () => {
         expect(card.message).toMatch(/ — a Channel Admin request needs your review\.$/);
         expect(card.message).toContain(`@${ADMIN}`);
         expect(card.message).toContain('@tadmin');
-        expect((card.props.attachments as Array<{text: string}>)[0].text).toBe(`**Proposed Channel Admins:** @${requester.username}`);
+        expect((card.props.attachments as Array<{fields: Array<{title: string; value: string}>}>)[0].fields.find((f) => f.title === 'Proposed Channel Admins')?.value).toBe(`• @${requester.username}`);
         expect(cardActions(card)).toEqual(['approve', 'deny']);
         expect(await hub.kv(`admin_request_${requestId}`)).toMatchObject({requester_id: requester.id, channel_id: channel.id, nominee_ids: [requester.id]});
         expect(await pendingIds(hub, 'admin', requester.id)).toEqual([requestId]);

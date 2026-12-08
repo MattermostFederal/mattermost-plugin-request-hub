@@ -22,7 +22,9 @@ func stubRelayLookups(api *plugintest.API) {
 		return strings.HasPrefix(key, kvApprovalPostPrefix) || strings.HasPrefix(key, kvDMRootPrefix)
 	}), mock.Anything).Return(nil).Maybe()
 	api.On("KVDelete", mock.MatchedBy(func(key string) bool {
-		return strings.HasPrefix(key, kvApprovalCardsPrefix)
+		return strings.HasPrefix(key, kvApprovalCardsPrefix) ||
+			strings.HasPrefix(key, kvBotProfileImagePrefix) ||
+			strings.HasPrefix(key, kvBotProfileThumbPrefix)
 	})).Return(nil).Maybe()
 }
 
@@ -145,13 +147,13 @@ func TestTwoStepActionHandlers_RequesterApproveIsShownOnCard(t *testing.T) {
 		{
 			name: "bot", handler: botActionHandler, kvPrefix: kvBotRequestPrefix,
 			record: &botRequest{ID: "r1", RequesterID: "admin1", Username: "svcbot", ApprovalPostID: "post1"},
-			header: (&Plugin{}).botApprovalHeader(false),
+			header: (&Plugin{}).botProgressHeader(false),
 			stub:   func(*plugintest.API) {},
 		},
 		{
 			name: "webhook", handler: webhookActionHandler, kvPrefix: kvWebhookRequestPrefix,
 			record: &webhookRequest{ID: "r1", RequesterID: "admin1", WebhookType: webhookTypeIncoming, ChannelID: "ch1", ApprovalPostID: "post1"},
-			header: (&Plugin{}).webhookApprovalHeader(false),
+			header: (&Plugin{}).webhookProgressHeader(false),
 			stub: func(api *plugintest.API) {
 				// The target channel is gone; the card still renders.
 				api.On("GetChannel", "ch1").Return(nil, testAppErr("gone"))
@@ -311,8 +313,8 @@ func TestTwoStepActionHandlers_PartialApprovalRecordsStepAndRepaintsCard(t *test
 		record   any
 		header   string
 	}{
-		{"bot", botActionHandler, kvBotRequestPrefix, pendingBotRequest(twoStepState{}), (&Plugin{}).botApprovalHeader(false)},
-		{"webhook", webhookActionHandler, kvWebhookRequestPrefix, pendingWebhookRequest(twoStepState{}), (&Plugin{}).webhookApprovalHeader(false)},
+		{"bot", botActionHandler, kvBotRequestPrefix, pendingBotRequest(twoStepState{}), (&Plugin{}).botProgressHeader(false)},
+		{"webhook", webhookActionHandler, kvWebhookRequestPrefix, pendingWebhookRequest(twoStepState{}), (&Plugin{}).webhookProgressHeader(false)},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -382,6 +384,8 @@ func TestHandleBotAction_DenyClosesTicket(t *testing.T) {
 	require.Contains(t, resp.Update.Message, "Denied by @admin for @reqer. Bot **@svcbot**.")
 	api.AssertCalled(t, "KVCompareAndDelete", kvBotRequestPrefix+"r1", raw)
 	api.AssertCalled(t, "KVDelete", kvApprovalCardsPrefix+"r1")
+	api.AssertCalled(t, "KVDelete", botProfileImageKVKey("r1"))
+	api.AssertCalled(t, "KVDelete", botProfileThumbKVKey("r1"))
 	api.AssertNotCalled(t, "CreateBot", mock.Anything)
 }
 
