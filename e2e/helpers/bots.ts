@@ -1,6 +1,9 @@
 // Helpers for bot account requests: submitting them, building the approver
 // pools of each two-step mode (Custom Profile Attributes and synced groups),
 // and reading what a refused card click told the clicker.
+import fs from 'node:fs';
+import path from 'node:path';
+
 import type {Client4} from '@mattermost/client';
 import type {Post} from '@mattermost/types/posts';
 
@@ -21,12 +24,10 @@ export type BotRequestBody = {
     compliance_accepted?: boolean;
     compliance_text_hash?: string;
     purpose?: string;
-    architecture_url?: string;
-    integration_endpoint?: string;
-    hosting_env?: string;
-    hosting_other_detail?: string;
+    backup_owner?: string;
     home_team_id?: string;
     home_channel_id?: string;
+    questionnaire_id?: string;
     join_team_ids?: string[];
     join_channel_ids?: string[];
 };
@@ -40,6 +41,7 @@ export type StoredBotRequest = {
     requester_id: string;
     username: string;
     owner_user_id?: string;
+    backup_owner_user_id?: string;
     request_token?: boolean;
     compliance?: {accepted_at: number; text_sha256: string; text: string};
     purpose?: string;
@@ -57,12 +59,11 @@ export type StoredBotRequest = {
 };
 
 // DECLARED is what submitBot declares about the bot unless body says
-// otherwise; its home is town-square, which every team member is in.
+// otherwise; its home is town-square, which every team member is in. The
+// System Admin is the backup owner: never a requester, always active.
 export const DECLARED = {
     purpose: 'E2E test bot',
-    architecture_url: 'https://docs.example/arch',
-    integration_endpoint: 'https://ci.example/hooks/e2e',
-    hosting_env: 'ci_cd',
+    backup_owner: ADMIN,
 };
 
 export const BOT_FORM_ROUTE = '/api/v1/bot_form';
@@ -92,7 +93,28 @@ export const ACCEPT = '--accept-compliance';
 
 // The slash flags that declare DECLARED. A slash request's home is the
 // channel it is run in.
-export const DECLARE = `--purpose ${DECLARED.purpose} --integration ${DECLARED.integration_endpoint} --architecture ${DECLARED.architecture_url} --env ${DECLARED.hosting_env}`;
+export const DECLARE = `--purpose ${DECLARED.purpose} --backup-owner @${DECLARED.backup_owner}`;
+
+// QUESTIONNAIRE_FIXTURES are the filled questionnaires the server tests use.
+// any_bot.pdf answers every question of the built-in template, hosting
+// included (Cloud VM / Kubernetes), for any bot username.
+export const QUESTIONNAIRE_FIXTURES = path.join(__dirname, '..', '..', 'server', 'testdata', 'questionnaire');
+
+// stageQuestionnaire uploads a filled questionnaire as username and returns
+// the id a bot request attaches it with.
+export async function stageQuestionnaire(hub: RequestHub, username: string, fixture = 'any_bot.pdf'): Promise<string> {
+    const c = await hub.client(username);
+    const res = await fetch(`${hub.mm.url()}/plugins/${PLUGIN_ID}/api/v1/bot_questionnaire`, c.getOptions({
+        method: 'post',
+        body: fs.readFileSync(path.join(QUESTIONNAIRE_FIXTURES, fixture)),
+        headers: {'Content-Type': 'application/pdf'},
+    }));
+    const body = await res.json() as {id?: string; error?: string};
+    if (!body.id) {
+        throw new Error(`questionnaire upload failed: ${JSON.stringify(body)}`);
+    }
+    return body.id;
+}
 
 // A valid bot username that is unique on the server (3-22 characters).
 export const botName = () => uid('b').slice(0, 22);

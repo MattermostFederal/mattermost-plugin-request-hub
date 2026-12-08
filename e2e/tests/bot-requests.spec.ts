@@ -1,9 +1,11 @@
 import {createHash} from 'node:crypto';
+import fs from 'node:fs';
+import path from 'node:path';
 
 import type {Post} from '@mattermost/types/posts';
 import type {IncomingWebhook} from '@mattermost/types/integrations';
 
-import {ACCEPT, DECLARE, DECLARED, actionIds, attachmentOf, botCardsMentioning, botName, botRecordsOf, createAttribute, createGroup, dmsMentioning, fieldValue, joinBotChannel, listenForEphemerals, pendingBotIds, setAttribute, storedBotRequest, submitBot, userNamed, type BotRequestBody} from '../helpers/bots';
+import {ACCEPT, DECLARE, DECLARED, QUESTIONNAIRE_FIXTURES, actionIds, attachmentOf, botCardsMentioning, botName, botRecordsOf, createAttribute, createGroup, dmsMentioning, fieldValue, joinBotChannel, listenForEphemerals, pendingBotIds, setAttribute, storedBotRequest, submitBot, userNamed, type BotRequestBody} from '../helpers/bots';
 import {expect, test} from '../helpers/fixtures';
 import {ADMIN, HUB_BOT, PASSWORD, PLUGIN_ID, REQUEST_CHANNELS, cardRequestId, uid, type RequestHub, type TestUser} from '../helpers/requesthub';
 
@@ -101,7 +103,8 @@ async function expectApproved(hub: RequestHub, requester: TestUser, s: Submitted
     // The bot joined its home, town-square, and is indexed by its user ID.
     await admin.getChannelMember(await hub.channelId('town-square'), botUser!.id);
     expect(await hub.kv(`bot_index_${botUser!.id}`)).toMatchObject({
-        bot_user_id: botUser!.id, request_id: s.requestId, username, requester_id: requester.id, ...DECLARED,
+        bot_user_id: botUser!.id, request_id: s.requestId, username, requester_id: requester.id, purpose: DECLARED.purpose,
+        backup_owner_user_id: (await userNamed(hub, ADMIN))!.id,
         home_team_id: hub.teamId, home_channel_id: await hub.channelId('town-square'),
     });
     return botUser!.id;
@@ -157,11 +160,14 @@ test.describe('submit', () => {
         const card = await hub.findCardIn(REQUEST_CHANNELS.bot, `@${username}`);
         expect(fieldValue(card, 'Display name')).toBe('Slash Bot');
         expect(fieldValue(card, 'Owner')).toBe(`@${owner.username}`);
+        expect(fieldValue(card, 'Backup owner')).toBe(`@${ADMIN}`);
         expect(fieldValue(card, 'Purpose')).toBe('E2E test bot');
-        expect(fieldValue(card, 'Architecture link')).toContain('https://docs.example/arch');
-        expect(fieldValue(card, 'Integration endpoint')).toContain('https://ci.example/hooks/e2e');
         expect(fieldValue(card, 'Mattermost role')).toContain('never Team Admin or System Admin');
-        expect(fieldValue(card, 'Runs from')).toBe('CI/CD pipeline');
+
+        // Endpoint, hosting and architecture come from the questionnaire.
+        expect(fieldValue(card, 'Integration endpoint')).toBeUndefined();
+        expect(fieldValue(card, 'Architecture link')).toBeUndefined();
+        expect(fieldValue(card, 'Runs from')).toBeUndefined();
         expect(attachmentOf(card)?.text || '').not.toContain('**Home:**');
         expect(fieldValue(card, 'Teams')).toBe('• Test');
         expect(fieldValue(card, 'Channels')).toContain('town-square');
@@ -297,16 +303,10 @@ test.describe('submit', () => {
         },
         {title: 'no purpose', error: "A purpose is required: describe what the bot does and why. This becomes the bot's profile description.", body: async (_h, _r, u) => ({username: u, purpose: ' '})},
         {title: 'purpose too long', error: 'Purpose must be 500 characters or fewer', body: async (_h, _r, u) => ({username: u, purpose: 'p'.repeat(501)})},
-        {title: 'no integration endpoint', error: 'An integration endpoint is required (https URL).', body: async (_h, _r, u) => ({username: u, integration_endpoint: ' '})},
-        {title: 'http integration endpoint', error: 'Integration endpoint must use https:// (http is not allowed)', body: async (_h, _r, u) => ({username: u, integration_endpoint: 'http://ci.example/hook'})},
-        {title: 'script integration endpoint', error: 'Integration endpoint must be an https address, not a script or data URL', body: async (_h, _r, u) => ({username: u, integration_endpoint: 'javascript:alert(1)'})},
-        {title: 'http architecture link', error: 'Architecture link must use https:// (http is not allowed)', body: async (_h, _r, u) => ({username: u, architecture_url: 'http://docs.example/arch'})},
-        {
-            title: 'unknown hosting environment',
-            error: 'Pick where the integration script or service runs (CI/CD, on-prem, cloud, workstation, SaaS, or other).',
-            body: async (_h, _r, u) => ({username: u, hosting_env: 'mattermost-prod'}),
-        },
-        {title: 'other hosting without detail', error: 'Specify where the script or service runs when Hosting is Other.', body: async (_h, _r, u) => ({username: u, hosting_env: 'other'})},
+        {title: 'no backup owner', error: "Pick a backup owner: someone who can look after the bot when its owner can't.", body: async (_h, _r, u) => ({username: u, backup_owner: ' '})},
+        {title: 'unknown backup owner', error: 'The backup owner must be picked from the list.', body: async (_h, _r, u) => ({username: u, backup_owner: 'nobody-by-this-name'})},
+        {title: 'the requester as backup owner', error: 'The backup owner must be someone other than the bot owner.', body: async (_h, r, u) => ({username: u, backup_owner: r.username})},
+        {title: 'a bot as backup owner', error: 'The backup owner must be an active user.', body: async (_h, _r, u) => ({username: u, backup_owner: HUB_BOT})},
         {
             title: 'home channel the requester is not in',
             error: "The bot's home channel must be a channel you're a member of.",
@@ -456,11 +456,149 @@ test.describe('compliance statement', () => {
                     {value: 'external_saas', label: 'External SaaS / vendor'},
                     {value: 'other', label: 'Other'},
                 ],
+                questionnaire: {enabled: true, required: false},
             });
             const username = botName();
             const s = await submitOK(hub, requester, {username, compliance_accepted: false});
             expect((await storedBotRequest(hub, s.requestId))?.compliance).toBeUndefined();
             expect(attachmentOf(s.card)?.text).not.toContain('Compliance');
+        });
+    });
+});
+
+test.describe('bot questionnaire', () => {
+    const FIXTURES = QUESTIONNAIRE_FIXTURES;
+    const REQUIRED = {botquestionnairerequired: true, botquestionnairecardfields: 'data, reason'};
+    const REQUIRED_MSG = 'Attach the completed bot questionnaire to submit this request. Open Request a Bot from the channel header menu to download it and attach it.';
+    type Upload = {id?: string; answered?: number; total?: number; error?: string; missing?: string[]};
+    type Answers = {template: string; template_sha256: string; pdf_sha256: string; answers: Array<{field: string; label: string; value: string}>};
+    type History = {events: Array<{event: string; outcome: string; detail?: Record<string, unknown>}>};
+
+    const raw = async (hub: RequestHub, username: string, method: string, route: string, fixture?: string) => {
+        const c = await hub.client(username);
+        return fetch(`${hub.mm.url()}/plugins/${PLUGIN_ID}/api/v1/${route}`, c.getOptions({
+            method,
+            ...(fixture ? {body: fs.readFileSync(path.join(FIXTURES, fixture)), headers: {'Content-Type': 'application/pdf'}} : {}),
+        }));
+    };
+    const upload = async (hub: RequestHub, username: string, fixture: string): Promise<Upload> => {
+        const res = await raw(hub, username, 'post', 'bot_questionnaire', fixture);
+        expect(res.status).toBe(200);
+        return res.json();
+    };
+    const answer = (q: Answers | undefined, field: string) => q?.answers.find((a) => a.field === field)?.value;
+
+    test('the form offers it and downloads it prefilled', async ({hub}) => {
+        const requester = await hub.createUser();
+        await hub.withPluginConfig(REQUIRED, async () => {
+            const form = await hub.pluginFetch<{questionnaire: unknown}>(requester.username, '/api/v1/bot_form');
+            expect(form.questionnaire).toEqual({enabled: true, required: true});
+
+            const res = await raw(hub, requester.username, 'get', 'bot_questionnaire.pdf?username=svcbot&purpose=Posts');
+            expect(res.status).toBe(200);
+            expect(res.headers.get('content-type')).toBe('application/pdf');
+            expect(res.headers.get('content-disposition')).toContain('bot-questionnaire-svcbot.pdf');
+            expect(Buffer.from(await res.arrayBuffer()).toString('latin1').startsWith('%PDF-')).toBe(true);
+        });
+    });
+
+    test('a request without it is refused, and so are the slash command and a flattened PDF', async ({hub}) => {
+        const requester = await hub.createUser();
+        await hub.withPluginConfig(REQUIRED, async () => {
+            const username = botName();
+            expect(await submitBot(hub, requester.username, {username})).toEqual({error: REQUIRED_MSG});
+            expect(await hub.slash(requester.username, `bot ${username} Slash Bot ${DECLARE} ${ACCEPT}`)).toContain('slash command can\'t attach');
+            expect(await hub.slash(requester.username, 'bot')).toContain('slash command can\'t attach');
+            await expectNothingSubmitted(hub, requester, username);
+
+            expect((await upload(hub, requester.username, 'flattened.pdf')).error).toContain('no fillable fields');
+            const missing = await upload(hub, requester.username, 'missing.pdf');
+            expect(missing.missing).toHaveLength(2);
+            expect(missing.missing?.[0]).toBe('What is the URL of the integration that drives the bot (https)?');
+            expect((await upload(hub, requester.username, 'reworded.pdf')).error).toContain('changed since this copy was downloaded');
+        });
+    });
+
+    test('an attached questionnaire is kept, summarized on the card, posted in full with the PDF and audited', async ({hub}) => {
+        const requester = await hub.createUser();
+        await hub.withPluginConfig(REQUIRED, async () => {
+            const staged = await upload(hub, requester.username, 'any_bot.pdf');
+            expect(staged).toMatchObject({answered: 4, total: 4});
+            expect(staged.error).toBeUndefined();
+
+            const username = botName();
+            const s = await submitOK(hub, requester, {username, questionnaire_id: staged.id});
+            expect(fieldValue(s.card, 'Questionnaire')).toContain('Bot Request Questionnaire, 4/4 answered');
+            expect(fieldValue(s.card, 'Backup owner')).toBe(`@${ADMIN}`);
+            expect(fieldValue(s.card, 'Integration endpoint')).toContain('(https://ci.example/hooks/mm)');
+            expect(fieldValue(s.card, 'Runs from')).toBe('Cloud VM / Kubernetes');
+
+            const stored = await hub.kv<{questionnaire?: Answers; questionnaire_file_id?: string}>(`bot_request_${s.requestId}`);
+            expect(answer(stored?.questionnaire, 'data')).toBe('Build status only.\nSecond line.\n@channel never; see [docs](https://evil.example) **bold**');
+            expect(stored?.questionnaire?.pdf_sha256).toMatch(/^[0-9a-f]{64}$/);
+            expect(stored?.questionnaire_file_id).toBeTruthy();
+
+            const thread = await (await hub.client(ADMIN)).getPostThread(s.card.id);
+            const reply = Object.values(thread.posts).find((p) => p.root_id === s.card.id && p.message.includes('Bot Request Questionnaire'));
+            expect(reply?.message).toContain('4/4 answered');
+            expect(reply?.message).toContain(stored?.questionnaire?.pdf_sha256);
+            expect(reply?.file_ids).toEqual([stored?.questionnaire_file_id]);
+
+            // The request's history ties the request to the template and file.
+            const history = await hub.kv<History>(`history_${s.requestId}`);
+            const submitted = history?.events.find((e) => e.event === 'submitted');
+            expect(submitted?.detail?.questionnaire_pdf_sha256).toBe(stored?.questionnaire?.pdf_sha256);
+            expect(submitted?.detail?.questionnaire_template_sha256).toBe(stored?.questionnaire?.template_sha256);
+            const attached = history?.events.find((e) => e.event === 'questionnaire_attached');
+            expect(attached?.detail?.file_id).toBe(stored?.questionnaire_file_id);
+
+            // The template version it answered can be fetched again.
+            const version = await raw(hub, ADMIN, 'get', `bot_questionnaire_template.pdf?sha256=${stored?.questionnaire?.template_sha256}`);
+            expect(version.status).toBe(200);
+
+            // The staged upload is used once.
+            expect(await submitBot(hub, requester.username, {username: botName(), questionnaire_id: staged.id})).toEqual({
+                error: 'The attached questionnaire expired or wasn\'t found. Attach it again.',
+            });
+        });
+    });
+
+    test('a System Admin replaces the template; requests then answer it; reset brings back the built-in one', async ({hub}) => {
+        const requester = await hub.createUser();
+        await hub.withPluginConfig(REQUIRED, async () => {
+            expect((await raw(hub, requester.username, 'post', 'bot_questionnaire_template', 'custom_template.pdf')).status).toBe(403);
+
+            // The template lives in KV, not the config, so withPluginConfig
+            // can't restore it: reset it whatever happens, or later specs on
+            // this server would see the custom one.
+            let resetStatus = 0;
+            try {
+                const res = await raw(hub, ADMIN, 'post', 'bot_questionnaire_template', 'custom_template.pdf');
+                expect(res.status).toBe(200);
+                const preview = await res.json();
+                expect(preview).toMatchObject({name: 'Acme Bot Intake', custom: true});
+                expect(preview.questions.map((q: {name: string}) => q.name)).toEqual(['reason', 'agree_policy', 'env', 'notes']);
+
+                // Copies of the built-in template are now refused.
+                expect((await upload(hub, requester.username, 'any_bot.pdf')).error).toContain('isn\'t the bot questionnaire');
+
+                const staged = await upload(hub, requester.username, 'custom_any_bot.pdf');
+                expect(staged).toMatchObject({answered: 3, total: 4});
+                const s = await submitOK(hub, requester, {username: botName(), questionnaire_id: staged.id});
+                const text = (attachmentOf(s.card)?.fields ?? []).map((f) => `${f.title}: ${f.value}`).join('\n');
+                expect(fieldValue(s.card, 'Questionnaire')).toContain('Acme Bot Intake, 3/4 answered');
+                expect(text).toContain('Why does Acme need this bot');
+                expect(text).toContain('Deploy alerts');
+                const stored = await hub.kv<{questionnaire?: Answers}>(`bot_request_${s.requestId}`);
+                expect(answer(stored?.questionnaire, 'env')).toBe('prod');
+                expect(stored?.questionnaire?.template_sha256).toBe(preview.sha256);
+            } finally {
+                resetStatus = (await raw(hub, ADMIN, 'delete', 'bot_questionnaire_template')).status;
+            }
+            expect(resetStatus).toBe(200);
+            const after = await (await raw(hub, ADMIN, 'get', 'bot_questionnaire_template')).json();
+            expect(after.custom).toBe(false);
+            expect(after.history.map((h: {action: string}) => h.action).slice(-2)).toEqual(['uploaded', 'reset']);
         });
     });
 });

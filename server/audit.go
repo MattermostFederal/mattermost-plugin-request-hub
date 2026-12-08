@@ -70,6 +70,15 @@ const (
 	// eventAuditBotForensicViewed is a SysAdmin live preview in Audit history
 	// (same data class as an export, without post bodies in the audit detail).
 	eventAuditBotForensicViewed = "audit_bot_forensic_viewed"
+	// eventQuestionnaireAttached records the bot questionnaire PDF and its
+	// answers posted to the approval thread, or the failure to.
+	eventQuestionnaireAttached     = "questionnaire_attached"
+	eventQuestionnaireAttachFailed = "questionnaire_attach_failed"
+	// eventQuestionnaireTemplateChanged and ...Reset are a System Admin
+	// replacing the bot questionnaire template or going back to the
+	// built-in one. They belong to no request.
+	eventQuestionnaireTemplateChanged = "questionnaire_template_changed"
+	eventQuestionnaireTemplateReset   = "questionnaire_template_reset"
 )
 
 // History statuses: where a request ended up, or pending while it is open.
@@ -105,32 +114,38 @@ type auditEventSpec struct {
 }
 
 var auditEventSpecs = map[string]auditEventSpec{
-	eventSubmitted:              {status: historyPending, card: auditSubmitted, level: auditLevelLifecycle},
-	eventSubmitFailed:           {status: historyFailed, card: auditFailed, level: auditLevelLifecycle, failed: true},
-	eventSubmitRefused:          {level: auditNever, failed: true},
-	eventStepApproved:           {card: auditStepApproved, level: auditLevelLifecycle},
-	eventApproved:               {status: historyApproved, card: auditApproved, level: auditLevelDecisions},
-	eventApprovedPartial:        {status: historyApproved, card: auditPartial, level: auditLevelDecisions},
-	eventDenied:                 {status: historyDenied, card: auditDenied, level: auditLevelDecisions},
-	eventWithdrawn:              {status: historyWithdrawn, card: auditWithdrawn, level: auditLevelDecisions},
-	eventAcknowledged:           {status: historyAcknowledged, card: auditAcknowledged, level: auditLevelDecisions},
-	eventExpired:                {status: historyExpired, card: auditExpired, level: auditLevelDecisions},
-	eventApproveFailed:          {card: auditFailed, level: auditLevelLifecycle, failed: true},
-	eventLost:                   {status: historyLost, card: auditFailed, level: auditLevelLifecycle, failed: true},
-	eventUndelivered:            {status: historyFailed, card: auditFailed, level: auditLevelLifecycle, failed: true},
-	eventClosedAfterTeardown:    {status: historyClosed, card: auditNote, level: auditLevelLifecycle},
-	eventReconciled:             {status: historyClosed, card: auditNote, level: auditLevelDecisions},
-	eventDecisionRefused:        {card: auditRefused, level: auditLevelAll, failed: true, existingOnly: true},
-	eventMessageRelayed:         {card: auditMessage, level: auditLevelAll},
-	eventMessageDropped:         {card: auditRefused, level: auditLevelAll, failed: true},
-	eventTokenReminder:          {card: auditNote, level: auditLevelLifecycle},
-	eventTokenTrackingEnded:     {card: auditNote, level: auditLevelLifecycle},
-	eventTokenPostDeleted:       {card: auditNote, level: auditLevelLifecycle},
-	eventExerciseSeeded:         {status: historyPending, level: auditNever},
-	eventExerciseRemoved:        {status: historyClosed, level: auditNever},
-	eventMigrated:               {level: auditNever},
-	eventAuditExported:          {level: auditNever},
-	eventAuditBotForensicViewed: {level: auditNever},
+	eventSubmitted:                 {status: historyPending, card: auditSubmitted, level: auditLevelLifecycle},
+	eventSubmitFailed:              {status: historyFailed, card: auditFailed, level: auditLevelLifecycle, failed: true},
+	eventSubmitRefused:             {level: auditNever, failed: true},
+	eventStepApproved:              {card: auditStepApproved, level: auditLevelLifecycle},
+	eventApproved:                  {status: historyApproved, card: auditApproved, level: auditLevelDecisions},
+	eventApprovedPartial:           {status: historyApproved, card: auditPartial, level: auditLevelDecisions},
+	eventDenied:                    {status: historyDenied, card: auditDenied, level: auditLevelDecisions},
+	eventWithdrawn:                 {status: historyWithdrawn, card: auditWithdrawn, level: auditLevelDecisions},
+	eventAcknowledged:              {status: historyAcknowledged, card: auditAcknowledged, level: auditLevelDecisions},
+	eventExpired:                   {status: historyExpired, card: auditExpired, level: auditLevelDecisions},
+	eventApproveFailed:             {card: auditFailed, level: auditLevelLifecycle, failed: true},
+	eventLost:                      {status: historyLost, card: auditFailed, level: auditLevelLifecycle, failed: true},
+	eventUndelivered:               {status: historyFailed, card: auditFailed, level: auditLevelLifecycle, failed: true},
+	eventClosedAfterTeardown:       {status: historyClosed, card: auditNote, level: auditLevelLifecycle},
+	eventReconciled:                {status: historyClosed, card: auditNote, level: auditLevelDecisions},
+	eventDecisionRefused:           {card: auditRefused, level: auditLevelAll, failed: true, existingOnly: true},
+	eventMessageRelayed:            {card: auditMessage, level: auditLevelAll},
+	eventMessageDropped:            {card: auditRefused, level: auditLevelAll, failed: true},
+	eventTokenReminder:             {card: auditNote, level: auditLevelLifecycle},
+	eventTokenTrackingEnded:        {card: auditNote, level: auditLevelLifecycle},
+	eventTokenPostDeleted:          {card: auditNote, level: auditLevelLifecycle},
+	eventExerciseSeeded:            {status: historyPending, level: auditNever},
+	eventExerciseRemoved:           {status: historyClosed, level: auditNever},
+	eventMigrated:                  {level: auditNever},
+	eventAuditExported:             {level: auditNever},
+	eventAuditBotForensicViewed:    {level: auditNever},
+	eventQuestionnaireAttached:     {card: auditNote, level: auditLevelAll},
+	eventQuestionnaireAttachFailed: {card: auditFailed, level: auditLevelLifecycle, failed: true},
+	// A template change is rare and changes what every later bot request
+	// is asked, so it is posted at the lowest detail level.
+	eventQuestionnaireTemplateChanged: {card: auditNote, level: auditLevelLifecycle},
+	eventQuestionnaireTemplateReset:   {card: auditNote, level: auditLevelLifecycle},
 }
 
 // auditEntry is one event as the code that saw it reports it.
@@ -566,6 +581,9 @@ func (s *submitAudit) addDetail(detail map[string]any, note string) {
 		s.detail = map[string]any{}
 	}
 	maps.Copy(s.detail, detail)
+	if s.noteSuffix != "" && note != "" {
+		note = s.noteSuffix + " and " + note
+	}
 	s.noteSuffix = note
 }
 

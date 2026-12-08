@@ -82,6 +82,37 @@ func TestHandleUserAutocomplete_TeamScopedHappyPath(t *testing.T) {
 	require.NotContains(t, out[0], "last_name")
 }
 
+func TestHandleUserAutocomplete_NoBotsDropsBots(t *testing.T) {
+	api := &plugintest.API{}
+	stubLogs(api)
+	p := newTestPlugin(api)
+	api.On("GetTeamMember", "t1", "u1").Return(&model.TeamMember{TeamId: "t1", UserId: "u1"}, nil)
+	api.On("GetUser", "u1").Return(&model.User{Id: "u1", Roles: "system_user"}, nil)
+	api.On("GetConfig").Return(&model.Config{})
+	// A fresh slice per call: the handler filters the search results in place.
+	api.On("SearchUsers", mock.Anything).Return(func(*model.UserSearch) ([]*model.User, *model.AppError) {
+		return []*model.User{{Id: "id_alice", Username: "alice"}, {Id: "id_ci", Username: "ci-bot", IsBot: true}}, nil
+	}, nil)
+
+	for query, want := range map[string][]string{
+		"?q=a&team_id=t1":              {"alice", "ci-bot"},
+		"?q=a&team_id=t1&no_bots=true": {"alice"},
+	} {
+		req := httptest.NewRequest(http.MethodGet, routeUserAutocomplete+query, nil)
+		req.Header.Set(headerUserID, "u1")
+		w := httptest.NewRecorder()
+		p.handleUserAutocomplete(w, req)
+
+		var out []map[string]any
+		require.NoError(t, json.Unmarshal(w.Body.Bytes(), &out))
+		got := make([]string, 0, len(out))
+		for _, u := range out {
+			got = append(got, u["username"].(string))
+		}
+		require.Equal(t, want, got, query)
+	}
+}
+
 func TestHandleUserAutocomplete_ShowFullNameReturnsNames(t *testing.T) {
 	api := &plugintest.API{}
 	stubLogs(api)
@@ -1171,7 +1202,7 @@ var (
 	lookupRoutes          = []string{
 		routePrefixes, routeTeams, routeChannels, routeUserAutocomplete, routeBotAutocomplete,
 		routeSidebarCategories, routeConfig, routeBotForm, routeAuditExport, routeAuditRequests, routeAuditRequest, routeAuditBotForensic, routeAuditAccess,
-		routeMyRequests, routeTransferableAssets,
+		routeMyRequests, routeTransferableAssets, routeBotQuestionnaire, routeBotQuestionnairePDF, routeQuestionnaireTemplate, routeQuestionnaireTemplatePDF,
 	}
 	actionRoutes = []string{
 		routeApprove, routeDeny, routeWithdraw, routeApproveAdmin, routeDenyAdmin,

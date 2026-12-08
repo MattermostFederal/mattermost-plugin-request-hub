@@ -16,6 +16,7 @@ const (
 	fieldBotUsername    = "bot_username"
 	fieldBotDisplayName = "bot_display_name"
 	fieldBotOwner       = "bot_owner"
+	fieldBotBackupOwner = "bot_backup_owner"
 	fieldBotCompliance  = "bot_compliance"
 
 	// Bounds on a requested bot username.
@@ -33,13 +34,26 @@ type botRequest struct {
 	DisplayName string `json:"display_name"`
 	Description string `json:"description"`
 	OwnerUserID string `json:"owner_user_id,omitempty"`
+	// BackupOwnerUserID is who looks after the bot when the owner can't.
+	// Requests saved by older versions have none.
+	BackupOwnerUserID string `json:"backup_owner_user_id,omitempty"`
 	// Compliance is the requester's acceptance of the compliance
 	// statement; nil when none was required.
 	Compliance *botCompliance `json:"compliance,omitempty"`
+	// Questionnaire is what the requester's bot questionnaire
+	// answered; nil when none was attached. QuestionnaireFileID and
+	// QuestionnairePostID are the PDF and the approval-thread reply that
+	// carries it.
+	Questionnaire       *questionnaireAnswers `json:"questionnaire,omitempty"`
+	QuestionnaireFileID string                `json:"questionnaire_file_id,omitempty"`
+	QuestionnairePostID string                `json:"questionnaire_post_id,omitempty"`
 
 	// What the requester declared about the bot (see bot_declaration.go),
 	// and its home team and channel, which the bot joins on approval.
-	// Requests saved by older versions have none of them.
+	// Requests saved by older versions have none of them. The architecture
+	// link, integration endpoint and hosting were form fields in older
+	// versions; they now come from the questionnaire's answers
+	// (fillFromQuestionnaire).
 	Purpose            string `json:"purpose,omitempty"`
 	ArchitectureURL    string `json:"architecture_url,omitempty"`
 	IntegrationURL     string `json:"integration_endpoint,omitempty"`
@@ -90,21 +104,18 @@ type botRequest struct {
 }
 
 // botRequestInput carries the caller-supplied fields for a new bot request.
-// Every path sets the account fields, the declaration and the home team and
-// channel; only the webapp path sets the token/webhook extras.
+// Every path sets the account fields, the purpose, the backup owner and the
+// home team and channel; only the webapp path sets the token/webhook extras.
 type botRequestInput struct {
-	Username           string
-	DisplayName        string
-	OwnerUserID        string
-	Purpose            string
-	ArchitectureURL    string
-	IntegrationURL     string
-	HostingEnv         string
-	HostingOtherDetail string
-	HomeTeamID         string
-	HomeChannelID      string
-	JoinTeamIDs        []string
-	JoinChannelIDs     []string
+	Username          string
+	DisplayName       string
+	OwnerUserID       string
+	BackupOwnerUserID string
+	Purpose           string
+	HomeTeamID        string
+	HomeChannelID     string
+	JoinTeamIDs       []string
+	JoinChannelIDs    []string
 	// ProfileImage is optional base64 or data-URL PNG/JPEG for the bot avatar.
 	ProfileImage               string
 	RequestToken               bool
@@ -118,6 +129,9 @@ type botRequestInput struct {
 	// shown, required while the statement is.
 	ComplianceAccepted bool
 	ComplianceTextHash string
+	// QuestionnaireID names the bot questionnaire the requester
+	// attached (see handleBotQuestionnaireUpload).
+	QuestionnaireID string
 }
 
 // maxBotJoinChannels caps extra channels beyond home on one bot request.
@@ -166,17 +180,17 @@ func (p *Plugin) submitBotRequest(requesterID string, input botRequestInput) (su
 			return "", err
 		}
 	}
-	declared, declErr := checkBotDeclaration(p.getConfiguration(), botDeclaration{
-		Purpose: input.Purpose, ArchitectureURL: input.ArchitectureURL,
-		IntegrationURL: input.IntegrationURL, HostingEnv: input.HostingEnv,
-		HostingOtherDetail: input.HostingOtherDetail,
-	})
+	declared, declErr := checkBotDeclaration(p.getConfiguration(), botDeclaration{Purpose: input.Purpose})
 	if declErr != nil {
 		return "", declErr
 	}
 	compliance, complianceErr := checkBotCompliance(p.getConfiguration(), input.ComplianceAccepted, input.ComplianceTextHash)
 	if complianceErr != nil {
 		return "", complianceErr
+	}
+	questionnaire, qErr := p.questionnaireForSubmit(requesterID, input.QuestionnaireID, username)
+	if qErr != nil {
+		return "", qErr
 	}
 
 	requester, appErr := p.API.GetUser(requesterID)
@@ -185,6 +199,10 @@ func (p *Plugin) submitBotRequest(requesterID string, input botRequestInput) (su
 		return "", errors.New("could not load your account; try again")
 	}
 	if err := p.checkBotOwner(requesterID, strings.TrimSpace(input.OwnerUserID)); err != nil {
+		return "", err
+	}
+	backupOwnerID := strings.TrimSpace(input.BackupOwnerUserID)
+	if err := p.checkBotBackupOwner(requesterID, strings.TrimSpace(input.OwnerUserID), backupOwnerID); err != nil {
 		return "", err
 	}
 
@@ -227,15 +245,12 @@ func (p *Plugin) submitBotRequest(requesterID string, input botRequestInput) (su
 		DisplayName:                strings.TrimSpace(input.DisplayName),
 		Description:                declared.Purpose,
 		OwnerUserID:                strings.TrimSpace(input.OwnerUserID),
+		BackupOwnerUserID:          backupOwnerID,
 		Compliance:                 compliance,
 		Purpose:                    declared.Purpose,
-		ArchitectureURL:            declared.ArchitectureURL,
-		IntegrationURL:             declared.IntegrationURL,
 		PrivilegeLevel:             declared.PrivilegeLevel,
 		MMPrivilege:                declared.MMPrivilege,
 		DataIngestion:              declared.DataIngestion,
-		HostingEnv:                 declared.HostingEnv,
-		HostingOtherDetail:         declared.HostingOtherDetail,
 		HomeTeamID:                 homeTeamID,
 		HomeChannelID:              homeChannelID,
 		JoinTeamIDs:                joinTeamIDs,
@@ -249,11 +264,18 @@ func (p *Plugin) submitBotRequest(requesterID string, input botRequestInput) (su
 		OutgoingWebhookCallbackURL: strings.TrimSpace(input.OutgoingWebhookCallbackURL),
 		CreatedAt:                  model.GetMillis(),
 	}
+	if questionnaire != nil {
+		req.Questionnaire = questionnaire.Answers
+		req.fillFromQuestionnaire()
+	}
 
 	entry := newPendingEntry(req)
 	sa.built(req, requester)
 	if compliance != nil {
 		sa.addDetail(complianceAuditDetail(compliance), complianceNote(compliance))
+	}
+	if questionnaire != nil {
+		sa.addDetail(questionnaireAuditDetail(questionnaire.Answers), "attached the bot questionnaire ("+escapeMarkdown(oneLine(questionnaireStatus(questionnaire.Answers)))+", sha256 "+shortHash(questionnaire.Answers.PDFSHA256)+")")
 	}
 	if err := p.reservePending(pendingKindBot, req.RequesterID, entry, p.getConfiguration()); err != nil {
 		return "", err
@@ -295,6 +317,10 @@ func (p *Plugin) submitBotRequest(requesterID string, input botRequestInput) (su
 	}
 	req.ApprovalPostID = approvalPostID
 	req.ApprovalChannelID = approvalChannelID
+	if questionnaire != nil {
+		req.QuestionnaireFileID, req.QuestionnairePostID = p.attachQuestionnaire(req, questionnaire.PDF)
+		p.deleteQuestionnaireStage(questionnaire)
+	}
 
 	dmRootPostID, dmChannelID := p.sendBotTicketCreatedDM(req, requester)
 	req.DMRootPostID = dmRootPostID
@@ -413,6 +439,11 @@ func (p *Plugin) botApprovalAttachment(req *botRequest, requester *model.User) *
 			Title: "Owner", Value: p.mentionList([]string{req.OwnerUserID}), Short: true,
 		})
 	}
+	if req.BackupOwnerUserID != "" {
+		fields = append(fields, &model.MessageAttachmentField{
+			Title: "Backup owner", Value: p.mentionList([]string{req.BackupOwnerUserID}), Short: true,
+		})
+	}
 	if req.Purpose != "" {
 		fields = append(fields, &model.MessageAttachmentField{
 			Title: "Purpose", Value: escapeMarkdown(req.Purpose), Short: false,
@@ -451,6 +482,7 @@ func (p *Plugin) botApprovalAttachment(req *botRequest, requester *model.User) *
 			Title: "Compliance", Value: fmt.Sprintf("accepted (sha256 %s)", shortHash(req.Compliance.TextSHA256)), Short: true,
 		})
 	}
+	fields = append(fields, questionnaireAttachmentFields(req.Questionnaire, p.getConfiguration().QuestionnaireCardFields())...)
 	if req.RequestToken {
 		fields = append(fields, &model.MessageAttachmentField{
 			Title: "Token", Value: "requested (created on approve, sent in DM)", Short: true,
@@ -738,6 +770,28 @@ func (p *Plugin) checkBotOwner(requesterID, ownerID string) error {
 	return nil
 }
 
+// checkBotBackupOwner requires a backup owner: an active user other than the
+// bot's owner (the requester when no owner was picked).
+func (p *Plugin) checkBotBackupOwner(requesterID, ownerID, backupID string) error {
+	if backupID == "" {
+		return errors.New("Pick a backup owner: someone who can look after the bot when its owner can't.")
+	}
+	if ownerID == "" {
+		ownerID = requesterID
+	}
+	if backupID == ownerID {
+		return errors.New("The backup owner must be someone other than the bot owner.")
+	}
+	if !model.IsValidId(backupID) {
+		return errors.New("The backup owner must be picked from the list.")
+	}
+	backup, appErr := p.API.GetUser(backupID)
+	if appErr != nil || backup == nil || backup.DeleteAt != 0 || backup.IsBot {
+		return errors.New("The backup owner must be an active user.")
+	}
+	return nil
+}
+
 // channelNamesList resolves channel IDs to ~name for approval cards, marking
 // private channels. Uses the raw ID when a lookup fails so reviewers still
 // see something actionable.
@@ -808,10 +862,6 @@ func (p *Plugin) openBotRequestDialog(triggerID string, home *model.Channel) err
 // on submit.
 func (p *Plugin) botRequestDialog(homeRef string) model.Dialog {
 	c := p.getConfiguration()
-	envs := make([]*model.PostActionOptions, 0, len(c.HostingEnvs()))
-	for _, code := range c.HostingEnvs() {
-		envs = append(envs, &model.PostActionOptions{Text: hostingEnvLabel(code), Value: code})
-	}
 	dialog := model.Dialog{
 		CallbackId: botDialogCallbackID,
 		Title:      "Request a Bot Account",
@@ -844,44 +894,19 @@ func (p *Plugin) botRequestDialog(homeRef string) model.Dialog {
 				MaxLength:   maxBotPurposeLen,
 			},
 			{
-				DisplayName: "Architecture link",
-				Name:        fieldBotArchitectureURL,
-				Type:        "text",
-				Optional:    true,
-				Placeholder: "https://…",
-				HelpText:    "Optional https link to an architecture or design review.",
-				MaxLength:   maxBotURLLen,
-			},
-			{
-				DisplayName: "Integration endpoint",
-				Name:        fieldBotIntegrationURL,
-				Type:        "text",
-				Placeholder: "https://ci.example/hooks/mm",
-				HelpText:    "Required https URL of the integration that drives this bot.",
-				MaxLength:   maxBotURLLen,
-			},
-			{
-				DisplayName: "Where the script / service runs",
-				Name:        fieldBotHostingEnv,
-				Type:        "select",
-				Options:     envs,
-				HelpText:    "Where the integration that drives this bot runs (not which Mattermost environment).",
-			},
-			{
-				DisplayName: "Specify hosting (if Other)",
-				Name:        fieldBotHostingOtherDetail,
-				Type:        "text",
-				Optional:    true,
-				Placeholder: "e.g. air-gapped appliance",
-				MaxLength:   maxBotHostingOtherLen,
-			},
-			{
 				DisplayName: "Bot owner",
 				Name:        fieldBotOwner,
 				Type:        "select",
 				DataSource:  "users",
 				Optional:    true,
 				HelpText:    "The user responsible for this bot. Defaults to you if blank.",
+			},
+			{
+				DisplayName: "Backup owner",
+				Name:        fieldBotBackupOwner,
+				Type:        "select",
+				DataSource:  "users",
+				HelpText:    "Someone other than the owner who can look after the bot when the owner can't.",
 			},
 		},
 	}

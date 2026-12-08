@@ -78,6 +78,8 @@ func stubNoOpenRequests(api *plugintest.API) {
 // marker store.
 func stubLogsWithStripKV(api *plugintest.API) *fakeAdoptStripKV {
 	stubLogLevels(api)
+	// The backup owner every bot request from declared() names.
+	api.On("GetUser", testBackupOwnerID).Return(&model.User{Id: testBackupOwnerID, Username: "backup"}, nil).Maybe()
 	stripKV := stubAdoptStripKV(api)
 	// CAS re-store of post IDs after approval/DM create — most queue tests
 	// don't care about the success path beyond "submitted". Pending lists are

@@ -2,13 +2,16 @@ import React, {useEffect, useRef, useState} from 'react';
 import {useDispatch, useSelector} from 'react-redux';
 
 import {
+    botQuestionnaireURL,
     fetchBotForm,
     fetchBotHomeChannels,
     fetchBotHomeTeams,
     submitBotRequest,
+    uploadBotQuestionnaire,
 } from './client';
-import type {BotForm, BotHomeChannel, BotHomeTeam, BotRequestPayload} from './client';
+import type {BotForm, BotHomeChannel, BotHomeTeam} from './client';
 import {useDialogFocusTrap} from './dialogA11y';
+import {MemberPicker} from './MemberPicker';
 import {
     closeBotRequestModal,
     isBotRequestModalOpen,
@@ -50,11 +53,6 @@ const nestedOverlayStyle: React.CSSProperties = {
     zIndex: 1060,
     background: 'rgba(0, 0, 0, 0.55)',
 };
-const nestedDialogStyle: React.CSSProperties = {
-    ...dialogStyle,
-    width: 520,
-    maxHeight: '80vh',
-};
 const termsDialogStyle: React.CSSProperties = {
     ...dialogStyle,
     width: 720,
@@ -91,18 +89,6 @@ const readOnlyFieldStyle: React.CSSProperties = {
     opacity: 0.7,
 };
 const subFieldStyle: React.CSSProperties = {marginTop: 12};
-const checkRowStyle: React.CSSProperties = {display: 'block', marginBottom: 6, fontWeight: 'normal' as const};
-
-type HostingEnv = BotRequestPayload['hosting_env'];
-
-const HOSTING_OPTIONS: Array<{value: HostingEnv; label: string}> = [
-    {value: 'ci_cd', label: 'CI/CD pipeline'},
-    {value: 'on_prem_server', label: 'On-prem server / VM'},
-    {value: 'cloud_or_k8s', label: 'Cloud VM / Kubernetes'},
-    {value: 'workstation', label: 'Developer workstation'},
-    {value: 'external_saas', label: 'External SaaS / vendor'},
-    {value: 'other', label: 'Other'},
-];
 
 const channelLabel = (ch: BotHomeChannel, teamName?: string) => {
     const kind = ch.type === 'P' ? 'private' : 'public';
@@ -140,6 +126,11 @@ const chipStyle: React.CSSProperties = {
     fontSize: 13,
 };
 
+// A change this soon after a navigation key came from that key, not a pick.
+const SELECT_NAV_KEY_MS = 300;
+
+const isSelectNavKey = (key: string) => key.length === 1 || ['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Home', 'End', 'PageUp', 'PageDown'].includes(key);
+
 const ChipMultiSelect = ({
     id,
     label,
@@ -152,7 +143,7 @@ const ChipMultiSelect = ({
     help,
 }: ChipMultiSelectProps) => {
     const selectRef = useRef<HTMLSelectElement>(null);
-    const commitRef = useRef(false);
+    const navKeyAt = useRef(0);
     const byId = new Map(options.map((o) => [o.id, o]));
     const available = options.filter((o) => !selectedIds.includes(o.id));
     return (
@@ -205,25 +196,21 @@ const ChipMultiSelect = ({
                 className='form-control'
                 value=''
                 disabled={disabled || loading || available.length === 0}
-                onPointerDown={() => {
-                    commitRef.current = true;
-                }}
                 onKeyDown={(e) => {
-                    if (e.key === 'Enter') {
-                        commitRef.current = true;
-                    }
+                    // Windows browsers change a closed <select> on arrow keys
+                    // and type-ahead. Remember when such a key was pressed so
+                    // the change it causes is not taken as a pick. Enter (or a
+                    // click) in an open list is a real pick.
+                    navKeyAt.current = isSelectNavKey(e.key) ? Date.now() : 0;
                 }}
                 onChange={(e) => {
                     const next = e.target.value;
                     e.target.value = '';
-
-                    // Windows Chrome/Edge/Firefox fire change on arrow keys while
-                    // the closed <select> has focus; only commit pointer/Enter picks.
-                    if (!next || !commitRef.current) {
-                        commitRef.current = false;
+                    const fromNavKey = Date.now() - navKeyAt.current < SELECT_NAV_KEY_MS;
+                    navKeyAt.current = 0;
+                    if (!next || fromNavKey) {
                         return;
                     }
-                    commitRef.current = false;
                     onChange(selectedIds.includes(next) ? selectedIds : [...selectedIds, next]);
                 }}
             >
@@ -312,21 +299,6 @@ export const readBotProfileImage = (file: File): Promise<string> => {
 
 const botFormLoading = 'loading';
 
-// isSecureHTTPSURL mirrors the server's https-only checks. Requiring the
-// https:// prefix already rules out javascript:, data: and file: links.
-export const isSecureHTTPSURL = (raw: string): boolean => {
-    const trimmed = raw.trim();
-    if (!trimmed.toLowerCase().startsWith('https://')) {
-        return false;
-    }
-    try {
-        const u = new URL(trimmed);
-        return u.protocol === 'https:' && Boolean(u.host);
-    } catch {
-        return false;
-    }
-};
-
 const channelPickerPlaceholder = (hasTeams: boolean, loading: boolean): string => {
     if (!hasTeams) {
         return 'Add a team first…';
@@ -356,10 +328,7 @@ export const RequestBotModal = () => {
     const [username, setUsername] = useState('');
     const [displayName, setDisplayName] = useState('');
     const [purpose, setPurpose] = useState('');
-    const [architectureURL, setArchitectureURL] = useState('');
-    const [integrationURL, setIntegrationURL] = useState('');
-    const [hostingEnv, setHostingEnv] = useState<HostingEnv>('ci_cd');
-    const [hostingOtherDetail, setHostingOtherDetail] = useState('');
+    const [backupOwner, setBackupOwner] = useState('');
 
     const [teams, setTeams] = useState<BotHomeTeam[]>([]);
     const [channels, setChannels] = useState<BotHomeChannel[]>([]);
@@ -386,7 +355,16 @@ export const RequestBotModal = () => {
     const [botForm, setBotForm] = useState<BotForm | null | typeof botFormLoading>(botFormLoading);
     const [termsOpen, setTermsOpen] = useState(false);
     const [termsAccepted, setTermsAccepted] = useState(false);
-    const [archConfirmOpen, setArchConfirmOpen] = useState(false);
+
+    // The bot questionnaire: the form values it was downloaded with, and
+    // the staged upload the request will carry.
+    const [questionnaireFor, setQuestionnaireFor] = useState('');
+    const [questionnaireId, setQuestionnaireId] = useState('');
+    const [questionnaireSummary, setQuestionnaireSummary] = useState('');
+    const [questionnaireError, setQuestionnaireError] = useState('');
+    const [questionnaireUploading, setQuestionnaireUploading] = useState(false);
+    const [questionnaireInputKey, setQuestionnaireInputKey] = useState(0);
+    const questionnaireUpload = useRef(0);
 
     const [submitting, setSubmitting] = useState(false);
     const [error, setError] = useState('');
@@ -397,10 +375,7 @@ export const RequestBotModal = () => {
         setUsername('');
         setDisplayName('');
         setPurpose('');
-        setArchitectureURL('');
-        setIntegrationURL('');
-        setHostingEnv('ci_cd');
-        setHostingOtherDetail('');
+        setBackupOwner('');
         setTeams([]);
         setChannels([]);
         setTeamIds([]);
@@ -420,10 +395,42 @@ export const RequestBotModal = () => {
         setOutgoingCallbackURL('');
         setTermsOpen(false);
         setTermsAccepted(false);
-        setArchConfirmOpen(false);
+        setQuestionnaireFor('');
+        setQuestionnaireId('');
+        setQuestionnaireSummary('');
+        setQuestionnaireError('');
+        setQuestionnaireUploading(false);
+        setQuestionnaireInputKey((k) => k + 1);
+        questionnaireUpload.current++;
         setError('');
         setSuccess('');
         setSubmitting(false);
+    };
+
+    const attachQuestionnaire = async (file: File | undefined) => {
+        // A reset (closing the form) or a newer file makes this upload's
+        // answer stale: it must not land in the next form.
+        const upload = ++questionnaireUpload.current;
+        setError('');
+        setQuestionnaireId('');
+        setQuestionnaireSummary('');
+        setQuestionnaireError('');
+        if (!file) {
+            return;
+        }
+        setQuestionnaireUploading(true);
+        const result = await uploadBotQuestionnaire(file);
+        if (upload !== questionnaireUpload.current) {
+            return;
+        }
+        setQuestionnaireUploading(false);
+        if (result.error || !result.id) {
+            setQuestionnaireError(result.error || 'Could not read the questionnaire. Try again.');
+            setQuestionnaireInputKey((k) => k + 1);
+            return;
+        }
+        setQuestionnaireId(result.id);
+        setQuestionnaireSummary(`Attached: ${result.answered} of ${result.total} questions answered.`);
     };
 
     const close = () => {
@@ -433,19 +440,13 @@ export const RequestBotModal = () => {
 
     const {dialogRef, onKeyDown: onDialogKeyDown} = useDialogFocusTrap(close, isOpen);
 
-    // The architecture confirm and the Terms each trap focus while open.
-    // They render inside the main dialog, so its trap leaves focus with them
-    // and Escape closes only the top one.
+    // The Terms trap focus while open. They render inside the main dialog,
+    // so its trap leaves focus with them and Escape closes only the Terms.
     const termsVisible = termsOpen && botForm !== botFormLoading && Boolean(botForm?.compliance.enabled);
     const cancelTerms = () => {
         setTermsOpen(false);
         setTermsAccepted(false);
     };
-    const archTrap = useDialogFocusTrap(() => {
-        if (!submitting) {
-            setArchConfirmOpen(false);
-        }
-    }, archConfirmOpen);
     const termsTrap = useDialogFocusTrap(() => {
         if (!submitting) {
             cancelTerms();
@@ -560,6 +561,26 @@ export const RequestBotModal = () => {
     const primaryChannel = channels.find((c) => c.id === channelIds[0]);
     const primaryChannelLabel = primaryChannel ? channelLabel(primaryChannel) : (channelIds[0] || 'Pick a channel above');
 
+    // The home channel is the first channel chip; the home team is its team.
+    const homeChannelId = channelIds[0] || '';
+    const homeTeamId = primaryChannel?.team_id || teamIds[0] || '';
+
+    // What the questionnaire is prefilled with. Changing any of it after
+    // downloading means the copy no longer matches the request.
+    const questionnaireValues = {
+        username: username.trim(),
+        display_name: displayName.trim(),
+        purpose: purpose.trim(),
+        team_id: homeTeamId,
+        channel_id: homeChannelId,
+        backup_owner: backupOwner.trim(),
+        token: requestToken,
+        incoming: requestIncomingWebhook,
+        outgoing: requestOutgoingWebhook,
+    };
+    const questionnaireKey = JSON.stringify(questionnaireValues);
+    const questionnaireReady = Boolean(username.trim() && purpose.trim() && homeTeamId && homeChannelId && backupOwner.trim());
+
     const handleIncomingWebhookToggle = (checked: boolean) => {
         setRequestIncomingWebhook(checked);
         if (checked && !incomingWebhookName) {
@@ -594,18 +615,6 @@ export const RequestBotModal = () => {
         if (!purpose.trim()) {
             return 'A purpose is required: describe what the bot does and why.';
         }
-        if (architectureURL.trim() && !isSecureHTTPSURL(architectureURL)) {
-            return 'Architecture link must be an https address (not http, javascript, or data URLs).';
-        }
-        if (!integrationURL.trim()) {
-            return 'An integration endpoint is required (https URL).';
-        }
-        if (!isSecureHTTPSURL(integrationURL)) {
-            return 'Integration endpoint must be an https address (not http, javascript, or data URLs).';
-        }
-        if (hostingEnv === 'other' && !hostingOtherDetail.trim()) {
-            return 'Specify where the script or service runs when Hosting is Other.';
-        }
         if (!teamIds.length) {
             return 'Pick at least one team.';
         }
@@ -617,6 +626,17 @@ export const RequestBotModal = () => {
         }
         if (channelIds.length > MAX_BOT_JOIN_CHANNELS + 1) {
             return `Pick at most ${MAX_BOT_JOIN_CHANNELS + 1} channels (home plus ${MAX_BOT_JOIN_CHANNELS} more).`;
+        }
+        if (!backupOwner.trim()) {
+            return 'Pick a backup owner: someone who can look after the bot when you can’t.';
+        }
+        if (botForm.questionnaire.enabled) {
+            if (questionnaireUploading) {
+                return 'Wait for the questionnaire to finish uploading.';
+            }
+            if (botForm.questionnaire.required && !questionnaireId) {
+                return 'Attach the completed bot questionnaire.';
+            }
         }
         if (requestOutgoingWebhook) {
             if (!outgoingCallbackURL.trim()) {
@@ -636,8 +656,6 @@ export const RequestBotModal = () => {
         setSubmitting(true);
         setError('');
         try {
-            const homeChannelId = channelIds[0] || '';
-            const homeTeamId = channels.find((c) => c.id === homeChannelId)?.team_id || teamIds[0] || '';
             const extraTeamIds = teamIds.filter((id) => id && id !== homeTeamId);
             const extraChannelIds = channelIds.slice(1);
             const result = await submitBotRequest({
@@ -650,16 +668,14 @@ export const RequestBotModal = () => {
                 outgoing_webhook_display_name: requestOutgoingWebhook ? outgoingWebhookName.trim() : undefined,
                 outgoing_webhook_callback_url: requestOutgoingWebhook ? outgoingCallbackURL.trim() : undefined,
                 purpose: purpose.trim(),
-                architecture_url: architectureURL.trim() || undefined,
+                backup_owner: backupOwner.trim(),
                 home_team_id: homeTeamId,
                 home_channel_id: homeChannelId,
                 join_team_ids: extraTeamIds.length ? extraTeamIds : undefined,
                 join_channel_ids: extraChannelIds.length ? extraChannelIds : undefined,
                 profile_image: profileImage || undefined,
-                integration_endpoint: integrationURL.trim(),
-                hosting_env: hostingEnv,
-                hosting_other_detail: hostingEnv === 'other' ? hostingOtherDetail.trim() : undefined,
                 ...(botForm.compliance.enabled ? {compliance_accepted: true, compliance_text_hash: botForm.compliance.sha256} : {}),
+                ...(questionnaireId ? {questionnaire_id: questionnaireId} : {}),
             });
             if (result.error) {
                 setError(result.error);
@@ -672,18 +688,7 @@ export const RequestBotModal = () => {
             setSubmitting(false);
             setTermsOpen(false);
             setTermsAccepted(false);
-            setArchConfirmOpen(false);
         }
-    };
-
-    const continueAfterArch = () => {
-        setArchConfirmOpen(false);
-        if (botForm !== botFormLoading && botForm?.compliance.enabled) {
-            setTermsAccepted(false);
-            setTermsOpen(true);
-            return;
-        }
-        sendRequest();
     };
 
     const beginSubmit = () => {
@@ -701,11 +706,12 @@ export const RequestBotModal = () => {
             return;
         }
         setError('');
-        if (!architectureURL.trim()) {
-            setArchConfirmOpen(true);
+        if (botForm !== botFormLoading && botForm?.compliance.enabled) {
+            setTermsAccepted(false);
+            setTermsOpen(true);
             return;
         }
-        continueAfterArch();
+        sendRequest();
     };
 
     return (
@@ -772,32 +778,47 @@ export const RequestBotModal = () => {
                         <div style={fieldStyle}>
                             <label htmlFor='bot-profile-image'>{'Profile image (optional)'}</label>
                             <div style={{display: 'flex', alignItems: 'center', gap: 12}}>
-                                {profilePreview ? (
-                                    <img
-                                        src={profilePreview}
-                                        alt='Bot profile preview'
-                                        width={64}
-                                        height={64}
-                                        style={{borderRadius: '50%', objectFit: 'cover', border: '1px solid var(--center-channel-color-16, rgba(61,60,64,0.16))'}}
-                                    />
-                                ) : (
-                                    <div
-                                        aria-hidden={true}
-                                        style={{
-                                            width: 64,
-                                            height: 64,
-                                            borderRadius: '50%',
-                                            background: 'var(--center-channel-color-08, rgba(61,60,64,0.08))',
-                                            border: '1px dashed var(--center-channel-color-24, rgba(61,60,64,0.24))',
-                                        }}
-                                    />
-                                )}
+                                <button
+                                    type='button'
+                                    data-testid='bot-profile-image-pick'
+                                    aria-label={profilePreview ? 'Change profile image' : 'Choose a profile image'}
+                                    title={profilePreview ? 'Change image' : 'Choose an image'}
+                                    disabled={submitting || profileBusy}
+                                    onClick={() => profileInputRef.current?.click()}
+                                    style={{
+                                        width: 64,
+                                        height: 64,
+                                        flex: '0 0 64px',
+                                        padding: 0,
+                                        borderRadius: '50%',
+                                        overflow: 'hidden',
+                                        cursor: submitting || profileBusy ? 'default' : 'pointer',
+                                        background: 'var(--center-channel-color-08, rgba(61,60,64,0.08))',
+                                        border: profilePreview ? '1px solid var(--center-channel-color-16, rgba(61,60,64,0.16))' : '1px dashed var(--center-channel-color-32, rgba(61,60,64,0.32))',
+                                        display: 'flex',
+                                        alignItems: 'center',
+                                        justifyContent: 'center',
+                                        fontSize: 24,
+                                        color: 'var(--center-channel-color-56, rgba(61,60,64,0.56))',
+                                    }}
+                                >
+                                    {profilePreview ? (
+                                        <img
+                                            src={profilePreview}
+                                            alt='Bot profile preview'
+                                            width={64}
+                                            height={64}
+                                            style={{objectFit: 'cover'}}
+                                        />
+                                    ) : '+'}
+                                </button>
                                 <div style={{flex: 1}}>
                                     <input
                                         ref={profileInputRef}
                                         id='bot-profile-image'
                                         type='file'
                                         accept='image/png,image/jpeg'
+                                        style={{display: 'none'}}
                                         disabled={submitting || profileBusy}
                                         onChange={async (e) => {
                                             const file = e.target.files?.[0];
@@ -831,11 +852,18 @@ export const RequestBotModal = () => {
                                             }
                                         }}
                                     />
+                                    <button
+                                        type='button'
+                                        className='btn btn-link'
+                                        style={{paddingLeft: 0}}
+                                        disabled={submitting || profileBusy}
+                                        onClick={() => profileInputRef.current?.click()}
+                                    >{profilePreview ? 'Change image' : 'Upload image'}</button>
                                     {profilePreview ? (
                                         <button
                                             type='button'
                                             className='btn btn-link'
-                                            style={{paddingLeft: 0, marginTop: 4}}
+                                            style={{marginLeft: 8}}
                                             disabled={submitting || profileBusy}
                                             onClick={() => {
                                                 setProfileImage('');
@@ -866,112 +894,66 @@ export const RequestBotModal = () => {
                             <small style={{opacity: 0.6}}>{'Required. This also becomes the bot’s Mattermost profile description.'}</small>
                         </div>
 
-                        <div style={sectionStyle}>
-                            <div style={{fontWeight: 600, marginBottom: 8}}>{'Security declaration'}</div>
-                            <ChipMultiSelect
-                                id='bot-teams'
-                                label='Teams'
-                                options={teams.map((t) => ({
-                                    id: t.id,
-                                    label: t.display_name || t.name,
-                                }))}
-                                selectedIds={teamIds}
-                                onChange={(ids) => setTeamIds(ids.slice(0, MAX_BOT_JOIN_TEAMS + 1))}
-                                disabled={submitting}
-                                loading={loadingTeams}
-                                placeholder={loadingTeams ? 'Loading teams…' : 'Add a team…'}
-                                help='Required. Pick teams you belong to — nothing is pre-selected. The bot joins each on approval.'
+                        <ChipMultiSelect
+                            id='bot-teams'
+                            label='Teams'
+                            options={teams.map((t) => ({
+                                id: t.id,
+                                label: t.display_name || t.name,
+                            }))}
+                            selectedIds={teamIds}
+                            onChange={(ids) => setTeamIds(ids.slice(0, MAX_BOT_JOIN_TEAMS + 1))}
+                            disabled={submitting}
+                            loading={loadingTeams}
+                            placeholder={loadingTeams ? 'Loading teams…' : 'Add a team…'}
+                            help='Required. Pick teams you belong to — nothing is pre-selected. The bot joins each on approval.'
+                        />
+                        <ChipMultiSelect
+                            id='bot-channels'
+                            label='Channels'
+                            options={channels.map((c) => {
+                                const teamName = teams.find((t) => t.id === c.team_id)?.display_name ||
+                                    teams.find((t) => t.id === c.team_id)?.name;
+                                const showTeam = teamIds.length > 1 || Boolean(teamName);
+                                const base = showTeam ? `~${c.name} · ${teamName || 'team'}` : `~${c.name}`;
+                                return {
+                                    id: c.id,
+                                    label: channelIds[0] === c.id ? `${base} (home / webhooks)` : base,
+                                    menuLabel: channelLabel(c, showTeam ? teamName : undefined),
+                                };
+                            })}
+                            selectedIds={channelIds}
+                            onChange={(ids) => setChannelIds(ids.slice(0, MAX_BOT_JOIN_CHANNELS + 1))}
+                            disabled={submitting || !teamIds.length}
+                            loading={loadingChannels}
+                            placeholder={channelPickerPlaceholder(teamIds.length > 0, loadingChannels)}
+                            help='Required. Pick channels on the teams above. The first chip is the home channel and optional webhook target; the bot joins all listed channels on approval.'
+                        />
+                        {homeLoadError ? <div
+                            className='alert alert-danger'
+                            style={{marginBottom: 16}}
+                                         >{homeLoadError}</div> : null}
+                        <div style={fieldStyle}>
+                            <label htmlFor='bot-backup-owner'>{'Backup owner'}</label>
+                            <MemberPicker
+                                inputId='bot-backup-owner'
+                                value={backupOwner}
+                                onChange={setBackupOwner}
+                                teamId={homeTeamId || undefined}
+                                single={true}
+                                noBots={true}
+                                disabled={!homeTeamId || submitting}
+                                placeholder='Type a username'
                             />
-                            <ChipMultiSelect
-                                id='bot-channels'
-                                label='Channels'
-                                options={channels.map((c) => {
-                                    const teamName = teams.find((t) => t.id === c.team_id)?.display_name ||
-                                        teams.find((t) => t.id === c.team_id)?.name;
-                                    const showTeam = teamIds.length > 1 || Boolean(teamName);
-                                    const base = showTeam ? `~${c.name} · ${teamName || 'team'}` : `~${c.name}`;
-                                    return {
-                                        id: c.id,
-                                        label: channelIds[0] === c.id ? `${base} (home / webhooks)` : base,
-                                        menuLabel: channelLabel(c, showTeam ? teamName : undefined),
-                                    };
-                                })}
-                                selectedIds={channelIds}
-                                onChange={(ids) => setChannelIds(ids.slice(0, MAX_BOT_JOIN_CHANNELS + 1))}
-                                disabled={submitting || !teamIds.length}
-                                loading={loadingChannels}
-                                placeholder={channelPickerPlaceholder(teamIds.length > 0, loadingChannels)}
-                                help='Required. Pick channels on the teams above. The first chip is the home channel and optional webhook target; the bot joins all listed channels on approval.'
-                            />
-                            {homeLoadError ? <div
-                                className='alert alert-danger'
-                                style={{marginBottom: 16}}
-                                             >{homeLoadError}</div> : null}
-                            <div style={fieldStyle}>
-                                <label>{'Mattermost role'}</label>
-                                <div style={readOnlyFieldStyle}>{'Regular user (member); never Team Admin or System Admin'}</div>
-                            </div>
-                            <div style={fieldStyle}>
-                                <label>{'Transit security'}</label>
-                                <div style={readOnlyFieldStyle}>{'The integration endpoint must be an https address (checked on submit)'}</div>
-                            </div>
-                            <div style={fieldStyle}>
-                                <label>{'Activity logs'}</label>
-                                <div style={readOnlyFieldStyle}>{'Request Hub audit history; forensic pull by bot user ID after approval'}</div>
-                            </div>
-                            <div style={fieldStyle}>
-                                <label htmlFor='bot-arch'>{'Architecture link (optional)'}</label>
-                                <input
-                                    id='bot-arch'
-                                    className='form-control'
-                                    value={architectureURL}
-                                    placeholder='https://…'
-                                    onChange={(e) => setArchitectureURL(e.target.value)}
-                                />
-                                <small style={{opacity: 0.6}}>{'https link to an architecture or design review. Prefer including one when you have it.'}</small>
-                            </div>
-                            <div style={fieldStyle}>
-                                <label htmlFor='bot-endpoint'>{'Integration endpoint'}</label>
-                                <input
-                                    id='bot-endpoint'
-                                    className='form-control'
-                                    value={integrationURL}
-                                    placeholder='https://ci.example/hooks/mm'
-                                    onChange={(e) => setIntegrationURL(e.target.value)}
-                                />
-                                <small style={{opacity: 0.6}}>{'Required https URL of the integration that drives this bot.'}</small>
-                            </div>
-                            <fieldset style={fieldStyle}>
-                                <legend style={{fontSize: 14, fontWeight: 600, border: 'none', marginBottom: 4}}>{'Where does the script / service run?'}</legend>
-                                {HOSTING_OPTIONS.map((opt) => (
-                                    <label
-                                        key={opt.value}
-                                        style={checkRowStyle}
-                                    >
-                                        <input
-                                            type='radio'
-                                            name='bot-hosting'
-                                            checked={hostingEnv === opt.value}
-                                            onChange={() => setHostingEnv(opt.value)}
-                                            disabled={submitting}
-                                        />{' '}{opt.label}
-                                    </label>
-                                ))}
-                                <small style={{opacity: 0.6}}>{'Where the integration that drives this bot runs (not which Mattermost environment).'}</small>
-                            </fieldset>
-                            {hostingEnv === 'other' ? (
-                                <div style={fieldStyle}>
-                                    <label htmlFor='bot-hosting-other'>{'Specify hosting'}</label>
-                                    <input
-                                        id='bot-hosting-other'
-                                        className='form-control'
-                                        value={hostingOtherDetail}
-                                        maxLength={120}
-                                        placeholder='e.g. air-gapped appliance in building A'
-                                        onChange={(e) => setHostingOtherDetail(e.target.value)}
-                                    />
-                                </div>
-                            ) : null}
+                            <small style={{opacity: 0.6}}>{'Someone on the home team (the first channel’s team), other than you, who can look after the bot when you can’t.'}</small>
+                        </div>
+                        <div
+                            style={fieldStyle}
+                            data-testid='bot-mattermost-role'
+                        >
+                            <div style={{fontWeight: 600, marginBottom: 4}}>{'Mattermost role'}</div>
+                            <div>{'Regular user (member)'}</div>
+                            <small style={{opacity: 0.6}}>{'Fixed for every bot: never Team Admin or System Admin. Ask for more access separately once the bot exists.'}</small>
                         </div>
 
                         <div style={sectionStyle}>
@@ -1070,6 +1052,62 @@ export const RequestBotModal = () => {
                             )}
                         </div>
 
+                        {botForm !== botFormLoading && botForm?.questionnaire.enabled ? (
+                            <div style={sectionStyle}>
+                                <div style={{fontWeight: 600, marginBottom: 8}}>
+                                    {botForm.questionnaire.required ? 'Bot questionnaire' : 'Bot questionnaire (optional)'}
+                                </div>
+                                <p style={{marginTop: 0}}>
+                                    {'Download the questionnaire, answer it in a PDF reader and attach it here. Everything above is filled in for you.'}
+                                </p>
+                                <div style={fieldStyle}>
+                                    {questionnaireReady ? (
+                                        <a
+                                            className='btn btn-tertiary'
+                                            href={botQuestionnaireURL(questionnaireValues)}
+                                            download={true}
+                                            onClick={() => setQuestionnaireFor(questionnaireKey)}
+                                        >{'Download questionnaire'}</a>
+                                    ) : (
+                                        <small style={{opacity: 0.6}}>{'Fill in the bot username, purpose, a team and channel, and the backup owner to download the questionnaire.'}</small>
+                                    )}
+                                    {questionnaireFor && questionnaireFor !== questionnaireKey ? (
+                                        <div
+                                            className='alert alert-warning'
+                                            style={{marginTop: 8}}
+                                        >{'You changed the form after downloading. Download the questionnaire again so it matches.'}</div>
+                                    ) : null}
+                                </div>
+                                <div style={fieldStyle}>
+                                    <label htmlFor='bot-questionnaire'>{'Completed questionnaire (PDF)'}</label>
+                                    <input
+                                        key={questionnaireInputKey}
+                                        id='bot-questionnaire'
+                                        type='file'
+                                        accept='application/pdf,.pdf'
+                                        className='form-control'
+                                        disabled={questionnaireUploading || submitting}
+                                        onChange={(e) => attachQuestionnaire(e.target.files?.[0])}
+                                    />
+                                    {questionnaireUploading ? <small>{'Reading the questionnaire…'}</small> : null}
+                                    {questionnaireSummary ? (
+                                        <div
+                                            className='alert alert-success'
+                                            role='status'
+                                            style={{marginTop: 8}}
+                                        >{questionnaireSummary}</div>
+                                    ) : null}
+                                    {questionnaireError ? (
+                                        <div
+                                            className='alert alert-danger'
+                                            role='alert'
+                                            style={{marginTop: 8}}
+                                        >{questionnaireError}</div>
+                                    ) : null}
+                                </div>
+                            </div>
+                        ) : null}
+
                         {botForm !== botFormLoading && botForm?.compliance.enabled ? (
                             <p style={{opacity: 0.72, marginBottom: 16}}>
                                 {'Submitting opens the Terms and Conditions for you to review and agree.'}
@@ -1098,44 +1136,6 @@ export const RequestBotModal = () => {
                         </div>
                     </div>
                 )}
-
-                {archConfirmOpen ? (
-                    <div
-                        style={nestedOverlayStyle}
-                        onClick={(e) => e.stopPropagation()}
-                        data-testid='bot-arch-confirm'
-                    >
-                        <div
-                            ref={archTrap.dialogRef}
-                            style={nestedDialogStyle}
-                            role='dialog'
-                            aria-modal={true}
-                            aria-labelledby='rb-arch-title'
-                            tabIndex={-1}
-                            onKeyDown={archTrap.onKeyDown}
-                            onClick={(e) => e.stopPropagation()}
-                        >
-                            <h3
-                                id='rb-arch-title'
-                                style={{marginTop: 0}}
-                            >{'No architecture link'}</h3>
-                            <p>{'You did not include an architecture or design review link. Prefer adding one when you have it. Submit without one?'}</p>
-                            <div style={{textAlign: 'right'}}>
-                                <button
-                                    className='btn btn-tertiary'
-                                    style={{marginRight: 8}}
-                                    onClick={() => setArchConfirmOpen(false)}
-                                    disabled={submitting}
-                                >{'Go back'}</button>
-                                <button
-                                    className='btn btn-primary'
-                                    onClick={continueAfterArch}
-                                    disabled={submitting || profileBusy || loadingChannels}
-                                >{'Submit without architecture link'}</button>
-                            </div>
-                        </div>
-                    </div>
-                ) : null}
 
                 {termsVisible && botForm ? (
                     <div

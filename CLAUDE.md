@@ -12,6 +12,8 @@ This is a minimal Mattermost plugin template. The server is written in Go and th
 - `build/` - build tooling from mattermost-plugin-starter-template (`setup.mk`, `custom.mk`, `manifest/`, `pluginctl/`).
 - `assets/` - plugin icon and other static assets bundled at the top level.
 
+- `docs/BOT_QUESTIONNAIRE_TEMPLATES.md` - how to author a customer's bot questionnaire PDF (the PDF is its own schema). Keep it in step with `server/bot_questionnaire*.go`.
+
 ## Coding conventions
 
 - Match the style of surrounding code.

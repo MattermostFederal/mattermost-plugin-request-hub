@@ -87,12 +87,40 @@
             it again. With the slash command, add <code>--accept-compliance</code>; without it, the reply shows the
             statement. Agents can't submit bot requests while the statement is required.
         </p>
+        <h3 id="questionnaire">Bot questionnaire</h3>
         <p>
-            Every bot request also declares the bot's <em>Purpose</em> (which becomes its profile description), its
-            <em>Integration endpoint</em> (an <code>https://</code> address), where the script or service runs (CI/CD
-            pipeline, on-prem server or VM, cloud VM or Kubernetes, developer workstation, external SaaS or vendor, or
-            other, with a detail) and, optionally, an <code>https://</code> architecture link. The bot is always a
-            regular Mattermost user, never a Team Admin or System Admin; there is no privilege level to pick.
+            When a System Admin has turned on <em>Require bot questionnaire</em> (off by default), a bot request
+            needs the completed <strong>bot questionnaire</strong>, a fillable PDF; otherwise attaching it is
+            optional. Your organization chooses its questions:
+            the built-in one asks about what the bot does, where it runs, its integration endpoint, the data it
+            handles, what it connects to and who looks after it, and a System Admin may have replaced it with your
+            organization's own form. Once the bot username, purpose, home team and channel, and backup owner are
+            filled in, click <em>Download questionnaire</em>. The PDF arrives with what the form already knows (the
+            bot username, display name, purpose, you as requester and owner, the backup owner, the home team and
+            channel, the bot's Mattermost role, the token and webhooks you asked for, and today's date) filled in
+            and locked. Change any of them after downloading and the form asks you to download it again. Answer the rest in a PDF reader (Acrobat, Preview or similar), save it, and attach
+            it under <em>Completed questionnaire (PDF)</em>.
+        </p>
+        <p>
+            The answers are read as soon as you attach the file. If a required question is unanswered the form
+            names it, so you can fill it in and attach the file again. A printed, scanned or flattened PDF has no
+            answers to read. A copy downloaded before your admins changed the questionnaire is refused: download a
+            fresh one. If you change the username or purpose after downloading, download it again so it matches. An
+            attached questionnaire is kept for 24 hours until you submit.
+        </p>
+        <p>
+            Approvers don't need to open the PDF. The approval card shows the questionnaire's status and the answers
+            your admins chose to show there. Every answer is posted in the approval thread with the PDF attached,
+            along with the SHA-256 of the PDF and of the questionnaire it answers, and the answers stay with the
+            request, its audit history and the bot inventory. The slash command and agents can't attach a file, so
+            they can't submit bot requests while the questionnaire is required.
+        </p>
+        <p>
+            Every bot request also names the bot's <em>Purpose</em> (which becomes its profile description) and a
+            <em>Backup owner</em>: someone other than the bot's owner, picked from the people on the home team, who
+            can look after the bot when the owner can't. Bots can't be backup owners. The bot is always a regular
+            Mattermost user, never a Team Admin or System Admin; there is no privilege level to pick. Where the
+            integration runs, its endpoint and an architecture link are asked in the questionnaire.
         </p>
         <p>
             The form asks for the bot's <strong>home team and channel</strong>, from the teams and channels you belong

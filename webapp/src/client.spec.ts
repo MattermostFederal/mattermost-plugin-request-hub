@@ -2,6 +2,7 @@ import {expect, test} from '@playwright/test';
 import manifest from 'manifest';
 
 import {
+    botQuestionnaireURL,
     fetchBotForm,
     fetchEnabledRequestTypes,
     fetchEnabledRequestTypesStrict,
@@ -18,6 +19,7 @@ import {
     submitTeamGuestRequest,
     submitTeamMemberRequest,
     submitWebhookTransferRequest,
+    uploadBotQuestionnaire,
 } from './client';
 import type {ChannelRequestPayload} from './client';
 
@@ -129,7 +131,7 @@ test.describe('fetchPrefixes', () => {
     ['submitTeamAdminRequest', () => submitTeamAdminRequest({team_id: 'team1'}), 'submit_team_admin_request'],
     ['submitTeamMemberRequest', () => submitTeamMemberRequest({team_id: 'team1', nominees: ['alice']}), 'submit_team_member_request'],
     ['submitTeamGuestRequest', () => submitTeamGuestRequest({team_id: 'team1', email: 'guest@example.com', channel_ids: ['chan1']}), 'submit_team_guest_request'],
-    ['submitBotRequest', () => submitBotRequest({username: 'helper-bot', display_name: 'Helper', purpose: 'CI', integration_endpoint: 'https://ci.example/hooks/mm', hosting_env: 'ci_cd', home_team_id: 'team1', home_channel_id: 'chan1'}), 'submit_bot_request'],
+    ['submitBotRequest', () => submitBotRequest({username: 'helper-bot', display_name: 'Helper', purpose: 'CI', backup_owner: 'pat', home_team_id: 'team1', home_channel_id: 'chan1'}), 'submit_bot_request'],
     ['submitIncomingWebhookRequest', () => submitIncomingWebhookRequest({channel_id: 'chan1', display_name: 'Alerts'}), 'submit_incoming_webhook_request'],
     ['submitOutgoingWebhookRequest', () => submitOutgoingWebhookRequest({channel_id: 'chan1', display_name: 'Relay', callback_url: 'https://example.com/hook'}), 'submit_outgoing_webhook_request'],
     ['submitBotTransferRequest', () => submitBotTransferRequest({bot_user_id: 'b1', action: 'transfer', new_owner_user_id: 'u2'}), 'submit_bot_transfer_request'],
@@ -185,17 +187,26 @@ test.describe('fetchSidebarCategories', () => {
 
 test.describe('fetchBotForm', () => {
     test('maps the compliance statement', async () => {
-        mockFetch(200, {compliance: {enabled: true, text: 'Be good.', sha256: 'abc'}, hosting_envs: [{value: 'ci_cd', label: 'CI/CD pipeline'}, {value: 7}]});
+        mockFetch(200, {
+            compliance: {enabled: true, text: 'Be good.', sha256: 'abc'},
+            hosting_envs: [{value: 'ci_cd', label: 'CI/CD pipeline'}, {value: 7}],
+            questionnaire: {enabled: true, required: true},
+        });
         expect(await fetchBotForm()).toEqual({
             compliance: {enabled: true, text: 'Be good.', sha256: 'abc'},
             hosting_envs: [{value: 'ci_cd', label: 'CI/CD pipeline'}],
+            questionnaire: {enabled: true, required: true},
         });
         expect(calls[0].url).toBe(`/plugins/${manifest.id}/api/v1/bot_form`);
     });
 
     test('a statement that is off has no text', async () => {
         mockFetch(200, {compliance: {enabled: false}});
-        expect(await fetchBotForm()).toEqual({compliance: {enabled: false, text: undefined, sha256: undefined}, hosting_envs: []});
+        expect(await fetchBotForm()).toEqual({
+            compliance: {enabled: false, text: undefined, sha256: undefined},
+            hosting_envs: [],
+            questionnaire: {enabled: false, required: false},
+        });
     });
 
     test('returns null on a non-OK status or a network failure', async () => {
@@ -291,5 +302,40 @@ test.describe('fetchEnabledRequestTypesStrict', () => {
     test('throws when the body is unreadable', async () => {
         mockFetch(200);
         await expect(fetchEnabledRequestTypesStrict()).rejects.toThrow();
+    });
+});
+
+test.describe('botQuestionnaireURL', () => {
+    test('carries only the filled-in values', () => {
+        expect(botQuestionnaireURL({username: ' svcbot ', purpose: 'Posts & reports', team_id: '', backup_owner: 'pat', token: true, incoming: false})).toBe(
+            `/plugins/${manifest.id}/api/v1/bot_questionnaire.pdf?username=svcbot&purpose=Posts+%26+reports&backup_owner=pat&token=true`,
+        );
+        expect(botQuestionnaireURL({})).toBe(`/plugins/${manifest.id}/api/v1/bot_questionnaire.pdf`);
+    });
+});
+
+test.describe('uploadBotQuestionnaire', () => {
+    test('posts the PDF as is and maps the staged questionnaire', async () => {
+        mockFetch(200, {id: 'q1', answered: 32, total: 32});
+        const file = new Blob(['%PDF-1.7'], {type: 'application/pdf'});
+        expect(await uploadBotQuestionnaire(file)).toEqual({id: 'q1', answered: 32, total: 32, error: undefined, missing: undefined});
+        expect(calls[0].url).toBe(`/plugins/${manifest.id}/api/v1/bot_questionnaire`);
+        expect(calls[0].init?.method).toBe('POST');
+        expect(calls[0].init?.body).toBe(file);
+        expect((calls[0].init?.headers as Record<string, string>)['Content-Type']).toBe('application/pdf');
+    });
+
+    test('passes on what is missing', async () => {
+        mockFetch(200, {error: 'Answer these and attach the questionnaire again: 1.3.', missing: ['1.3', 7]});
+        expect(await uploadBotQuestionnaire(new Blob([]))).toMatchObject({error: 'Answer these and attach the questionnaire again: 1.3.', missing: ['1.3']});
+    });
+
+    test('names the size limit on 413 and survives a network failure', async () => {
+        mockFetch(413, {});
+        expect(await uploadBotQuestionnaire(new Blob([]))).toEqual({error: 'The questionnaire must be 2 MB or smaller.'});
+        globalThis.fetch = (async () => {
+            throw new Error('offline');
+        }) as typeof fetch;
+        expect((await uploadBotQuestionnaire(new Blob([]))).error).toContain('Could not reach the server');
     });
 });
