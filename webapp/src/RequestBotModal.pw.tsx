@@ -177,8 +177,12 @@ test.describe('RequestBotModal', () => {
         await expect(page.getByRole('option', {name: /alerts/})).toHaveCount(1);
         const channels = page.getByLabel('Channels');
         await channels.focus();
-        await channels.press('ArrowDown');
+
+        // Simulate the Windows sequence (arrow key, then the change it causes)
+        // in the page. A real key press is platform dependent: Linux Chromium
+        // changes the closed select itself, macOS opens the list instead.
         await channels.evaluate((el: HTMLSelectElement) => {
+            el.dispatchEvent(new KeyboardEvent('keydown', {key: 'ArrowDown', bubbles: true}));
             el.value = 'chan9';
             el.dispatchEvent(new Event('change', {bubbles: true}));
         });
