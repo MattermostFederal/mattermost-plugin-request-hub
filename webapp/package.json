@@ -17,10 +17,10 @@
     "test:coverage-merged": "rm -rf .v8-merged-coverage && mkdir -p .v8-merged-coverage && cp .v8-unit-coverage/*.json .v8-merged-coverage/ 2>/dev/null; cp .v8-ct-coverage/*.json .v8-merged-coverage/ 2>/dev/null; c8 report --config=c8-merged.json --temp-directory=.v8-merged-coverage --reports-dir=coverage-merged --reporter=text --reporter=html"
   },
   "devDependencies": {
-    "@babel/core": "7.29.13",
-    "@babel/preset-env": "7.29.14",
-    "@babel/preset-react": "7.29.7",
-    "@babel/preset-typescript": "7.29.7",
+    "@babel/core": "7.29.17",
+    "@babel/preset-env": "7.29.17",
+    "@babel/preset-react": "7.29.17",
+    "@babel/preset-typescript": "7.29.17",
     "@mattermost/types": "11.9.0",
     "@playwright/experimental-ct-react": "1.62.1",
     "@playwright/test": "1.62.1",
