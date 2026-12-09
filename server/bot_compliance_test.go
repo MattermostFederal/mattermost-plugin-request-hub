@@ -11,40 +11,47 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func TestBotComplianceText_BlankUsesTheDefault(t *testing.T) {
-	require.Equal(t, defaultBotComplianceText, (&configuration{BotComplianceStatement: "  \n "}).BotComplianceText())
-	require.Equal(t, "Be good.", (&configuration{BotComplianceStatement: " Be good. "}).BotComplianceText())
+func TestBotComplianceText_BlankUsesTheDefaultPack(t *testing.T) {
+	got := (&configuration{BotComplianceStatement: "  \n "}).BotComplianceText()
+	require.Equal(t, joinBotComplianceSections(defaultBotComplianceSections()), got)
+	require.Equal(t, "Terms and Conditions\n\nBe good.", (&configuration{BotComplianceStatement: " Be good. "}).BotComplianceText())
 }
 
 func TestCheckBotCompliance(t *testing.T) {
 	on := &configuration{BotComplianceEnabled: true, BotComplianceStatement: "Be good."}
-	hash := complianceHash("Be good.")
+	hash := complianceHash(on.BotComplianceText())
+	sectionHashes := botComplianceSectionHashMap(on.effectiveBotComplianceSections())
 
 	t.Run("not required", func(t *testing.T) {
-		bc, err := checkBotCompliance(&configuration{}, false, "")
+		bc, err := checkBotCompliance(&configuration{}, false, "", nil)
 		require.NoError(t, err)
 		require.Nil(t, bc)
 	})
 	t.Run("not accepted", func(t *testing.T) {
-		_, err := checkBotCompliance(on, false, hash)
+		_, err := checkBotCompliance(on, false, hash, sectionHashes)
 		require.EqualError(t, err, botComplianceRequiredMsg)
 	})
 	t.Run("statement changed since it was shown", func(t *testing.T) {
-		_, err := checkBotCompliance(on, true, complianceHash("Be nice."))
+		_, err := checkBotCompliance(on, true, complianceHash("Be nice."), sectionHashes)
 		require.EqualError(t, err, botComplianceChangedMsg)
 	})
 	for name, shown := range map[string]string{"no hash": "", "blank hash": "  "} {
 		t.Run(name, func(t *testing.T) {
-			_, err := checkBotCompliance(on, true, shown)
+			_, err := checkBotCompliance(on, true, shown, sectionHashes)
 			require.EqualError(t, err, botComplianceUnseenMsg)
 		})
 	}
 	t.Run("shown hash matches", func(t *testing.T) {
-		bc, err := checkBotCompliance(on, true, hash)
+		bc, err := checkBotCompliance(on, true, hash, sectionHashes)
 		require.NoError(t, err)
-		require.Equal(t, "Be good.", bc.Text)
+		require.Equal(t, "Terms and Conditions\n\nBe good.", bc.Text)
 		require.Equal(t, hash, bc.TextSHA256)
+		require.Len(t, bc.Sections, 1)
 		require.NotZero(t, bc.AcceptedAt)
+	})
+	t.Run("missing section hash", func(t *testing.T) {
+		_, err := checkBotCompliance(on, true, hash, map[string]string{})
+		require.ErrorContains(t, err, "Accept every Terms section")
 	})
 }
 
@@ -80,16 +87,20 @@ func TestSubmitBotRequest_StoresAndAuditsTheAcceptance(t *testing.T) {
 	p.setConfiguration(&configuration{TwoStepApproverMode: twoStepModeSystemAdmin, ApprovalTeam: "appteam", AllowBotTokenRequests: true, BotComplianceEnabled: true})
 	events := captureAudit(p)
 
+	packText := joinBotComplianceSections(defaultBotComplianceSections())
+	packHash := complianceHash(packText)
 	_, err := p.submitBotRequest("u_req", declared(botRequestInput{
 		Username: "svcbot", DisplayName: "Service Bot",
-		ComplianceAccepted: true, ComplianceTextHash: complianceHash(defaultBotComplianceText),
+		ComplianceAccepted:      true,
+		ComplianceTextHash:      packHash,
+		ComplianceSectionHashes: botComplianceSectionHashMap(defaultBotComplianceSections()),
 	}))
 	require.NoError(t, err)
 
 	require.NotNil(t, stored.Compliance)
-	require.Equal(t, defaultBotComplianceText, stored.Compliance.Text)
-	hash := complianceHash(defaultBotComplianceText)
-	require.Equal(t, hash, stored.Compliance.TextSHA256)
+	require.Equal(t, packText, stored.Compliance.Text)
+	require.Equal(t, packHash, stored.Compliance.TextSHA256)
+	require.Len(t, stored.Compliance.Sections, len(defaultBotComplianceSections()))
 
 	require.Equal(t, 1, countEvents(*events, eventSubmitted))
 	for _, e := range *events {
@@ -97,10 +108,9 @@ func TestSubmitBotRequest_StoresAndAuditsTheAcceptance(t *testing.T) {
 			continue
 		}
 		require.Equal(t, true, e.Detail["compliance_accepted"])
-		require.Equal(t, hash, e.Detail["compliance_text_sha256"])
+		require.Equal(t, packHash, e.Detail["compliance_text_sha256"])
 		require.Equal(t, stored.Compliance.AcceptedAt, e.Detail["compliance_accepted_at"])
-		require.Contains(t, e.Note, "accepted the bot compliance statement (sha256 "+hash[:8]+")")
-		require.NotContains(t, e.Note, defaultBotComplianceText)
+		require.Contains(t, e.Note, "accepted the bot compliance statement (sha256 "+packHash[:8]+")")
 	}
 }
 
@@ -145,8 +155,9 @@ func TestBotRequestDialog_AddsTheStatementWhenRequired(t *testing.T) {
 
 	p.setConfiguration(&configuration{BotComplianceEnabled: true, BotComplianceStatement: "Line one.\nLine two."})
 	on := p.botRequestDialog("~town-square")
-	require.Equal(t, complianceHash("Line one.\nLine two."), on.State)
-	require.Contains(t, on.IntroductionText, "> Line one.\n> Line two.")
+	pack := "Terms and Conditions\n\nLine one.\nLine two."
+	require.Equal(t, complianceHash(pack), on.State)
+	require.Contains(t, on.IntroductionText, "> Terms and Conditions\n> \n> Line one.\n> Line two.")
 	last := on.Elements[len(on.Elements)-1]
 	require.Equal(t, fieldBotCompliance, last.Name)
 	require.Equal(t, "bool", last.Type)
@@ -171,7 +182,7 @@ func TestBotSlashCommand_ShowsTheStatementWithoutTheFlag(t *testing.T) {
 	resp, appErr := p.ExecuteCommand(nil, commandArgs("bot svcbot Service Bot"))
 
 	require.Nil(t, appErr)
-	require.Equal(t, "Bot requests need you to accept this statement:\n\n> Be good.\n\nTo accept it, run the command again with `--accept-compliance`.", resp.Text)
+	require.Equal(t, "Bot requests need you to accept this statement:\n\n> Terms and Conditions\n> \n> Be good.\n\nTo accept it, run the command again with `--accept-compliance`.", resp.Text)
 	api.AssertNotCalled(t, "KVSet", mock.Anything, mock.Anything)
 
 	resp, appErr = p.ExecuteCommand(nil, commandArgs("bot svcbot Service Bot --accept-compliance yes"))
@@ -194,8 +205,27 @@ func TestHandleBotForm(t *testing.T) {
 	w = serve(p, http.MethodGet, routeBotForm, "u1", "")
 	var form botFormDTO
 	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &form))
-	require.Equal(t, botComplianceDTO{Enabled: true, Text: "Be good.", SHA256: complianceHash("Be good.")}, form.Compliance)
+	pack := "Terms and Conditions\n\nBe good."
+	require.True(t, form.Compliance.Enabled)
+	require.Equal(t, pack, form.Compliance.Text)
+	require.Equal(t, complianceHash(pack), form.Compliance.SHA256)
+	require.Len(t, form.Compliance.Sections, 1)
+
+	p.setConfiguration(&configuration{BotComplianceEnabled: true})
+	w = serve(p, http.MethodGet, routeBotForm, "u1", "")
+	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &form))
+	require.Len(t, form.Compliance.Sections, len(defaultBotComplianceSections()))
+	require.Equal(t, "authorized_use", form.Compliance.Sections[0].ID)
 
 	w = serve(p, http.MethodGet, routeBotForm, "", "")
 	require.Equal(t, http.StatusUnauthorized, w.Code)
+}
+
+func TestParseBotComplianceSections_JSON(t *testing.T) {
+	raw := `[{"id":"a","title":"A","text":"Body A","required":true},{"title":"B","text":"Body B"}]`
+	sections, ok := parseBotComplianceSections(raw)
+	require.True(t, ok)
+	require.Len(t, sections, 2)
+	require.Equal(t, "a", sections[0].ID)
+	require.Equal(t, "b", sections[1].ID)
 }

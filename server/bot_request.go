@@ -114,10 +114,11 @@ type botRequestInput struct {
 	OutgoingWebhookDisplayName string
 	OutgoingWebhookCallbackURL string
 	// ComplianceAccepted is the requester's tick on the compliance
-	// statement; ComplianceTextHash the hash of the statement they were
-	// shown, required while the statement is.
-	ComplianceAccepted bool
-	ComplianceTextHash string
+	// statement; ComplianceTextHash the pack hash they were shown.
+	// ComplianceSectionHashes maps section id → body sha256 for each step.
+	ComplianceAccepted      bool
+	ComplianceTextHash      string
+	ComplianceSectionHashes map[string]string
 }
 
 // maxBotJoinChannels caps extra channels beyond home on one bot request.
@@ -174,7 +175,7 @@ func (p *Plugin) submitBotRequest(requesterID string, input botRequestInput) (su
 	if declErr != nil {
 		return "", declErr
 	}
-	compliance, complianceErr := checkBotCompliance(p.getConfiguration(), input.ComplianceAccepted, input.ComplianceTextHash)
+	compliance, complianceErr := checkBotCompliance(p.getConfiguration(), input.ComplianceAccepted, input.ComplianceTextHash, input.ComplianceSectionHashes)
 	if complianceErr != nil {
 		return "", complianceErr
 	}
