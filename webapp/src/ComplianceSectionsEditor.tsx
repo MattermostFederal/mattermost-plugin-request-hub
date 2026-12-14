@@ -1,9 +1,9 @@
-import manifest from 'manifest';
-import React, {useEffect, useMemo, useState} from 'react';
+import React, {useEffect, useMemo, useRef, useState} from 'react';
 
 // ComplianceSectionsEditor: System Console custom setting for
-// BotComplianceSections. Only interactive when BotComplianceEnabled is on.
-// Admins pick built-in defaults or Custom (editable title/body sections).
+// BotComplianceSections. Admins pick built-in defaults or Custom
+// (editable title/body sections). Editing is always available so Terms
+// can be prepared before Require bot Terms is turned on.
 
 type Props = {
     id: string;
@@ -23,7 +23,14 @@ export type ComplianceSectionRow = {
     required: boolean;
 };
 
+type DraftRow = ComplianceSectionRow & {
+    /** Stable React key; never derived from editable title/id. */
+    draftKey: string;
+};
+
 const MAX_SECTIONS = 15;
+const MAX_TITLE = 120;
+const MAX_TEXT = 8000;
 
 /** Built-in pack — keep in sync with server defaultBotComplianceSections(). */
 export const DEFAULT_COMPLIANCE_SECTIONS: ComplianceSectionRow[] = [
@@ -65,6 +72,16 @@ export const DEFAULT_COMPLIANCE_SECTIONS: ComplianceSectionRow[] = [
     },
 ];
 
+let draftKeySeq = 0;
+function nextDraftKey(): string {
+    draftKeySeq += 1;
+    return `draft_${draftKeySeq}`;
+}
+
+function toDraftRows(rows: ComplianceSectionRow[]): DraftRow[] {
+    return rows.map((r) => ({...r, draftKey: nextDraftKey()}));
+}
+
 export function parseComplianceSections(raw: string): ComplianceSectionRow[] {
     if (!raw || !raw.trim()) {
         return [];
@@ -98,7 +115,8 @@ export function parseComplianceSections(raw: string): ComplianceSectionRow[] {
     }
 }
 
-export function serializeComplianceSections(rows: ComplianceSectionRow[]): string {
+/** Serialize only complete rows. Incomplete drafts stay local. */
+export function serializeComplianceSections(rows: ComplianceSectionRow[]): string | null {
     const cleaned = rows.
         map((r) => ({
             id: (r.id || slugSectionID(r.title, 0)).trim(),
@@ -107,7 +125,51 @@ export function serializeComplianceSections(rows: ComplianceSectionRow[]): strin
             required: true,
         })).
         filter((r) => r.title || r.text);
+
+    if (cleaned.length === 0) {
+        return null;
+    }
+    for (const r of cleaned) {
+        if (!r.title || !r.text) {
+            return null;
+        }
+        if (r.title.length > MAX_TITLE || r.text.length > MAX_TEXT) {
+            return null;
+        }
+    }
+    if (cleaned.length > MAX_SECTIONS) {
+        return null;
+    }
     return JSON.stringify(cleaned);
+}
+
+export function validateComplianceDrafts(rows: ComplianceSectionRow[]): string | null {
+    if (rows.length === 0) {
+        return 'Add at least one Terms section.';
+    }
+    if (rows.length > MAX_SECTIONS) {
+        return `At most ${MAX_SECTIONS} sections are allowed.`;
+    }
+    for (let i = 0; i < rows.length; i++) {
+        const title = rows[i].title.trim();
+        const text = rows[i].text.trim();
+        if (!title && !text) {
+            return `Section ${i + 1} is empty. Remove it or fill it in.`;
+        }
+        if (!title) {
+            return `Section ${i + 1} needs a title.`;
+        }
+        if (!text) {
+            return `Section ${i + 1} needs a body.`;
+        }
+        if (title.length > MAX_TITLE) {
+            return `Section ${i + 1} title is too long (max ${MAX_TITLE}).`;
+        }
+        if (text.length > MAX_TEXT) {
+            return `Section ${i + 1} body is too long (max ${MAX_TEXT}).`;
+        }
+    }
+    return null;
 }
 
 export function slugSectionID(title: string, index: number): string {
@@ -120,80 +182,81 @@ export function slugSectionID(title: string, index: number): string {
     return slug || `section_${index + 1}`;
 }
 
-function readSiblingBool(props: Pick<Props, 'config' | 'currentState'>, key: string): boolean {
-    const pluginID = manifest.id;
-    const readFrom = (source?: Record<string, unknown>): boolean | undefined => {
-        if (!source) {
-            return undefined;
-        }
-        const plugins = (source.PluginSettings as {Plugins?: Record<string, Record<string, unknown>>} | undefined)?.Plugins;
-        const pluginCfg = plugins?.[pluginID];
-        if (!pluginCfg) {
-            return undefined;
-        }
-        const v = pluginCfg[key] ?? pluginCfg[key.toLowerCase()];
-        if (typeof v === 'boolean') {
-            return v;
-        }
-        if (typeof v === 'string') {
-            return v.toLowerCase() === 'true';
-        }
-        return undefined;
-    };
-    return readFrom(props.currentState) ?? readFrom(props.config) ?? false;
-}
-
 type TermsMode = 'builtin' | 'custom';
 
 export const ComplianceSectionsEditor: React.FC<Props> = (props) => {
-    const enabled = readSiblingBool(props, 'BotComplianceEnabled');
     const storedRows = useMemo(() => parseComplianceSections(props.value || ''), [props.value]);
-    const mode: TermsMode = storedRows.length > 0 ? 'custom' : 'builtin';
+    const mode: TermsMode = (props.value || '').trim() ? 'custom' : 'builtin';
 
-    const [rows, setRows] = useState<ComplianceSectionRow[]>(
-        storedRows.length > 0 ? storedRows : DEFAULT_COMPLIANCE_SECTIONS.map((r) => ({...r})),
+    const [rows, setRows] = useState<DraftRow[]>(() =>
+        toDraftRows(storedRows.length > 0 ? storedRows : DEFAULT_COMPLIANCE_SECTIONS.map((r) => ({...r}))),
     );
+    const [validationError, setValidationError] = useState<string | null>(null);
+
+    // Last value we pushed via onChange. Host echoes must not wipe local drafts.
+    const lastCommittedRef = useRef(props.value || '');
 
     useEffect(() => {
-        if (storedRows.length > 0) {
-            setRows(storedRows);
+        const incoming = props.value || '';
+        if (incoming === lastCommittedRef.current) {
             return;
         }
-        setRows(DEFAULT_COMPLIANCE_SECTIONS.map((r) => ({...r})));
-    }, [storedRows]);
+        lastCommittedRef.current = incoming;
+        const parsed = parseComplianceSections(incoming);
+        setRows(toDraftRows(parsed.length > 0 ? parsed : DEFAULT_COMPLIANCE_SECTIONS.map((r) => ({...r}))));
+        setValidationError(null);
+    }, [props.value]);
 
-    const commitCustom = (next: ComplianceSectionRow[]) => {
+    const commitIfValid = (next: DraftRow[], forceEmptyBuiltin = false) => {
         setRows(next);
-        props.onChange(props.id, serializeComplianceSections(next));
+        if (forceEmptyBuiltin) {
+            lastCommittedRef.current = '';
+            props.onChange(props.id, '');
+            props.setSaveNeeded?.();
+            setValidationError(null);
+            return;
+        }
+        const err = validateComplianceDrafts(next);
+        setValidationError(err);
+        if (err) {
+            // Keep drafts local; do not push incomplete JSON that the server
+            // would reject and silently replace with built-in Terms.
+            return;
+        }
+        const serialized = serializeComplianceSections(next);
+        if (serialized === null) {
+            setValidationError('Custom Terms are incomplete.');
+            return;
+        }
+        lastCommittedRef.current = serialized;
+        props.onChange(props.id, serialized);
         props.setSaveNeeded?.();
     };
 
     const useBuiltIn = () => {
-        setRows(DEFAULT_COMPLIANCE_SECTIONS.map((r) => ({...r})));
-        props.onChange(props.id, '');
-        props.setSaveNeeded?.();
+        commitIfValid(toDraftRows(DEFAULT_COMPLIANCE_SECTIONS.map((r) => ({...r}))), true);
     };
 
     const useCustom = () => {
         const starter = storedRows.length > 0 ?
-            storedRows :
-            DEFAULT_COMPLIANCE_SECTIONS.map((r) => ({...r}));
-        commitCustom(starter);
+            toDraftRows(storedRows) :
+            toDraftRows(DEFAULT_COMPLIANCE_SECTIONS.map((r) => ({...r})));
+        commitIfValid(starter);
     };
 
-    if (!enabled) {
-        return (
-            <div style={{padding: '8px 0', opacity: 0.75}}>
-                <p style={{margin: 0}}>
-                    {'Turn on Require bot Terms acceptance above to choose built-in defaults or write your own. Terms stay off until you opt in.'}
-                </p>
-            </div>
-        );
-    }
-
     const updateRow = (idx: number, patch: Partial<ComplianceSectionRow>) => {
-        const next = rows.map((r, i) => (i === idx ? {...r, ...patch} : r));
-        commitCustom(next);
+        const next = rows.map((r, i) => {
+            if (i !== idx) {
+                return r;
+            }
+            const merged = {...r, ...patch};
+            // Keep section id stable while editing title (avoids focus loss + hash churn).
+            if (patch.title !== undefined && (!merged.id || merged.id.startsWith('section_'))) {
+                merged.id = slugSectionID(patch.title, idx);
+            }
+            return merged;
+        });
+        commitIfValid(next);
     };
 
     const addRow = () => {
@@ -201,11 +264,11 @@ export const ComplianceSectionsEditor: React.FC<Props> = (props) => {
             return;
         }
         const id = `section_${rows.length + 1}`;
-        commitCustom([...rows, {id, title: '', text: '', required: true}]);
+        commitIfValid([...rows, {id, title: '', text: '', required: true, draftKey: nextDraftKey()}]);
     };
 
     const removeRow = (idx: number) => {
-        commitCustom(rows.filter((_, i) => i !== idx));
+        commitIfValid(rows.filter((_, i) => i !== idx));
     };
 
     const moveRow = (idx: number, direction: -1 | 1) => {
@@ -215,11 +278,14 @@ export const ComplianceSectionsEditor: React.FC<Props> = (props) => {
         }
         const next = rows.slice();
         [next[idx], next[target]] = [next[target], next[idx]];
-        commitCustom(next);
+        commitIfValid(next);
     };
 
     return (
         <div style={{padding: '8px 0'}}>
+            <p style={{margin: '0 0 12px', fontSize: 13, opacity: 0.8}}>
+                {'Applies when Require bot Terms acceptance is on. You can configure the pack first, then enable it.'}
+            </p>
             <div
                 role='radiogroup'
                 aria-label='Bot Terms source'
@@ -286,9 +352,25 @@ export const ComplianceSectionsEditor: React.FC<Props> = (props) => {
                 </div>
             ) : (
                 <>
+                    {validationError ? (
+                        <div
+                            role='alert'
+                            style={{
+                                marginBottom: 10,
+                                padding: '8px 10px',
+                                borderRadius: 4,
+                                background: 'rgba(210, 75, 75, 0.12)',
+                                color: '#a32020',
+                                fontSize: 13,
+                            }}
+                        >
+                            {validationError}
+                            {' Save is blocked until every section has a title and body.'}
+                        </div>
+                    ) : null}
                     {rows.map((row, idx) => (
                         <div
-                            key={`${row.id}-${idx}`}
+                            key={row.draftKey}
                             style={{
                                 border: '1px solid rgba(63, 67, 80, 0.16)',
                                 borderRadius: 4,
@@ -304,10 +386,7 @@ export const ComplianceSectionsEditor: React.FC<Props> = (props) => {
                                     value={row.title}
                                     placeholder='Section title'
                                     disabled={props.disabled}
-                                    onChange={(e) => updateRow(idx, {
-                                        title: e.target.value,
-                                        id: row.id.startsWith('section_') || !row.id ? slugSectionID(e.target.value, idx) : row.id,
-                                    })}
+                                    onChange={(e) => updateRow(idx, {title: e.target.value})}
                                     style={{flex: 1}}
                                 />
                                 <button
@@ -355,7 +434,7 @@ export const ComplianceSectionsEditor: React.FC<Props> = (props) => {
                             type='button'
                             className='btn btn-tertiary'
                             disabled={props.disabled}
-                            onClick={() => commitCustom(DEFAULT_COMPLIANCE_SECTIONS.map((r) => ({...r})))}
+                            onClick={() => commitIfValid(toDraftRows(DEFAULT_COMPLIANCE_SECTIONS.map((r) => ({...r}))))}
                         >
                             {'Reset from built-in pack'}
                         </button>
