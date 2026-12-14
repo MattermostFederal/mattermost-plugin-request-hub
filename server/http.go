@@ -123,7 +123,37 @@ func requestBodyLimit(path string) int64 {
 	}
 }
 
+// nilSafeHeaderWriter keeps Header() from returning nil. The plugin RPC
+// response writer fetches the header map from the server on first use and
+// gets nil when that call fails, as it does once the client has hung up; a
+// Set on that nil map panics, and the http.Error in ServeHTTP's recover
+// would then panic again and crash the plugin.
+type nilSafeHeaderWriter struct {
+	http.ResponseWriter
+	fallback http.Header
+}
+
+func (w *nilSafeHeaderWriter) Header() http.Header {
+	if h := w.ResponseWriter.Header(); h != nil {
+		return h
+	}
+	if w.fallback == nil {
+		w.fallback = http.Header{}
+	}
+	return w.fallback
+}
+
+func (w *nilSafeHeaderWriter) Flush() {
+	if f, ok := w.ResponseWriter.(http.Flusher); ok {
+		f.Flush()
+	}
+}
+
+func (w *nilSafeHeaderWriter) Unwrap() http.ResponseWriter { return w.ResponseWriter }
+
 func (p *Plugin) ServeHTTP(_ *plugin.Context, w http.ResponseWriter, r *http.Request) {
+	w = &nilSafeHeaderWriter{ResponseWriter: w}
+
 	// Same rationale as ExecuteCommand: a handler panic must not kill the plugin.
 	defer func() {
 		if rec := recover(); rec != nil {

@@ -2889,3 +2889,35 @@ func TestPostRequestID(t *testing.T) {
 		&model.PostAction{Integration: &model.PostActionIntegration{Context: map[string]any{actionContextRequestID: "r1"}}},
 	)))
 }
+
+// nilHeaderWriter mimics the plugin RPC response writer after the client has
+// hung up: Header() returns nil.
+type nilHeaderWriter struct{ httptest.ResponseRecorder }
+
+func (*nilHeaderWriter) Header() http.Header { return nil }
+
+func TestNilSafeHeaderWriter(t *testing.T) {
+	inner := &nilHeaderWriter{ResponseRecorder: *httptest.NewRecorder()}
+	w := &nilSafeHeaderWriter{ResponseWriter: inner}
+
+	require.NotPanics(t, func() { writeJSON(w, map[string]string{"message": "ok"}) })
+	require.Equal(t, "application/json", w.Header().Get("Content-Type"))
+	require.NotPanics(t, func() { http.Error(w, "internal plugin error", http.StatusInternalServerError) })
+
+	// A live header map is passed straight through.
+	rec := httptest.NewRecorder()
+	live := &nilSafeHeaderWriter{ResponseWriter: rec}
+	live.Header().Set("X-Test", "1")
+	require.Equal(t, "1", rec.Header().Get("X-Test"))
+}
+
+func TestServeHTTPSurvivesNilResponseHeader(t *testing.T) {
+	p := &Plugin{}
+	api := &plugintest.API{}
+	api.On("LogError", mock.Anything, mock.Anything, mock.Anything, mock.Anything, mock.Anything, mock.Anything, mock.Anything).Maybe()
+	p.SetAPI(api)
+
+	r := httptest.NewRequest(http.MethodGet, "/no-such-route", nil)
+	w := &nilHeaderWriter{ResponseRecorder: *httptest.NewRecorder()}
+	require.NotPanics(t, func() { p.ServeHTTP(nil, w, r) })
+}
