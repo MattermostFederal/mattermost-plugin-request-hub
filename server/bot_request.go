@@ -306,11 +306,26 @@ func (p *Plugin) submitBotRequest(requesterID string, input botRequestInput) (su
 		return "", errors.Wrap(snapErr, "failed to snapshot bot request")
 	}
 
+	if questionnaire != nil {
+		// Kept before any card goes out, so the PDF survives a thread it
+		// can't be posted in. The held upload goes only once this is stored.
+		if err := p.keepQuestionnaireCopy(req.ID, questionnaire.PDF); err != nil {
+			p.deletePendingRequestKV(kvBotRequestPrefix + req.ID)
+			p.deleteBotProfileImage(req.ID)
+			p.releasePending(pendingKindBot, req.RequesterID, req.ID)
+			p.API.LogError("failed to keep the bot questionnaire", "request_id", req.ID, "error", err.Error())
+			return "", errors.New("Could not save the attached questionnaire; try again.")
+		}
+	}
+
 	approvalPostID, approvalChannelID, err := p.postBotApprovalRequest(req, requester)
 	if err != nil {
 		p.deletePendingRequestKV(kvBotRequestPrefix + req.ID)
 		p.deleteBotProfileImage(req.ID)
 		p.releasePending(pendingKindBot, req.RequesterID, req.ID)
+		if questionnaire != nil {
+			p.dropQuestionnaireCopy(req.ID)
+		}
 		p.API.LogError("failed to post bot request for approval", "error", err.Error())
 		return "", errors.New("could not send your request to the approvers; try again or contact a System Admin")
 	}

@@ -31,6 +31,9 @@ const (
 	activeActions     = "actions that open programs, files or web forms"
 	activeAttachments = "attached files"
 	activeMedia       = "embedded media"
+	// activeUnresolved is an action or annotation whose type points at an
+	// object that isn't there, so it can't be checked.
+	activeUnresolved = "entries whose type can't be read"
 )
 
 // activeActionTypes are the action types (/S) that run code, open a
@@ -69,13 +72,13 @@ func findActiveContent(x *pdfmodel.XRefTable) error {
 		if entry == nil || entry.Free || entry.Object == nil {
 			continue
 		}
-		scanActive(entry.Object, found, 0)
+		scanActive(x, entry.Object, found, 0)
 	}
 	if len(found) == 0 {
 		return nil
 	}
 	var kinds []string
-	for _, k := range []string{activeScripts, activeActions, activeAttachments, activeMedia} {
+	for _, k := range []string{activeScripts, activeActions, activeAttachments, activeMedia, activeUnresolved} {
 		if found[k] {
 			kinds = append(kinds, k)
 		}
@@ -83,7 +86,34 @@ func findActiveContent(x *pdfmodel.XRefTable) error {
 	return &activeContentError{kinds: kinds}
 }
 
-func scanActive(o types.Object, found map[string]bool, depth int) {
+// typeName reads a dictionary's /S, /Subtype or /Type entry. A PDF may store
+// the name as a separate object, which a reader follows, so the scan follows
+// it too. ok is false when the entry is a reference that doesn't lead to a
+// name.
+func typeName(x *pdfmodel.XRefTable, d types.Dict, key string) (n types.Name, present, ok bool) {
+	o, present := d[key]
+	if !present {
+		return "", false, true
+	}
+	for range maxFieldDepth {
+		switch v := o.(type) {
+		case types.Name:
+			return v, true, true
+		case types.IndirectRef:
+			next, err := x.Dereference(v)
+			if err != nil || next == nil {
+				return "", true, false
+			}
+			o = next
+		default:
+			// Not a name: nothing a reader would act on.
+			return "", true, true
+		}
+	}
+	return "", true, false
+}
+
+func scanActive(x *pdfmodel.XRefTable, o types.Object, found map[string]bool, depth int) {
 	if depth > maxActiveScanDepth {
 		return
 	}
@@ -97,7 +127,7 @@ func scanActive(o types.Object, found map[string]bool, depth int) {
 		d = v.Dict
 	case types.Array:
 		for _, e := range v {
-			scanActive(e, found, depth+1)
+			scanActive(x, e, found, depth+1)
 		}
 		return
 	default:
@@ -106,17 +136,19 @@ func scanActive(o types.Object, found map[string]bool, depth int) {
 	if _, ok := d["JS"]; ok {
 		found[activeScripts] = true
 	}
-	if s, ok := d["S"].(types.Name); ok {
-		if k, ok := activeActionTypes[s]; ok {
+	classify := func(key string, kinds map[types.Name]string) types.Name {
+		n, present, ok := typeName(x, d, key)
+		if present && !ok {
+			found[activeUnresolved] = true
+		}
+		if k, hit := kinds[n]; hit {
 			found[k] = true
 		}
+		return n
 	}
-	if st, ok := d["Subtype"].(types.Name); ok {
-		if k, ok := activeAnnotTypes[st]; ok {
-			found[k] = true
-		}
-	}
-	if t, ok := d["Type"].(types.Name); ok && t == "EmbeddedFile" {
+	classify("S", activeActionTypes)
+	classify("Subtype", activeAnnotTypes)
+	if classify("Type", nil) == "EmbeddedFile" {
 		found[activeAttachments] = true
 	}
 	for _, key := range []string{"EF", "EmbeddedFiles"} {
@@ -130,6 +162,6 @@ func scanActive(o types.Object, found map[string]bool, depth int) {
 	}
 	slices.Sort(keys)
 	for _, k := range keys {
-		scanActive(d[k], found, depth+1)
+		scanActive(x, d[k], found, depth+1)
 	}
 }

@@ -1,4 +1,4 @@
-import React, {useEffect, useState} from 'react';
+import React, {useEffect, useRef, useState} from 'react';
 
 import {
     fetchQuestionnaireTemplate,
@@ -80,6 +80,7 @@ export default function BotQuestionnaireTemplateSetting({disabled}: Props) {
     const [notice, setNotice] = useState('');
     const [busy, setBusy] = useState(false);
     const [inputKey, setInputKey] = useState(0);
+    const fileInput = useRef<HTMLInputElement>(null);
     const [confirmReset, setConfirmReset] = useState(false);
 
     const apply = (result: QuestionnaireTemplatePreview | {error: string}, success: string) => {
@@ -171,21 +172,27 @@ export default function BotQuestionnaireTemplateSetting({disabled}: Props) {
             ) : null}
 
             <div style={{display: 'flex', flexWrap: 'wrap', gap: 12, alignItems: 'center', marginTop: 12}}>
-                <label
-                    className={`btn btn-primary${off ? ' disabled' : ''}`}
-                    style={{margin: 0}}
+                {/* A real button opens the hidden file input, so the picker
+                    works from the keyboard as well as the mouse. */}
+                <button
+                    type='button'
+                    className='btn btn-primary'
+                    disabled={off}
+                    onClick={() => fileInput.current?.click()}
                 >
                     {busy ? 'Working…' : 'Upload template (PDF)'}
-                    <input
-                        key={inputKey}
-                        type='file'
-                        accept='application/pdf,.pdf'
-                        aria-label='Upload template (PDF)'
-                        disabled={off}
-                        style={{display: 'none'}}
-                        onChange={(e) => upload(e.target.files?.[0])}
-                    />
-                </label>
+                </button>
+                <input
+                    key={inputKey}
+                    ref={fileInput}
+                    type='file'
+                    accept='application/pdf,.pdf'
+                    aria-label='Template PDF file'
+                    tabIndex={-1}
+                    disabled={off}
+                    style={{display: 'none'}}
+                    onChange={(e) => upload(e.target.files?.[0])}
+                />
                 <a href={questionnaireTemplateURL()}>{'Download current template'}</a>
                 <a href={questionnaireTemplateURL({builtin: true})}>{'Download built-in template'}</a>
                 {preview?.custom ? (

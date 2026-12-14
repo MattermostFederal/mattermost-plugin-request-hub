@@ -97,13 +97,23 @@ type pdfForm struct {
 }
 
 // fingerprint identifies the template a PDF was filled from: each field's
-// name, kind, Required flag and question. Answers and layout don't change
-// it; rewording a question does, so a copy downloaded before the change is
-// refused rather than read against the new wording.
+// name, kind, Required flag, question and choices. Answers and layout don't
+// change it; rewording a question or changing a dropdown's options does, so
+// a copy downloaded before the change is refused rather than read against
+// the new form.
 func (f *pdfForm) fingerprint() string {
-	parts := make([]string, 0, len(f.Fields))
-	for _, fld := range f.Fields {
-		parts = append(parts, fmt.Sprintf("%s\x1f%s\x1f%t\x1f%s", fld.Name, fld.Kind, fld.Required, fld.Label))
+	return fieldsFingerprint(f.Fields)
+}
+
+// fieldsFingerprint is the fingerprint of a template's fields. A stored
+// template's fingerprint is worked out again from its fields when it is
+// loaded, so a change to what the fingerprint covers can't strand it.
+func fieldsFingerprint(fields []templateField) string {
+	parts := make([]string, 0, len(fields))
+	for _, fld := range fields {
+		options := slices.Clone(fld.Options)
+		slices.Sort(options)
+		parts = append(parts, fmt.Sprintf("%s\x1f%s\x1f%t\x1f%s\x1f%s", fld.Name, fld.Kind, fld.Required, fld.Label, strings.Join(options, "\x1e")))
 	}
 	sort.Strings(parts)
 	sum := sha256.Sum256([]byte(strings.Join(parts, "\n")))
@@ -397,6 +407,7 @@ func (p *Plugin) activeQuestionnaireTemplate() (*questionnaireTemplate, error) {
 		var t questionnaireTemplate
 		if err := json.Unmarshal(data, &t); err == nil && len(t.PDF) > 0 && len(t.Fields) > 0 {
 			t.Custom = true
+			t.Fingerprint = fieldsFingerprint(t.Fields)
 			return &t, nil
 		}
 		p.API.LogWarn("the stored bot questionnaire template is unreadable; using the built-in one")
@@ -627,7 +638,7 @@ func (p *Plugin) handleQuestionnaireTemplate(w http.ResponseWriter, r *http.Requ
 	case http.MethodPost:
 		pdf, err := io.ReadAll(r.Body)
 		if err != nil {
-			writeJSON(w, templatePreview{Error: fmt.Sprintf("The template must be %d MB or smaller.", maxQuestionnaireBytes>>20)})
+			writeJSON(w, templatePreview{Error: pdfBodyError("template", err)})
 			return
 		}
 		t, warnings, err := inspectTemplate(pdf)
@@ -672,18 +683,21 @@ func (p *Plugin) handleQuestionnaireTemplate(w http.ResponseWriter, r *http.Requ
 		if prevErr != nil {
 			prev = nil
 		}
+		// Ready the built-in template first: if it can't be read (say the
+		// PDF queue is full), the current template stays in place.
+		t, err := builtinQuestionnaireTemplate()
+		if err != nil {
+			p.API.LogError("failed to load the built-in bot questionnaire template", "error", err.Error())
+			http.Error(w, "could not load the built-in template; the current template is unchanged", http.StatusInternalServerError)
+			return
+		}
+		_, warnings, _ := inspectTemplate(t.PDF)
 		if appErr := p.API.KVDelete(kvQuestionnaireTemplate); appErr != nil {
 			p.API.LogError("failed to reset the bot questionnaire template", "error", appErr.Error())
 			http.Error(w, "could not reset the template", http.StatusInternalServerError)
 			return
 		}
-		t, err := builtinQuestionnaireTemplate()
-		if err != nil {
-			http.Error(w, "could not load the built-in template", http.StatusInternalServerError)
-			return
-		}
 		p.recordTemplateChange(user, "reset", t, prev)
-		_, warnings, _ := inspectTemplate(t.PDF)
 		preview := previewOf(t, warnings, cardFields)
 		preview.History = p.templateHistory()
 		writeJSON(w, preview)

@@ -120,7 +120,7 @@ Approvers see every answer in the approval thread. The approval card shows only 
 
 ## Changing a template a customer already uses
 
-Changing any field's name, type, Required flag or tooltip makes a new template version. Copies requesters downloaded before the change are refused with a message asking them to download it again. Moving fields around or editing page text without touching fields does not. Every version is kept by its SHA-256, so requests already submitted keep their answers with the questions as they were asked, and admins can download the exact version any request answered.
+Changing any field's name, type, Required flag, tooltip or (for a dropdown, list box or radio buttons) its options makes a new template version. Copies requesters downloaded before the change are refused with a message asking them to download it again, including one already attached to a bot form that hasn't been submitted yet. Moving fields around or editing page text without touching fields does not. Every version is kept by its SHA-256, so requests already submitted keep their answers with the questions as they were asked, and admins can download the exact version any request answered.
 
 ## For plugin developers
 

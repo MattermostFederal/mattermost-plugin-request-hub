@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -14,6 +15,9 @@ import (
 
 	"github.com/mattermost/mattermost/server/public/model"
 	"github.com/mattermost/mattermost/server/public/plugin/plugintest"
+	pdfmodel "github.com/pdfcpu/pdfcpu/pkg/pdfcpu/model"
+	"github.com/pdfcpu/pdfcpu/pkg/pdfcpu/types"
+	"github.com/pkg/errors"
 	"github.com/stretchr/testify/mock"
 	"github.com/stretchr/testify/require"
 )
@@ -246,10 +250,19 @@ func TestWithPDFTimeout_RecoversAndTimesOut(t *testing.T) {
 	_, err := withPDFTimeout(func(context.Context) (int, error) { panic("boom") })
 	require.ErrorContains(t, err, "panic: boom")
 
+	// The worker outlives the deadline (pdfcpu doesn't stop on its
+	// context) and is held until the caller has returned, so the caller can
+	// only take the timeout path.
+	release, exited := make(chan struct{}), make(chan struct{})
+	t.Cleanup(func() {
+		close(release)
+		<-exited
+	})
 	start := time.Now()
 	_, err = withPDFTimeout(func(ctx context.Context) (int, error) {
+		defer close(exited)
 		<-ctx.Done()
-		time.Sleep(50 * time.Millisecond)
+		<-release
 		return 0, nil
 	})
 	require.ErrorIs(t, err, context.DeadlineExceeded)
@@ -703,15 +716,17 @@ func TestHandleQuestionnaireTemplate_UploadResetAndAudit(t *testing.T) {
 }
 
 // stubStagedQuestionnaire stores fixture as owner's staged questionnaire
-// id, under the key u_req's submit reads.
-func stubStagedQuestionnaire(t *testing.T, api *plugintest.API, id, owner, fixture string) (*questionnaireAnswers, []byte) {
+// id, under the key u_req's submit reads. It returns the answers, the
+// stored stage and the fixture's bytes, which the stage holds.
+func stubStagedQuestionnaire(t *testing.T, api *plugintest.API, id, owner, fixture string) (*questionnaireAnswers, []byte, []byte) {
 	t.Helper()
-	q, err := parseQuestionnaire(questionnaireFixture(t, fixture), builtinTemplate(t))
+	pdf := questionnaireFixture(t, fixture)
+	q, err := parseQuestionnaire(pdf, builtinTemplate(t))
 	require.NoError(t, err)
-	data, err := json.Marshal(questionnaireStage{ID: id, UserID: owner, Answers: q, PDF: []byte("%PDF-test")})
+	data, err := json.Marshal(questionnaireStage{ID: id, UserID: owner, Answers: q, PDF: pdf})
 	require.NoError(t, err)
 	api.On("KVGet", kvQuestionnaireStagePrefix+"u_req").Return(data, nil)
-	return q, data
+	return q, data, pdf
 }
 
 func TestSubmitBotRequest_Questionnaire(t *testing.T) {
@@ -754,6 +769,7 @@ func TestSubmitBotRequest_Questionnaire(t *testing.T) {
 			p := newTestPlugin(api)
 			p.setConfiguration(cfg(true))
 			stubStagedQuestionnaire(t, api, stageID, tc.owner, tc.fixture)
+			stubBuiltinTemplate(api)
 			_, err := p.submitBotRequest("u_req", declared(botRequestInput{Username: "svcbot", DisplayName: "Service Bot", QuestionnaireID: stageID}))
 			require.ErrorContains(t, err, tc.wantErr)
 		})
@@ -768,6 +784,22 @@ func TestSubmitBotRequest_Questionnaire(t *testing.T) {
 		stubStagedQuestionnaire(t, api, model.NewId(), "u_req", "complete.pdf")
 		_, err := p.submitBotRequest("u_req", declared(botRequestInput{Username: "svcbot", DisplayName: "Service Bot", QuestionnaireID: stageID}))
 		require.EqualError(t, err, questionnaireStaleMsg)
+	})
+
+	t.Run("template changed since the upload", func(t *testing.T) {
+		// Held against the built-in template; an admin has since activated
+		// a custom one with other questions.
+		api := &plugintest.API{}
+		stubNamesFree(api)
+		stubLogs(api)
+		p := newTestPlugin(api)
+		p.setConfiguration(cfg(true))
+		stubStagedQuestionnaire(t, api, stageID, "u_req", "complete.pdf")
+		custom, err := inspectTemplateForTest(t, questionnaireFixture(t, "custom_template.pdf"))
+		require.NoError(t, err)
+		api.On("KVGet", kvQuestionnaireTemplate).Return(custom, nil)
+		_, err = p.submitBotRequest("u_req", declared(botRequestInput{Username: "svcbot", DisplayName: "Service Bot", QuestionnaireID: stageID}))
+		require.EqualError(t, err, questionnaireChangedMsg)
 	})
 
 	t.Run("expired", func(t *testing.T) {
@@ -788,24 +820,33 @@ func TestSubmitBotRequest_Questionnaire(t *testing.T) {
 		reply, card   *model.Post
 		events        *[]auditEntry
 		q             *questionnaireAnswers
+		uploaded      []byte
+		api           *plugintest.API
 	}
 	attach := func(t *testing.T, uploadFails bool) attached {
 		var a attached
 		api := &plugintest.API{}
-		var staged []byte
-		a.q, staged = stubStagedQuestionnaire(t, api, stageID, "u_req", "complete.pdf")
+		a.api = api
+		var staged, pdf []byte
+		a.q, staged, pdf = stubStagedQuestionnaire(t, api, stageID, "u_req", "complete.pdf")
+		stubBuiltinTemplate(api)
 		api.On("KVGet", mock.MatchedBy(func(k string) bool { return strings.HasPrefix(k, kvApprovalCardsPrefix) })).Return([]byte(`["post-1"]`), nil)
 		api.On("GetPost", "post-1").Return(&model.Post{Id: "post-1", ChannelId: "bots-ch"}, nil)
+		upload := api.On("UploadFile", pdf, "bots-ch", "bot-questionnaire-svcbot.pdf").Run(func(args mock.Arguments) { a.uploaded = args.Get(0).([]byte) })
 		if uploadFails {
-			api.On("UploadFile", []byte("%PDF-test"), "bots-ch", "bot-questionnaire-svcbot.pdf").Return(nil, model.NewAppError("t", "x", nil, "", http.StatusInternalServerError))
+			upload.Return(nil, model.NewAppError("t", "x", nil, "", http.StatusInternalServerError))
 		} else {
-			api.On("UploadFile", []byte("%PDF-test"), "bots-ch", "bot-questionnaire-svcbot.pdf").Return(&model.FileInfo{Id: "file-1"}, nil)
+			upload.Return(&model.FileInfo{Id: "file-1"}, nil)
 		}
 		api.On("CreatePost", mock.MatchedBy(func(post *model.Post) bool { return post.RootId == "post-1" })).
 			Run(func(args mock.Arguments) { a.reply = args.Get(0).(*model.Post) }).Return(&model.Post{Id: "reply-1"}, nil)
 		api.On("KVCompareAndDelete", kvQuestionnaireStagePrefix+"u_req", staged).Return(true, nil)
-		if uploadFails {
-			api.On("KVSet", mock.MatchedBy(func(k string) bool { return strings.HasPrefix(k, kvQuestionnaireUnpostedPrefix) }), []byte("%PDF-test")).Return(nil)
+		// A copy is kept before the card goes out, and removed once the
+		// PDF is in the thread.
+		isKept := mock.MatchedBy(func(k string) bool { return strings.HasPrefix(k, kvQuestionnaireUnpostedPrefix) })
+		api.On("KVSet", isKept, pdf).Return(nil).Once()
+		if !uploadFails {
+			api.On("KVDelete", isKept).Return(nil).Once()
 		}
 		api.On("CreatePost", mock.MatchedBy(func(post *model.Post) bool { return post.ChannelId == "bots-ch" && post.RootId == "" })).
 			Run(func(args mock.Arguments) { a.card = args.Get(0).(*model.Post) }).Return(&model.Post{Id: "post-1"}, nil)
@@ -822,6 +863,7 @@ func TestSubmitBotRequest_Questionnaire(t *testing.T) {
 		_, err := p.submitBotRequest("u_req", declared(botRequestInput{Username: "svcbot", DisplayName: "Service Bot", QuestionnaireID: stageID}))
 		require.NoError(t, err)
 		api.AssertCalled(t, "KVCompareAndDelete", kvQuestionnaireStagePrefix+"u_req", staged)
+		api.AssertCalled(t, "KVSet", isKept, pdf)
 		return a
 	}
 	find := func(events []auditEntry, event string) *auditEntry {
@@ -869,7 +911,10 @@ func TestSubmitBotRequest_Questionnaire(t *testing.T) {
 		require.Equal(t, "file-1", att.Detail["file_id"])
 		require.Equal(t, "reply-1", att.Detail["post_id"])
 		require.Equal(t, q.PDFSHA256, att.Detail["pdf_sha256"])
+		require.Equal(t, sha256Hex(a.uploaded), att.Detail["pdf_sha256"], "the audit names the bytes posted")
+		require.Nil(t, att.Detail["pdf_kv_key"])
 		require.Nil(t, find(*a.events, eventQuestionnaireAttachFailed))
+		a.api.AssertCalled(t, "KVDelete", kvQuestionnaireUnpostedPrefix+a.stored.ID)
 	})
 
 	t.Run("attach fails", func(t *testing.T) {
@@ -883,6 +928,26 @@ func TestSubmitBotRequest_Questionnaire(t *testing.T) {
 		require.Contains(t, failed.Note, "could not upload the PDF to channel bots-ch")
 		require.Equal(t, kvQuestionnaireUnpostedPrefix+a.final.ID, failed.Detail["pdf_kv_key"], "the PDF reached no thread, so it is kept")
 		require.True(t, auditEventSpecs[eventQuestionnaireAttachFailed].failed)
+		a.api.AssertNotCalled(t, "KVDelete", kvQuestionnaireUnpostedPrefix+a.final.ID)
+	})
+
+	t.Run("copy can't be kept", func(t *testing.T) {
+		// Nothing is sent and the held upload stays, so the requester can
+		// submit again.
+		api := &plugintest.API{}
+		_, _, pdf := stubStagedQuestionnaire(t, api, stageID, "u_req", "complete.pdf")
+		stubBuiltinTemplate(api)
+		api.On("KVSet", mock.MatchedBy(func(k string) bool { return strings.HasPrefix(k, kvQuestionnaireUnpostedPrefix) }), pdf).
+			Return(model.NewAppError("t", "x", nil, "", http.StatusInternalServerError))
+		// The request already stored is cleaned up.
+		api.On("KVDelete", mock.Anything).Return(nil).Maybe()
+		stubBotSubmit(t, api)
+		p := newTestPlugin(api)
+		p.setConfiguration(cfg(true))
+		_, err := p.submitBotRequest("u_req", declared(botRequestInput{Username: "svcbot", DisplayName: "Service Bot", QuestionnaireID: stageID}))
+		require.EqualError(t, err, "Could not save the attached questionnaire; try again.")
+		api.AssertNotCalled(t, "UploadFile", mock.Anything, mock.Anything, mock.Anything)
+		api.AssertNotCalled(t, "KVCompareAndDelete", kvQuestionnaireStagePrefix+"u_req", mock.Anything)
 	})
 }
 
@@ -1120,4 +1185,173 @@ func TestFillFromQuestionnaire_DropsUnsafeURLs(t *testing.T) {
 	req.fillFromQuestionnaire()
 	require.Empty(t, req.IntegrationURL)
 	require.Empty(t, req.ArchitectureURL)
+}
+
+// The file and post recorded are the first reply that carries the PDF, not
+// an earlier reply whose upload failed.
+func TestAttachQuestionnaire_RecordsTheReplyWithThePDF(t *testing.T) {
+	api := &plugintest.API{}
+	stubLogs(api)
+	p := newTestPlugin(api)
+	events := captureAudit(p)
+	pdf := questionnaireFixture(t, "complete.pdf")
+	q, err := parseQuestionnaire(pdf, builtinTemplate(t))
+	require.NoError(t, err)
+	req := &botRequest{ID: "req1", Username: "svcbot", RequesterID: "u_req", Questionnaire: q}
+
+	api.On("KVGet", kvApprovalCardsPrefix+"req1").Return([]byte(`["card-a","card-b"]`), nil)
+	api.On("GetPost", "card-a").Return(&model.Post{Id: "card-a", ChannelId: "ch-a"}, nil)
+	api.On("GetPost", "card-b").Return(&model.Post{Id: "card-b", ChannelId: "ch-b"}, nil)
+	api.On("UploadFile", pdf, "ch-a", mock.Anything).Return(nil, model.NewAppError("t", "x", nil, "", http.StatusInternalServerError))
+	api.On("UploadFile", pdf, "ch-b", mock.Anything).Return(&model.FileInfo{Id: "file-b"}, nil)
+	api.On("CreatePost", mock.MatchedBy(func(post *model.Post) bool { return post.RootId == "card-a" })).Return(&model.Post{Id: "reply-a"}, nil)
+	api.On("CreatePost", mock.MatchedBy(func(post *model.Post) bool { return post.RootId == "card-b" })).Return(&model.Post{Id: "reply-b"}, nil)
+	api.On("KVDelete", kvQuestionnaireUnpostedPrefix+"req1").Return(nil).Once()
+
+	fileID, postID := p.attachQuestionnaire(req, pdf)
+	require.Equal(t, "file-b", fileID)
+	require.Equal(t, "reply-b", postID)
+	require.Len(t, *events, 1)
+	require.Equal(t, eventQuestionnaireAttachFailed, (*events)[0].Event, "one thread didn't get the PDF")
+	require.Equal(t, "file-b", (*events)[0].Detail["file_id"])
+	require.Equal(t, "reply-b", (*events)[0].Detail["post_id"])
+	require.Nil(t, (*events)[0].Detail["pdf_kv_key"], "a thread has the PDF, so the kept copy goes")
+}
+
+// A type stored as a separate object is followed, as a PDF reader would, and
+// one that points nowhere is refused.
+func TestFindActiveContent_FollowsIndirectTypeNames(t *testing.T) {
+	table := func(objs map[int]types.Object) *pdfmodel.XRefTable {
+		x := &pdfmodel.XRefTable{Table: map[int]*pdfmodel.XRefTableEntry{}}
+		for nr, o := range objs {
+			x.Table[nr] = &pdfmodel.XRefTableEntry{Object: o}
+		}
+		return x
+	}
+	ref := func(nr int) types.IndirectRef { return *types.NewIndirectRef(nr, 0) }
+	kinds := func(err error) []string {
+		var ae *activeContentError
+		if !errors.As(err, &ae) {
+			return nil
+		}
+		return ae.kinds
+	}
+
+	// /OpenAction << /S 2 0 R /F (calc.exe) >>, with object 2 the name /Launch.
+	err := findActiveContent(table(map[int]types.Object{
+		1: types.Dict{"OpenAction": types.Dict{"S": ref(2), "F": types.StringLiteral("calc.exe")}},
+		2: types.Name("Launch"),
+	}))
+	require.Equal(t, []string{activeActions}, kinds(err))
+
+	err = findActiveContent(table(map[int]types.Object{
+		1: types.Dict{"Annots": types.Array{types.Dict{"Subtype": ref(2)}}},
+		2: types.Name("FileAttachment"),
+	}))
+	require.Equal(t, []string{activeAttachments}, kinds(err))
+
+	err = findActiveContent(table(map[int]types.Object{
+		1: types.Dict{"Type": ref(2)},
+		2: types.Name("EmbeddedFile"),
+	}))
+	require.Equal(t, []string{activeAttachments}, kinds(err))
+
+	// A chain of references to a name is followed too.
+	err = findActiveContent(table(map[int]types.Object{
+		1: types.Dict{"AA": types.Dict{"O": types.Dict{"S": ref(2)}}},
+		2: ref(3),
+		3: types.Name("JavaScript"),
+	}))
+	require.Equal(t, []string{activeScripts}, kinds(err))
+
+	// A type that points at a missing object can't be checked.
+	err = findActiveContent(table(map[int]types.Object{
+		1: types.Dict{"OpenAction": types.Dict{"S": ref(9)}},
+	}))
+	require.Equal(t, []string{activeUnresolved}, kinds(err))
+
+	// Going to a page and opening a web link, direct or indirect, are fine.
+	require.NoError(t, findActiveContent(table(map[int]types.Object{
+		1: types.Dict{"OpenAction": types.Dict{"S": ref(2), "D": types.Array{}}},
+		2: types.Name("GoTo"),
+		3: types.Dict{"Subtype": types.Name("Link"), "A": types.Dict{"S": types.Name("URI"), "URI": types.StringLiteral("https://example.com")}},
+	})))
+}
+
+// A reset that can't read the built-in template leaves the custom one in
+// place and records nothing.
+func TestHandleQuestionnaireTemplate_ResetKeepsTemplateWhenBuiltinFails(t *testing.T) {
+	api := &plugintest.API{}
+	api.On("GetUser", "u_admin").Return(&model.User{Id: "u_admin", Username: "admin", Roles: "system_admin system_user"}, nil)
+	custom, err := inspectTemplateForTest(t, questionnaireFixture(t, "custom_template.pdf"))
+	require.NoError(t, err)
+	api.On("KVGet", kvQuestionnaireTemplate).Return(custom, nil)
+	stubLogs(api)
+	p := newTestPlugin(api)
+	p.setConfiguration(&configuration{})
+	events := captureAudit(p)
+
+	// Every PDF read is refused while the queue is full.
+	for range cap(pdfQueue) {
+		pdfQueue <- struct{}{}
+	}
+	w := serveRaw(p, http.MethodDelete, routeQuestionnaireTemplate, "u_admin", nil)
+	for range cap(pdfQueue) {
+		<-pdfQueue
+	}
+	require.Equal(t, http.StatusInternalServerError, w.Code)
+	require.Contains(t, w.Body.String(), "the current template is unchanged")
+	api.AssertNotCalled(t, "KVDelete", kvQuestionnaireTemplate)
+	require.Empty(t, *events)
+}
+
+// inspectTemplateForTest is a stored custom template, as an upload saves it.
+func inspectTemplateForTest(t *testing.T, pdf []byte) ([]byte, error) {
+	t.Helper()
+	tmpl, _, err := inspectTemplate(pdf)
+	if err != nil {
+		return nil, err
+	}
+	return json.Marshal(tmpl)
+}
+
+// A template with none of the prefilled fields still downloads, unchanged.
+func TestFillQuestionnaire_NothingToPrefill(t *testing.T) {
+	pdf := questionnaireFixture(t, "other_form.pdf")
+	tmpl, _, err := inspectTemplate(pdf)
+	require.NoError(t, err)
+	out, err := fillQuestionnaire(tmpl, map[string]string{qfBotUsername: "svcbot", qfDateSubmitted: "2026-12-14", qfIntegrationType: "Bot account"})
+	require.NoError(t, err)
+	require.Equal(t, pdf, out)
+}
+
+func TestFingerprint_CoversChoices(t *testing.T) {
+	base := []templateField{{Name: "env", Kind: fieldKindChoice, Label: "Where?", Options: []string{"Prod", "Test"}}}
+	reordered := []templateField{{Name: "env", Kind: fieldKindChoice, Label: "Where?", Options: []string{"Test", "Prod"}}}
+	replaced := []templateField{{Name: "env", Kind: fieldKindChoice, Label: "Where?", Options: []string{"Prod", "Staging"}}}
+	require.Equal(t, fieldsFingerprint(base), fieldsFingerprint(reordered), "option order doesn't matter")
+	require.NotEqual(t, fieldsFingerprint(base), fieldsFingerprint(replaced), "replacing an option does")
+	require.Equal(t, []string{"Prod", "Test"}, base[0].Options, "the template's own order is kept")
+
+	// A stored template's fingerprint is worked out again on load.
+	api := &plugintest.API{}
+	stubLogs(api)
+	stored, err := inspectTemplateForTest(t, questionnaireFixture(t, "custom_template.pdf"))
+	require.NoError(t, err)
+	var tmpl questionnaireTemplate
+	require.NoError(t, json.Unmarshal(stored, &tmpl))
+	want := tmpl.Fingerprint
+	tmpl.Fingerprint = "stale"
+	stored, err = json.Marshal(tmpl)
+	require.NoError(t, err)
+	api.On("KVGet", kvQuestionnaireTemplate).Return(stored, nil)
+	got, err := newTestPlugin(api).activeQuestionnaireTemplate()
+	require.NoError(t, err)
+	require.Equal(t, want, got.Fingerprint)
+}
+
+func TestPDFBodyError(t *testing.T) {
+	_, err := io.ReadAll(http.MaxBytesReader(httptest.NewRecorder(), io.NopCloser(bytes.NewReader(make([]byte, 10))), 5))
+	require.Equal(t, "The template must be 2 MB or smaller.", pdfBodyError("template", err))
+	require.Equal(t, "Could not read the uploaded questionnaire; try again.", pdfBodyError("questionnaire", io.ErrUnexpectedEOF))
 }

@@ -75,7 +75,7 @@ test.describe('BotQuestionnaireTemplateSetting', () => {
         });
         await mount(<BotQuestionnaireTemplateSetting/>);
         await expect(page.getByText('Bot Request Questionnaire')).toBeVisible();
-        await page.getByLabel('Upload template (PDF)').setInputFiles(pdf);
+        await page.getByLabel('Template PDF file').setInputFiles(pdf);
         await expect(page.getByRole('status')).toContainText('Template uploaded.');
         expect(calls).toEqual(['GET', 'POST']);
         expect(sent).toBe('application/pdf');
@@ -88,10 +88,22 @@ test.describe('BotQuestionnaireTemplateSetting', () => {
         await expect(row.getByRole('link')).toHaveAttribute('href', new RegExp(`sha256=${SHA_CUSTOM}$`));
     });
 
+    test('the upload button opens the file picker from the keyboard', async ({mount, page}) => {
+        await routeTemplate(page, {GET: () => builtin, POST: () => custom});
+        await mount(<BotQuestionnaireTemplateSetting/>);
+        const button = page.getByRole('button', {name: 'Upload template (PDF)'});
+        await button.focus();
+        await expect(button).toBeFocused();
+        const chooser = page.waitForEvent('filechooser');
+        await page.keyboard.press('Enter');
+        await (await chooser).setFiles(pdf);
+        await expect(page.getByRole('status')).toContainText('Template uploaded.');
+    });
+
     test('shows a refused upload and keeps the current template', async ({mount, page}) => {
         await routeTemplate(page, {GET: () => builtin, POST: () => ({error: 'This PDF has no fillable fields.'})});
         await mount(<BotQuestionnaireTemplateSetting/>);
-        await page.getByLabel('Upload template (PDF)').setInputFiles(pdf);
+        await page.getByLabel('Template PDF file').setInputFiles(pdf);
         await expect(page.getByRole('alert')).toHaveText('This PDF has no fillable fields.');
         await expect(page.getByText('Bot Request Questionnaire')).toBeVisible();
     });

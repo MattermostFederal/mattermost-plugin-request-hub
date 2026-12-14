@@ -198,6 +198,17 @@ func pdfReadError(pdf []byte, err error, template bool) error {
 	}
 }
 
+// pdfBodyError is the message for an upload whose body couldn't be read:
+// too large when it went over the limit, otherwise a failed read worth
+// retrying. what names the file.
+func pdfBodyError(what string, err error) string {
+	var tooBig *http.MaxBytesError
+	if errors.As(err, &tooBig) {
+		return fmt.Sprintf("The %s must be %d MB or smaller.", what, maxQuestionnaireBytes>>20)
+	}
+	return fmt.Sprintf("Could not read the uploaded %s; try again.", what)
+}
+
 // isXFAForm reports whether pdf's form is XFA (Adobe LiveCycle Designer),
 // which carries its fields in XML that pdfcpu doesn't read.
 func isXFAForm(pdf []byte) bool {
@@ -327,6 +338,11 @@ func fillQuestionnaire(tmpl *questionnaireTemplate, values map[string]string) ([
 	return withPDFTimeout(func(ctx context.Context) ([]byte, error) {
 		var out bytes.Buffer
 		if err := api.FillForm(ctx, bytes.NewReader(tmpl.PDF), bytes.NewReader(data), &out, pdfConf()); err != nil {
+			// A template with none of the prefilled fields has nothing to
+			// fill: it is served as it is.
+			if errors.Is(err, api.ErrNoFormFieldsAffected) {
+				return bytes.Clone(tmpl.PDF), nil
+			}
 			return nil, err
 		}
 		return out.Bytes(), nil
@@ -551,7 +567,7 @@ func (p *Plugin) handleBotQuestionnaireUpload(w http.ResponseWriter, r *http.Req
 	}
 	pdf, err := io.ReadAll(r.Body)
 	if err != nil {
-		writeJSON(w, map[string]string{"error": fmt.Sprintf("The questionnaire must be %d MB or smaller.", maxQuestionnaireBytes>>20)})
+		writeJSON(w, map[string]string{"error": pdfBodyError("questionnaire", err)})
 		return
 	}
 	tmpl, err := p.activeQuestionnaireTemplate()
@@ -639,6 +655,16 @@ func (p *Plugin) questionnaireForSubmit(requesterID, id, username string) (*ques
 	if err != nil {
 		return nil, err
 	}
+	// The template may have changed since the upload was checked: a held
+	// questionnaire must still answer the active one's questions.
+	tmpl, err := p.activeQuestionnaireTemplate()
+	if err != nil {
+		p.API.LogError("failed to load the bot questionnaire template", "user_id", requesterID, "error", err.Error())
+		return nil, errors.New("Could not check the attached questionnaire; try again.")
+	}
+	if st.Answers.Fingerprint != tmpl.Fingerprint {
+		return nil, errors.New(questionnaireChangedMsg)
+	}
 	if st.Answers.BotUsername != "" && st.Answers.BotUsername != username {
 		return nil, errors.Errorf("The attached questionnaire is for @%s, but this request is for @%s. Download the questionnaire again so it matches.", st.Answers.BotUsername, username)
 	}
@@ -647,17 +673,21 @@ func (p *Plugin) questionnaireForSubmit(requesterID, id, username string) (*ques
 
 // attachQuestionnaire posts the full answers, with the PDF, as a reply to
 // each of the request's approval cards. It returns the file and post of the
-// first. Failures are logged: the answers are already on the request.
+// first reply that carries the PDF, or, when none does, the first reply.
+// Failures are logged: the answers are already on the request.
 //
-// When the PDF reached no thread, it is kept under
-// kvQuestionnaireUnpostedPrefix+request ID instead, so the requester's file
-// is never lost.
+// submitBotRequest keeps a copy of the PDF under
+// kvQuestionnaireUnpostedPrefix+request ID before the cards go out. It is
+// removed once the PDF is in a thread and otherwise stays for good, so the
+// requester's file is never lost.
 func (p *Plugin) attachQuestionnaire(req *botRequest, pdf []byte) (fileID, postID string) {
 	var problems []string
 	defer func() {
 		keptKey := ""
 		if fileID == "" {
-			keptKey = p.keepUnpostedQuestionnaire(req, pdf)
+			keptKey = kvQuestionnaireUnpostedPrefix + req.ID
+		} else {
+			p.dropQuestionnaireCopy(req.ID)
 		}
 		p.auditQuestionnaireAttached(req, fileID, postID, keptKey, problems)
 	}()
@@ -669,6 +699,12 @@ func (p *Plugin) attachQuestionnaire(req *botRequest, pdf []byte) (fileID, postI
 	}
 	filename := questionnaireDownloadName(req.Username)
 	messages := questionnaireThreadMessages(req.Questionnaire)
+	firstReplyID := ""
+	defer func() {
+		if fileID == "" {
+			postID = firstReplyID
+		}
+	}()
 	for _, cardID := range cardIDs {
 		card, appErr := p.API.GetPost(cardID)
 		if appErr != nil {
@@ -694,26 +730,33 @@ func (p *Plugin) attachQuestionnaire(req *botRequest, pdf []byte) (fileID, postI
 				problems = append(problems, "could not post the answers under approval card "+cardID)
 				break
 			}
-			if i == 0 && postID == "" {
-				postID = created.Id
-				if len(fileIDs) > 0 {
-					fileID = fileIDs[0]
-				}
+			if i == 0 && firstReplyID == "" {
+				firstReplyID = created.Id
+			}
+			if i == 0 && fileID == "" && len(fileIDs) > 0 {
+				fileID, postID = fileIDs[0], created.Id
 			}
 		}
 	}
 	return fileID, postID
 }
 
-// keepUnpostedQuestionnaire stores a questionnaire PDF that reached no
-// approval thread, for good, and returns its key ("" if that failed too).
-func (p *Plugin) keepUnpostedQuestionnaire(req *botRequest, pdf []byte) string {
-	key := kvQuestionnaireUnpostedPrefix + req.ID
-	if appErr := p.API.KVSet(key, pdf); appErr != nil {
-		p.API.LogError("failed to keep an unposted bot questionnaire", "request_id", req.ID, "error", appErr.Error())
-		return ""
+// keepQuestionnaireCopy stores the requester's PDF under the request
+// before its approval cards go out, so a PDF that then reaches no thread is
+// still kept.
+func (p *Plugin) keepQuestionnaireCopy(requestID string, pdf []byte) error {
+	if appErr := p.API.KVSet(kvQuestionnaireUnpostedPrefix+requestID, pdf); appErr != nil {
+		return errors.Wrap(appErr, "failed to keep the bot questionnaire")
 	}
-	return key
+	return nil
+}
+
+// dropQuestionnaireCopy removes the copy keepQuestionnaireCopy stored. A
+// failure only leaves a spare copy behind.
+func (p *Plugin) dropQuestionnaireCopy(requestID string) {
+	if appErr := p.API.KVDelete(kvQuestionnaireUnpostedPrefix + requestID); appErr != nil {
+		p.API.LogWarn("failed to remove the kept copy of a bot questionnaire", "request_id", requestID, "error", appErr.Error())
+	}
 }
 
 // auditQuestionnaireAttached records in the request's history where the
