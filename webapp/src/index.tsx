@@ -100,9 +100,10 @@ export default class Plugin {
         // fallback.
         safe('members-panel button', () => installMembersPanelButton(store));
 
-        // For non-admins, reroute the native sidebar "Create new channel" action to the request
-        // workflow and rename it to "Request new channel". Also injects a "Request new channel"
-        // item when the native one has been stripped by permissions.
+        // For users without create-channel scheme permissions, reroute the sidebar
+        // "Create new channel" action to Request Hub (or inject "Request new channel"
+        // when Mattermost stripped the native item). Users who can create on the
+        // current team keep the native flow.
         safe('channel-creation override', () => installChannelCreationOverride(store));
 
         // Team sidebar dropdown overrides:

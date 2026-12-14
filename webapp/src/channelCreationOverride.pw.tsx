@@ -10,6 +10,39 @@ import {API, configLoaded, frame, harnessInstalled, routeConfig, routePrefixes} 
 
 const member = {entities: {users: {currentUserId: 'me', profiles: {me: {roles: 'system_user'}}}}};
 const admin = {entities: {users: {currentUserId: 'me', profiles: {me: {roles: 'system_user system_admin'}}}}};
+const teamAdminWithCreate = {
+    entities: {
+        users: {currentUserId: 'me', profiles: {me: {roles: 'system_user'}}},
+        teams: {
+            currentTeamId: 'team1',
+            teams: {},
+            myMembers: {team1: {roles: 'team_user team_admin', scheme_admin: true}},
+        },
+        roles: {
+            roles: {
+                system_user: {permissions: [] as string[]},
+                team_user: {permissions: [] as string[]},
+                team_admin: {permissions: ['create_public_channel', 'create_private_channel']},
+            },
+        },
+    },
+};
+const memberWithCreate = {
+    entities: {
+        users: {currentUserId: 'me', profiles: {me: {roles: 'system_user'}}},
+        teams: {
+            currentTeamId: 'team1',
+            teams: {},
+            myMembers: {team1: {roles: 'team_user', scheme_admin: false}},
+        },
+        roles: {
+            roles: {
+                system_user: {permissions: [] as string[]},
+                team_user: {permissions: ['create_public_channel']},
+            },
+        },
+    },
+};
 
 const menuWithNativeById = `
 <ul role="menu">
@@ -236,6 +269,32 @@ test.describe('channelCreationOverride', () => {
                 injector='channelCreation'
                 markup={menuWithNativeById}
                 state={admin}
+                        />);
+            await harnessInstalled(page);
+            await frame(page);
+            await expect(page.locator('#createNewChannelMenuItem')).toHaveText('Create new channel');
+            await page.locator('#createNewChannelMenuItem').click();
+            expect((await recorded(page)).actions).toEqual([]);
+        });
+
+        test('leaves the menu alone for a Team Admin with create-channel permission', async ({mount, page}) => {
+            await mount(<DomInjectorHarness
+                injector='channelCreation'
+                markup={menuWithNativeById}
+                state={teamAdminWithCreate}
+                        />);
+            await harnessInstalled(page);
+            await frame(page);
+            await expect(page.locator('#createNewChannelMenuItem')).toHaveText('Create new channel');
+            await page.locator('#createNewChannelMenuItem').click();
+            expect((await recorded(page)).actions).toEqual([]);
+        });
+
+        test('leaves the menu alone when the scheme grants a member create_public_channel', async ({mount, page}) => {
+            await mount(<DomInjectorHarness
+                injector='channelCreation'
+                markup={menuWithNativeById}
+                state={memberWithCreate}
                         />);
             await harnessInstalled(page);
             await frame(page);
