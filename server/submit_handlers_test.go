@@ -157,6 +157,7 @@ func dialogRoutes() map[string]dialogRoute {
 			stub: func(api *plugintest.API) {
 				api.On("GetChannel", "here").Return(&model.Channel{Id: "here", Name: "builds", TeamId: "team1", Type: model.ChannelTypeOpen}, nil)
 				api.On("GetTeam", "team1").Return(&model.Team{Id: "team1", DisplayName: "Ops"}, nil)
+				api.On("GetTeamMember", "team1", testBackupOwnerID).Return(&model.TeamMember{TeamId: "team1", UserId: testBackupOwnerID}, nil).Maybe()
 			},
 			ok: model.SubmitDialogRequest{TeamId: "team1", Submission: map[string]any{
 				fieldBotUsername: "svcbot", fieldBotDisplayName: "Service Bot", fieldBotPurpose: "Posts CI results",

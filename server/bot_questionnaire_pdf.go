@@ -263,6 +263,9 @@ func parseQuestionnaire(pdf []byte, tmpl *questionnaireTemplate) (*questionnaire
 	if missing := q.missing(); len(missing) > 0 {
 		return nil, &questionnaireError{msg: "Answer these and attach the questionnaire again: " + strings.Join(missing, "; "), Missing: missing}
 	}
+	if err := q.checkURLAnswers(); err != nil {
+		return nil, &questionnaireError{msg: err.Error() + ". Fix it and attach the questionnaire again."}
+	}
 	return q, nil
 }
 
@@ -467,8 +470,10 @@ func (p *Plugin) questionnairePrefill(userID string, query map[string][]string) 
 			}
 		}
 	}
-	if name := strings.TrimPrefix(get("backup_owner"), "@"); name != "" {
-		if backup, appErr := p.API.GetUserByUsername(name); appErr == nil && backup != nil && backup.DeleteAt == 0 && !backup.IsBot {
+	// The backup owner needs the home team too: the form offers only its
+	// members, and a link must not confirm that any other username exists.
+	if name := strings.TrimPrefix(get("backup_owner"), "@"); name != "" && teamID != "" {
+		if backup, appErr := p.API.GetUserByUsername(name); appErr == nil && backup != nil && backup.DeleteAt == 0 && !backup.IsBot && p.isActiveTeamMember(teamID, backup.Id) {
 			// Name only by username unless the server shows full names.
 			values[qfBackupOwner] = "@" + backup.Username
 			if cfg := p.API.GetConfig(); cfg != nil && cfg.PrivacySettings.ShowFullName != nil && *cfg.PrivacySettings.ShowFullName {

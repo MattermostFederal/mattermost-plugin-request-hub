@@ -79,6 +79,8 @@ These are ordinary questions the requester answers, but Request Hub also copies 
 | `hosting` | Where the bot runs | The spreadsheet's environment column and the export's environment filter |
 | `architecture_link` | A link to an architecture or design document | The spreadsheet |
 
+**`integration_endpoint` and `architecture_link` must be https addresses.** When either is answered, the questionnaire is refused unless the answer is a single `https://` address with a host and no username or password in it. `http://`, `javascript:`, `data:` and `file:` links are refused. A blank answer is allowed unless the field is Required.
+
 **If `hosting` is a dropdown,** give it these options (after `Select one`), or the answer is exported as Other with the text as detail: `CI/CD pipeline`, `On-prem server / VM`, `Cloud VM / Kubernetes`, `Developer workstation`, `External SaaS / vendor`, `Other`. A text field takes any value, read the same way.
 
 ## Field types

@@ -7,6 +7,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/mattermost/mattermost/server/public/model"
+	"github.com/pkg/errors"
 )
 
 // The bot questionnaire is a fillable PDF a bot requester downloads from the
@@ -98,11 +99,13 @@ func (req *botRequest) fillFromQuestionnaire() {
 	if q == nil {
 		return
 	}
-	if a, ok := q.value(qfIntegrationEndpoint); ok {
-		req.IntegrationURL = clip(oneLine(a.Value), maxBotURLLen)
+	// parseQuestionnaire refuses a URL answer that isn't a plain https
+	// address; checking again here keeps one staged before that rule out.
+	if a, ok := q.value(qfIntegrationEndpoint); ok && checkSecureHTTPSURL("URL", a.Value, maxBotURLLen) == nil {
+		req.IntegrationURL = strings.TrimSpace(a.Value)
 	}
-	if a, ok := q.value(qfArchitectureLink); ok {
-		req.ArchitectureURL = clip(oneLine(a.Value), maxBotURLLen)
+	if a, ok := q.value(qfArchitectureLink); ok && checkSecureHTTPSURL("URL", a.Value, maxBotURLLen) == nil {
+		req.ArchitectureURL = strings.TrimSpace(a.Value)
 	}
 	if a, ok := q.value(qfHosting); ok && a.Value != "" {
 		req.HostingEnv, req.HostingOtherDetail = hostingOther, clip(oneLine(a.Value), maxBotHostingOtherLen)
@@ -112,6 +115,28 @@ func (req *botRequest) fillFromQuestionnaire() {
 			}
 		}
 	}
+}
+
+// questionnaireURLFields are the known questions whose answer is a link.
+var questionnaireURLFields = []string{qfIntegrationEndpoint, qfArchitectureLink}
+
+// checkURLAnswers requires each answered link question to be an https
+// address with a host and no credentials, as the bot form required before
+// these moved into the questionnaire. A blank answer is left to Required.
+func (q *questionnaireAnswers) checkURLAnswers() error {
+	for _, name := range questionnaireURLFields {
+		a, ok := q.value(name)
+		if !ok || a.Value == "" {
+			continue
+		}
+		if strings.ContainsAny(a.Value, "\n\t") {
+			return errors.Errorf("The answer to %q must be a single https address", clip(oneLine(a.Label), questionnaireCardLabelLen))
+		}
+		if err := checkSecureHTTPSURL(fmt.Sprintf("The answer to %q", clip(oneLine(a.Label), questionnaireCardLabelLen)), a.Value, maxBotURLLen); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // questionnaireAnswer is one answer, with the question as the template asked

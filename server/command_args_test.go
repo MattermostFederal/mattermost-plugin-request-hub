@@ -209,6 +209,7 @@ func argumentFormCases() map[string]argumentFormCase {
 				api.On("GetUser", testOwnerID).Return(&model.User{Id: testOwnerID, Username: "owner"}, nil)
 				api.On("GetUserByUsername", "backup").Return(&model.User{Id: testBackupOwnerID}, nil)
 				api.On("GetUser", testBackupOwnerID).Return(&model.User{Id: testBackupOwnerID, Username: "backup"}, nil).Maybe()
+				api.On("GetTeamMember", "team1", testBackupOwnerID).Return(&model.TeamMember{TeamId: "team1", UserId: testBackupOwnerID}, nil).Maybe()
 				api.On("GetConfig").Return(&model.Config{}).Maybe()
 			},
 			kvPrefix: kvBotRequestPrefix,

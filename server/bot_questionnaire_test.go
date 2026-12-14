@@ -524,6 +524,9 @@ func TestHandleBotQuestionnairePDF_Prefills(t *testing.T) {
 	api.On("GetUserByUsername", "ci-bot").Return(&model.User{Id: "botaaaaaaaaaaaaaaaaaaaaaaa", Username: "ci-bot", IsBot: true}, nil)
 	api.On("GetTeamMember", team, "u_req").Return(&model.TeamMember{TeamId: team}, nil)
 	api.On("GetTeamMember", other, "u_req").Return(nil, model.NewAppError("t", "x", nil, "", http.StatusNotFound))
+	api.On("GetTeamMember", team, "backupaaaaaaaaaaaaaaaaaaaa").Return(&model.TeamMember{TeamId: team}, nil)
+	api.On("GetUserByUsername", "outsider").Return(&model.User{Id: "outsideraaaaaaaaaaaaaaaaaa", Username: "outsider"}, nil)
+	api.On("GetTeamMember", team, "outsideraaaaaaaaaaaaaaaaaa").Return(nil, model.NewAppError("t", "x", nil, "", http.StatusNotFound))
 	api.On("GetTeam", team).Return(&model.Team{Id: team, DisplayName: "Ops"}, nil)
 	api.On("GetChannel", home).Return(&model.Channel{Id: home, TeamId: team, Name: "builds", DisplayName: "Builds"}, nil)
 	api.On("GetChannel", elsewhere).Return(&model.Channel{Id: elsewhere, TeamId: other, Name: "secret", DisplayName: "Secret"}, nil)
@@ -562,12 +565,22 @@ func TestHandleBotQuestionnairePDF_Prefills(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, "Ops", f.Values[qfHomeTeam])
 	require.Empty(t, f.Values[qfHomeChannel], "a channel must belong to the home team")
-	w = serve(p, http.MethodGet, routeBotQuestionnairePDF+"?backup_owner=ci-bot", "u_req", "")
+	w = serve(p, http.MethodGet, routeBotQuestionnairePDF+"?team_id="+team+"&backup_owner=ci-bot", "u_req", "")
 	f, err = readPDFForm(w.Body.Bytes())
 	require.NoError(t, err)
 	require.Empty(t, f.Values[qfBackupOwner], "a bot can't be a backup owner")
-	showFullName = false
+	// A backup owner is named only when they're on the home team, so the
+	// link can't confirm that any other username exists.
+	w = serve(p, http.MethodGet, routeBotQuestionnairePDF+"?team_id="+team+"&backup_owner=outsider", "u_req", "")
+	f, err = readPDFForm(w.Body.Bytes())
+	require.NoError(t, err)
+	require.Empty(t, f.Values[qfBackupOwner], "a backup owner off the home team isn't named")
 	w = serve(p, http.MethodGet, routeBotQuestionnairePDF+"?backup_owner=pat", "u_req", "")
+	f, err = readPDFForm(w.Body.Bytes())
+	require.NoError(t, err)
+	require.Empty(t, f.Values[qfBackupOwner], "no home team, no backup owner")
+	showFullName = false
+	w = serve(p, http.MethodGet, routeBotQuestionnairePDF+"?team_id="+team+"&backup_owner=pat", "u_req", "")
 	f, err = readPDFForm(w.Body.Bytes())
 	require.NoError(t, err)
 	require.Equal(t, "@pat", f.Values[qfBackupOwner], "full names follow ShowFullName")
@@ -1050,4 +1063,61 @@ func TestParseQuestionnaire_HarmlessOpenActionIsAccepted(t *testing.T) {
 	require.NoError(t, err)
 	answered, total := q.answered()
 	require.Equal(t, total, answered)
+}
+
+// The link questions must be plain https addresses, as the bot form required
+// before they moved into the questionnaire.
+func TestParseQuestionnaire_URLAnswers(t *testing.T) {
+	tmpl := builtinTemplate(t)
+	answered := func(endpoint, arch string) []byte {
+		pdf, err := fillQuestionnaire(tmpl, map[string]string{
+			qfBotUsername: "svcbot", qfIntegrationEndpoint: endpoint, qfArchitectureLink: arch,
+			"data": "Build status", qfHosting: "Cloud VM / Kubernetes",
+		})
+		require.NoError(t, err)
+		return pdf
+	}
+
+	q, err := parseQuestionnaire(answered("https://ci.example/hooks/mm", ""), tmpl)
+	require.NoError(t, err, "a blank optional architecture link is fine")
+	endpoint, _ := q.value(qfIntegrationEndpoint)
+	require.Equal(t, "https://ci.example/hooks/mm", endpoint.Value)
+
+	for name, tc := range map[string]struct{ endpoint, arch, want string }{
+		"http endpoint":           {"http://ci.example/hooks", "", "must use https://"},
+		"javascript endpoint":     {"javascript:alert(1)", "", "not a script or data URL"},
+		"data endpoint":           {"data:text/html,hi", "", "not a script or data URL"},
+		"file endpoint":           {"file:///etc/passwd", "", "not a script or data URL"},
+		"credentials in endpoint": {"https://user:pw@ci.example/hooks", "", "must not include credentials"},
+		"not a URL":               {"our CI server", "", "must start with https://"},
+		"http architecture link":  {"https://ci.example/hooks", "http://wiki.example/design", "must use https://"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			_, err := parseQuestionnaire(answered(tc.endpoint, tc.arch), tmpl)
+			var qe *questionnaireError
+			require.ErrorAs(t, err, &qe)
+			require.Contains(t, qe.msg, tc.want)
+			require.Contains(t, qe.msg, "The answer to ")
+			require.Contains(t, qe.msg, "attach the questionnaire again")
+		})
+	}
+}
+
+// A questionnaire staged before the URL rule never puts a bad link on the
+// request.
+func TestFillFromQuestionnaire_DropsUnsafeURLs(t *testing.T) {
+	req := &botRequest{Questionnaire: &questionnaireAnswers{Answers: []questionnaireAnswer{
+		{Field: qfIntegrationEndpoint, Value: "http://ci.example/hooks"},
+		{Field: qfArchitectureLink, Value: " https://wiki.example/design "},
+	}}}
+	req.fillFromQuestionnaire()
+	require.Empty(t, req.IntegrationURL)
+	require.Equal(t, "https://wiki.example/design", req.ArchitectureURL)
+
+	req.Questionnaire.Answers[0].Value = "https://user:pw@ci.example/hooks"
+	req.Questionnaire.Answers[1].Value = "javascript:alert(1)"
+	req.IntegrationURL, req.ArchitectureURL = "", ""
+	req.fillFromQuestionnaire()
+	require.Empty(t, req.IntegrationURL)
+	require.Empty(t, req.ArchitectureURL)
 }

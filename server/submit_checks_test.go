@@ -696,6 +696,18 @@ func TestSubmitBotRequest_Refusals(t *testing.T) {
 			api.On("GetUser", "goneaaaaaaaaaaaaaaaaaaaaaa").Return(&model.User{Id: "goneaaaaaaaaaaaaaaaaaaaaaa", DeleteAt: 1}, nil)
 		}, wantErr: "backup owner must be an active user"}, with(func(in *botRequestInput) { in.BackupOwnerUserID = "goneaaaaaaaaaaaaaaaaaaaaaa" })},
 		{submitCase{name: "no home", setup: stubRequester, wantErr: botHomeMissingMsg}, with(func(in *botRequestInput) { in.HomeChannelID = "" })},
+		{submitCase{name: "backup owner not on the home team", setup: func(api *plugintest.API) {
+			stubRequester(api)
+			// Registered before stubBotHome, so it wins for the backup owner.
+			api.On("GetTeamMember", "team1", testBackupOwnerID).Return(nil, testAppErr("not a member"))
+			stubBotHome(api)
+		}, wantErr: "backup owner must be a member of the bot's home team"}, ok},
+		{submitCase{name: "backup owner left the home team", setup: func(api *plugintest.API) {
+			stubRequester(api)
+			// Registered before stubBotHome, so it wins for the backup owner.
+			api.On("GetTeamMember", "team1", testBackupOwnerID).Return(&model.TeamMember{TeamId: "team1", UserId: testBackupOwnerID, DeleteAt: 1}, nil)
+			stubBotHome(api)
+		}, wantErr: "backup owner must be a member of the bot's home team"}, ok},
 		{submitCase{name: "requester not on the home team", setup: func(api *plugintest.API) {
 			stubRequester(api)
 			api.On("GetTeamMember", "team1", "u_req").Return(nil, testAppErr("not a member"))

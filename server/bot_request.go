@@ -223,6 +223,9 @@ func (p *Plugin) submitBotRequest(requesterID string, input botRequestInput) (su
 	if err := p.requireBotHome(requester, homeTeamID, homeChannelID); err != nil {
 		return "", err
 	}
+	if err := p.checkBackupOwnerOnTeam(backupOwnerID, homeTeamID); err != nil {
+		return "", err
+	}
 	joinTeamIDs, teamJoinErr := p.normalizeBotJoinTeams(requester, homeTeamID, input.JoinTeamIDs)
 	if teamJoinErr != nil {
 		return "", teamJoinErr
@@ -790,6 +793,22 @@ func (p *Plugin) checkBotBackupOwner(requesterID, ownerID, backupID string) erro
 		return errors.New("The backup owner must be an active user.")
 	}
 	return nil
+}
+
+// checkBackupOwnerOnTeam requires the backup owner to be a member of the
+// bot's home team, as the form's picker offers. Run after checkBotBackupOwner
+// and requireBotHome.
+func (p *Plugin) checkBackupOwnerOnTeam(backupID, teamID string) error {
+	if !p.isActiveTeamMember(teamID, backupID) {
+		return errors.New("The backup owner must be a member of the bot's home team.")
+	}
+	return nil
+}
+
+// isActiveTeamMember reports whether userID is a current member of teamID.
+func (p *Plugin) isActiveTeamMember(teamID, userID string) bool {
+	member, appErr := p.API.GetTeamMember(teamID, userID)
+	return appErr == nil && member != nil && member.DeleteAt == 0
 }
 
 // channelNamesList resolves channel IDs to ~name for approval cards, marking
