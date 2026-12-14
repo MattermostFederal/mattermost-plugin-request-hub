@@ -66,13 +66,37 @@ const statementStyle: React.CSSProperties = {
     minHeight: 160,
     maxHeight: 'min(55vh, 480px)',
     overflowY: 'auto',
-    padding: '12px 16px',
+    padding: 12,
     marginBottom: 16,
     border: '1px solid var(--center-channel-color-16, rgba(61,60,64,0.16))',
-    borderRadius: 4,
-    fontSize: 14,
-    lineHeight: 1.45,
+    borderRadius: 8,
+    background: 'rgba(var(--center-channel-color-rgb, 63, 67, 80), 0.04)',
+    display: 'flex',
+    flexDirection: 'column',
+    gap: 10,
 };
+const termsSectionCardStyle = (accepted: boolean): React.CSSProperties => ({
+    border: accepted ?
+        '1px solid rgba(var(--button-bg-rgb, 28, 88, 217), 0.45)' :
+        '1px solid var(--center-channel-color-16, rgba(61,60,64,0.16))',
+    borderRadius: 8,
+    background: 'var(--center-channel-bg, #fff)',
+    padding: '14px 14px 12px',
+    boxShadow: '0 1px 2px rgba(0, 0, 0, 0.06)',
+});
+const termsSectionAgreeStyle = (accepted: boolean): React.CSSProperties => ({
+    display: 'flex',
+    alignItems: 'flex-start',
+    gap: 10,
+    marginTop: 12,
+    padding: '10px 12px',
+    borderRadius: 6,
+    fontWeight: 'normal',
+    cursor: 'pointer',
+    background: accepted ?
+        'rgba(var(--button-bg-rgb, 28, 88, 217), 0.12)' :
+        'rgba(var(--center-channel-color-rgb, 63, 67, 80), 0.06)',
+});
 const fieldStyle: React.CSSProperties = {marginBottom: 16};
 const sectionStyle: React.CSSProperties = {
     borderTop: '1px solid var(--center-channel-color-16, rgba(61,60,64,0.16))',
@@ -1202,10 +1226,13 @@ export const RequestBotModal = () => {
                             >
                                 <h3
                                     id='rb-terms-title'
-                                    style={{marginTop: 0, marginBottom: 8}}
+                                    style={{marginTop: 0, marginBottom: 4}}
                                 >{'Terms and Conditions'}</h3>
-                                <p style={{opacity: 0.7, marginTop: 0, marginBottom: 12, fontSize: 13}}>
+                                <p style={{opacity: 0.72, marginTop: 0, marginBottom: 4, fontSize: 13}}>
                                     {'Scroll through each section and check every box before submitting.'}
+                                </p>
+                                <p style={{opacity: 0.55, marginTop: 0, marginBottom: 12, fontSize: 12}}>
+                                    {`${acceptedSectionIds.filter((id) => sections.some((s) => s.id === id)).length} of ${sections.length} sections accepted`}
                                 </p>
                                 <div
                                     style={statementStyle}
@@ -1217,19 +1244,49 @@ export const RequestBotModal = () => {
                                         return (
                                             <div
                                                 key={section.id}
-                                                style={{
-                                                    marginBottom: idx === sections.length - 1 ? 0 : 20,
-                                                    paddingBottom: idx === sections.length - 1 ? 0 : 16,
-                                                    borderBottom: idx === sections.length - 1 ?
-                                                        undefined :
-                                                        '1px solid var(--center-channel-color-16, rgba(61,60,64,0.16))',
-                                                }}
+                                                style={termsSectionCardStyle(sectionAccepted)}
                                             >
-                                                <h4 style={{margin: '0 0 8px', fontSize: 15}}>{section.title}</h4>
-                                                <div style={{whiteSpace: 'pre-wrap', marginBottom: 10}}>{section.text}</div>
+                                                <div style={{display: 'flex', alignItems: 'center', gap: 10, marginBottom: 8}}>
+                                                    <span
+                                                        aria-hidden={true}
+                                                        style={{
+                                                            flex: '0 0 auto',
+                                                            width: 24,
+                                                            height: 24,
+                                                            borderRadius: '50%',
+                                                            display: 'inline-flex',
+                                                            alignItems: 'center',
+                                                            justifyContent: 'center',
+                                                            fontSize: 12,
+                                                            fontWeight: 600,
+                                                            color: sectionAccepted ?
+                                                                'var(--button-color, #fff)' :
+                                                                'var(--center-channel-color, #3d3c40)',
+                                                            background: sectionAccepted ?
+                                                                'var(--button-bg, #1c58d9)' :
+                                                                'rgba(var(--center-channel-color-rgb, 63, 67, 80), 0.12)',
+                                                        }}
+                                                    >{idx + 1}</span>
+                                                    <h4 style={{
+                                                        margin: 0,
+                                                        fontSize: 15,
+                                                        fontWeight: 600,
+                                                        lineHeight: 1.3,
+                                                        color: 'var(--center-channel-color, #3d3c40)',
+                                                    }}
+                                                    >{section.title}</h4>
+                                                </div>
+                                                <div style={{
+                                                    whiteSpace: 'pre-wrap',
+                                                    fontSize: 13.5,
+                                                    lineHeight: 1.55,
+                                                    opacity: 0.82,
+                                                    paddingLeft: 34,
+                                                }}
+                                                >{section.text}</div>
                                                 <label
                                                     htmlFor={checkboxId}
-                                                    style={{display: 'flex', alignItems: 'flex-start', gap: 10, fontWeight: 'normal', cursor: 'pointer'}}
+                                                    style={termsSectionAgreeStyle(sectionAccepted)}
                                                 >
                                                     <input
                                                         id={checkboxId}
@@ -1237,10 +1294,12 @@ export const RequestBotModal = () => {
                                                         checked={sectionAccepted}
                                                         onChange={(e) => toggleSection(section.id, e.target.checked)}
                                                         disabled={submitting}
-                                                        style={{marginTop: 3}}
+                                                        style={{marginTop: 2, flex: '0 0 auto'}}
                                                         data-testid={idx === 0 ? 'bot-terms-checkbox' : `bot-terms-checkbox-${section.id}`}
                                                     />
-                                                    <span>{`I have read and agree to “${section.title}”.`}</span>
+                                                    <span style={{fontSize: 13, lineHeight: 1.4}}>
+                                                        {`I have read and agree to “${section.title}”.`}
+                                                    </span>
                                                 </label>
                                             </div>
                                         );
