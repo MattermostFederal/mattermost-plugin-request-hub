@@ -75,12 +75,27 @@ func defaultBotComplianceSections() []botComplianceSection {
 }
 
 // effectiveBotComplianceSections returns the Terms pack for requesters.
-// Configured JSON sections win; otherwise the built-in pack.
+// Empty custom uses the built-in pack. Non-empty invalid custom returns
+// nil — callers must not treat that as built-in (see resolvedBotComplianceSections).
 func (c *configuration) effectiveBotComplianceSections() []botComplianceSection {
-	if sections, ok := parseBotComplianceSections(c.BotComplianceSections); ok && len(sections) > 0 {
-		return sections
+	sections, err := c.resolvedBotComplianceSections()
+	if err != nil {
+		return nil
 	}
-	return defaultBotComplianceSections()
+	return sections
+}
+
+// resolvedBotComplianceSections returns the Terms pack or an error when
+// BotComplianceSections is set but not a valid custom pack.
+func (c *configuration) resolvedBotComplianceSections() ([]botComplianceSection, error) {
+	raw := strings.TrimSpace(c.BotComplianceSections)
+	if raw == "" {
+		return defaultBotComplianceSections(), nil
+	}
+	if sections, ok := parseBotComplianceSections(raw); ok && len(sections) > 0 {
+		return sections, nil
+	}
+	return nil, errors.New("Custom bot Terms are invalid. Fix Bot Compliance Sections in System Console.")
 }
 
 func joinBotComplianceSections(sections []botComplianceSection) string {
@@ -145,7 +160,14 @@ func normalizeBotComplianceSections(in []botComplianceSection) ([]botComplianceS
 			id = slugBotComplianceSectionID(title, i)
 		}
 		if _, dup := seen[id]; dup {
-			id = fmt.Sprintf("%s_%d", id, i+1)
+			base := id
+			for n := 2; ; n++ {
+				cand := fmt.Sprintf("%s_%d", base, n)
+				if _, exists := seen[cand]; !exists {
+					id = cand
+					break
+				}
+			}
 		}
 		seen[id] = struct{}{}
 		out = append(out, botComplianceSection{
@@ -227,7 +249,10 @@ func checkBotComplianceSections(c *configuration, accepted bool, shownPackHash s
 	if !accepted {
 		return nil, errors.New(botComplianceRequiredMsg)
 	}
-	sections := c.effectiveBotComplianceSections()
+	sections, err := c.resolvedBotComplianceSections()
+	if err != nil {
+		return nil, err
+	}
 	packText := joinBotComplianceSections(sections)
 	packHash := complianceHash(packText)
 	switch shownPackHash = strings.TrimSpace(shownPackHash); {

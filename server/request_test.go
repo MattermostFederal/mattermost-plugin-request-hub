@@ -249,6 +249,11 @@ func stubLogLevels(api *plugintest.API) {
 	api.On("KVSet", mock.MatchedBy(func(key string) bool {
 		return strings.HasPrefix(key, kvWebhookTransferHandlePrefix)
 	}), mock.Anything).Return(nil).Maybe()
+	// One-shot BotComplianceStatement→sections migration: not yet run,
+	// no legacy statement present → marks done without SavePluginConfig.
+	api.On("KVGet", kvBotComplianceStatementMigrated).Return(nil, nil).Maybe()
+	api.On("GetPluginConfig").Return(map[string]any{}).Maybe()
+	api.On("KVSet", kvBotComplianceStatementMigrated, []byte("1")).Return(nil).Maybe()
 }
 
 // stubApprovalTeamRecord lets approvalTeam read and write its record of the

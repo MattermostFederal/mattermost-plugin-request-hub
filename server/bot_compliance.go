@@ -138,13 +138,18 @@ func (p *Plugin) handleBotForm(w http.ResponseWriter, r *http.Request) {
 		out.HostingEnvs = append(out.HostingEnvs, botOptionDTO{Value: code, Label: hostingEnvLabel(code)})
 	}
 	if c.BotComplianceRequired() {
-		sections := c.effectiveBotComplianceSections()
-		text := joinBotComplianceSections(sections)
-		out.Compliance = botComplianceDTO{
-			Enabled:  true,
-			Text:     text,
-			SHA256:   complianceHash(text),
-			Sections: botComplianceSectionDTOs(sections),
+		sections, err := c.resolvedBotComplianceSections()
+		if err != nil {
+			// Enabled but empty: UI/API must not show a silent built-in fallback.
+			out.Compliance = botComplianceDTO{Enabled: true}
+		} else {
+			text := joinBotComplianceSections(sections)
+			out.Compliance = botComplianceDTO{
+				Enabled:  true,
+				Text:     text,
+				SHA256:   complianceHash(text),
+				Sections: botComplianceSectionDTOs(sections),
+			}
 		}
 	}
 	writeJSON(w, out)

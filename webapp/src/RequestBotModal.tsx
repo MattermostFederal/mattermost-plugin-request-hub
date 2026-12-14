@@ -753,7 +753,7 @@ export const RequestBotModal = () => {
         }
         setError('');
         if (botForm !== botFormLoading && botForm?.compliance.enabled) {
-            setTermsAccepted(false);
+            setAcceptedSectionIds([]);
             setTermsOpen(true);
             return;
         }

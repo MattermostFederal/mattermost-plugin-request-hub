@@ -242,3 +242,54 @@ func TestParseBotComplianceSections_JSON(t *testing.T) {
 	require.Equal(t, "a", sections[0].ID)
 	require.Equal(t, "b", sections[1].ID)
 }
+
+func TestNormalizeBotComplianceSections_IDCollisionChain(t *testing.T) {
+	// a_3, a, a must not collapse the third onto a_3.
+	out, err := normalizeBotComplianceSections([]botComplianceSection{
+		{ID: "a_3", Title: "One", Text: "Body one"},
+		{ID: "a", Title: "Two", Text: "Body two"},
+		{ID: "a", Title: "Three", Text: "Body three"},
+	})
+	require.NoError(t, err)
+	require.Equal(t, []string{"a_3", "a", "a_2"}, []string{out[0].ID, out[1].ID, out[2].ID})
+}
+
+func TestCheckBotCompliance_InvalidCustomFailsClosed(t *testing.T) {
+	on := &configuration{
+		BotComplianceEnabled:  true,
+		BotComplianceSections: `[{"title":"Only title"}]`, // missing body → invalid pack
+	}
+	_, err := checkBotCompliance(on, true, "deadbeef", map[string]string{"x": "y"})
+	require.ErrorContains(t, err, "Custom bot Terms are invalid")
+	require.Nil(t, on.effectiveBotComplianceSections())
+}
+
+func TestOnConfigurationChange_MigratesLegacyBotComplianceStatement(t *testing.T) {
+	api := &plugintest.API{}
+	p := &Plugin{}
+	p.SetAPI(api)
+	defer api.AssertExpectations(t)
+
+	// Register specific migration mocks before stubLogLevels so they win.
+	api.On("LoadPluginConfiguration", mock.Anything).Run(func(args mock.Arguments) {
+		args.Get(0).(*configuration).ChannelNamePrefixes = "ops-|Ops|32"
+	}).Return(nil)
+	api.On("KVGet", kvPrefixMaxLenV48).Return([]byte("1"), nil)
+	api.On("KVGet", kvBotComplianceStatementMigrated).Return(nil, nil).Once()
+	api.On("GetPluginConfig").Return(map[string]any{
+		"BotComplianceStatement": "Legacy wording only.",
+	}).Once()
+	api.On("KVSet", kvBotComplianceStatementMigrated, []byte("1")).Return(nil).Once()
+	api.On("SavePluginConfig", mock.MatchedBy(func(m map[string]any) bool {
+		raw, _ := m["BotComplianceSections"].(string)
+		sections, ok := parseBotComplianceSections(raw)
+		return ok && len(sections) == 1 && sections[0].Text == "Legacy wording only."
+	})).Return(nil).Once()
+	stubLogLevels(api)
+
+	require.NoError(t, p.OnConfigurationChange())
+	cfg := p.getConfiguration()
+	sections, err := cfg.resolvedBotComplianceSections()
+	require.NoError(t, err)
+	require.Equal(t, "Legacy wording only.", sections[0].Text)
+}

@@ -16,6 +16,10 @@ import (
 // re-entering OnConfigurationChange in a loop.
 const kvPrefixMaxLenV48 = "migration_prefix_maxlen_v48"
 
+// kvBotComplianceStatementMigrated marks that a legacy BotComplianceStatement
+// string was considered for one-shot conversion into BotComplianceSections.
+const kvBotComplianceStatementMigrated = "migration_bot_compliance_statement_v1"
+
 // Previous / current shipped defaults for the numeric third field in
 // ChannelNamePrefixes. Uploading a new bundle does not rewrite persisted
 // config, so entries still carrying the old default need a one-shot bump.
@@ -400,6 +404,54 @@ func (p *Plugin) OnConfigurationChange() error {
 		}
 	}
 
+	// One-shot: pre-sections installs stored a single BotComplianceStatement
+	// string. Convert it into a one-section BotComplianceSections pack and
+	// clear the legacy key so requesters keep the same accepted wording.
+	if migrated, _ := p.API.KVGet(kvBotComplianceStatementMigrated); migrated == nil {
+		statement := legacyBotComplianceStatement(p.API.GetPluginConfig())
+		sectionsEmpty := strings.TrimSpace(configuration.BotComplianceSections) == ""
+		if sectionsEmpty && statement != "" {
+			migratedSections := []botComplianceSection{{
+				ID:       "statement",
+				Title:    "Terms and Conditions",
+				Text:     statement,
+				Required: true,
+			}}
+			if packed, err := json.Marshal(migratedSections); err != nil {
+				p.API.LogWarn("channel-requests: failed to serialize BotComplianceStatement migration",
+					"error", err.Error())
+				_ = p.API.KVSet(kvBotComplianceStatementMigrated, []byte("1"))
+			} else {
+				configuration.BotComplianceSections = string(packed)
+				_ = p.API.KVSet(kvBotComplianceStatementMigrated, []byte("1"))
+				if cfgMap, mapErr := configurationToMap(configuration); mapErr != nil {
+					_ = p.API.KVDelete(kvBotComplianceStatementMigrated)
+					p.API.LogWarn("channel-requests: failed to serialize config for BotComplianceStatement migration",
+						"error", mapErr.Error())
+				} else {
+					delete(cfgMap, "BotComplianceStatement")
+					cfgMap["BotComplianceStatement"] = ""
+					if appErr := p.API.SavePluginConfig(cfgMap); appErr != nil {
+						_ = p.API.KVDelete(kvBotComplianceStatementMigrated)
+						p.API.LogWarn("channel-requests: failed to persist BotComplianceStatement migration",
+							"error", appErr.Error())
+					} else {
+						p.API.LogInfo("channel-requests: migrated BotComplianceStatement into BotComplianceSections")
+					}
+				}
+			}
+		} else {
+			_ = p.API.KVSet(kvBotComplianceStatementMigrated, []byte("1"))
+		}
+	}
+
+	if raw := strings.TrimSpace(configuration.BotComplianceSections); raw != "" {
+		if _, ok := parseBotComplianceSections(raw); !ok {
+			p.API.LogError("channel-requests: BotComplianceSections is invalid; using built-in Terms until an admin fixes Custom Terms",
+				"length", len(raw))
+		}
+	}
+
 	// Parse the new prefix-list setting. Each non-blank line is a
 	// pipe-delimited entry: "prefix|description|optional_regex". Bad
 	// entries are logged and skipped rather than failing the whole
@@ -599,6 +651,22 @@ func bumpLegacyDefaultSuffixMax(raw string) (string, bool) {
 		return raw, false
 	}
 	return strings.Join(lines, "\n"), true
+}
+
+// legacyBotComplianceStatement reads the pre-sections BotComplianceStatement
+// key from the persisted plugin config map (removed from the settings schema).
+func legacyBotComplianceStatement(cfg map[string]any) string {
+	if cfg == nil {
+		return ""
+	}
+	for _, key := range []string{"BotComplianceStatement", "botcompliancestatement"} {
+		if v, ok := cfg[key].(string); ok {
+			if s := strings.TrimSpace(v); s != "" {
+				return s
+			}
+		}
+	}
+	return ""
 }
 
 // configurationToMap JSON-round-trips exported settings into the map shape

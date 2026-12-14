@@ -18,11 +18,18 @@ test.describe('ComplianceSectionsEditor helpers', () => {
             {id: 'a', title: ' Alpha ', text: ' Body ', required: true},
             {id: '', title: 'Beta', text: 'Two', required: false},
         ]);
-        const parsed = parseComplianceSections(raw);
+        expect(raw).not.toBeNull();
+        const parsed = parseComplianceSections(raw!);
         expect(parsed).toEqual([
             {id: 'a', title: 'Alpha', text: 'Body', required: true},
             {id: 'beta', title: 'Beta', text: 'Two', required: true},
         ]);
+    });
+
+    test('rejects incomplete rows', () => {
+        expect(serializeComplianceSections([
+            {id: 'a', title: 'Only title', text: '', required: true},
+        ])).toBeNull();
     });
 
     test('built-in pack has stable ids', () => {
