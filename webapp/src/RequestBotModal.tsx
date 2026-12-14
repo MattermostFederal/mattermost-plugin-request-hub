@@ -55,16 +55,16 @@ const nestedOverlayStyle: React.CSSProperties = {
 };
 const termsDialogStyle: React.CSSProperties = {
     ...dialogStyle,
-    width: 720,
+    width: 560,
     maxWidth: '94vw',
-    maxHeight: '92vh',
+    maxHeight: '85vh',
     display: 'flex',
     flexDirection: 'column',
 };
 const statementStyle: React.CSSProperties = {
     flex: '1 1 auto',
-    minHeight: 360,
-    maxHeight: 'calc(92vh - 220px)',
+    minHeight: 120,
+    maxHeight: 'min(50vh, 420px)',
     overflowY: 'auto',
     whiteSpace: 'pre-wrap',
     padding: '12px 16px',
@@ -376,9 +376,6 @@ export const RequestBotModal = () => {
     const [questionnaireInputKey, setQuestionnaireInputKey] = useState(0);
     const questionnaireUpload = useRef(0);
 
-    const [termsStep, setTermsStep] = useState(0);
-    const [acceptedSectionIds, setAcceptedSectionIds] = useState<string[]>([]);
-
     const [submitting, setSubmitting] = useState(false);
     const [error, setError] = useState('');
     const [success, setSuccess] = useState('');
@@ -416,8 +413,6 @@ export const RequestBotModal = () => {
         setQuestionnaireUploading(false);
         setQuestionnaireInputKey((k) => k + 1);
         questionnaireUpload.current++;
-        setTermsStep(0);
-        setAcceptedSectionIds([]);
         setError('');
         setSuccess('');
         setSubmitting(false);
@@ -464,8 +459,6 @@ export const RequestBotModal = () => {
     const cancelTerms = () => {
         setTermsOpen(false);
         setTermsAccepted(false);
-        setTermsStep(0);
-        setAcceptedSectionIds([]);
     };
     const termsTrap = useDialogFocusTrap(() => {
         if (!submitting) {
@@ -718,8 +711,6 @@ export const RequestBotModal = () => {
             setSubmitting(false);
             setTermsOpen(false);
             setTermsAccepted(false);
-            setTermsStep(0);
-            setAcceptedSectionIds([]);
         }
     };
 
@@ -740,8 +731,6 @@ export const RequestBotModal = () => {
         setError('');
         if (botForm !== botFormLoading && botForm?.compliance.enabled) {
             setTermsAccepted(false);
-            setTermsStep(0);
-            setAcceptedSectionIds([]);
             setTermsOpen(true);
             return;
         }
@@ -1187,10 +1176,6 @@ export const RequestBotModal = () => {
                             required: true,
                             sha256: botForm.compliance.sha256 || '',
                         }];
-                    const step = Math.min(termsStep, sections.length - 1);
-                    const section = sections[step];
-                    const isLast = step >= sections.length - 1;
-                    const sectionAccepted = acceptedSectionIds.includes(section.id) || (sections.length === 1 && termsAccepted);
                     return (
                         <div
                             style={nestedOverlayStyle}
@@ -1209,16 +1194,25 @@ export const RequestBotModal = () => {
                             >
                                 <h3
                                     id='rb-terms-title'
-                                    style={{marginTop: 0, marginBottom: 4}}
+                                    style={{marginTop: 0, marginBottom: 8}}
                                 >{'Terms and Conditions'}</h3>
-                                <p style={{opacity: 0.7, marginTop: 0, marginBottom: 12}}>
-                                    {`Section ${step + 1} of ${sections.length}`}
+                                <p style={{opacity: 0.7, marginTop: 0, marginBottom: 12, fontSize: 13}}>
+                                    {'Scroll through the full Terms, then confirm you agree.'}
                                 </p>
-                                <h4 style={{marginTop: 0, marginBottom: 8}}>{section.title}</h4>
                                 <div
                                     style={statementStyle}
                                     data-testid='bot-compliance-text'
-                                >{section.text}</div>
+                                >
+                                    {sections.map((section, idx) => (
+                                        <div
+                                            key={section.id}
+                                            style={{marginBottom: idx === sections.length - 1 ? 0 : 20}}
+                                        >
+                                            <h4 style={{margin: '0 0 8px', fontSize: 15}}>{section.title}</h4>
+                                            <div style={{whiteSpace: 'pre-wrap'}}>{section.text}</div>
+                                        </div>
+                                    ))}
+                                </div>
                                 <label
                                     htmlFor='bot-terms-accept'
                                     style={{display: 'flex', alignItems: 'flex-start', gap: 10, marginBottom: 16, fontWeight: 'normal', cursor: 'pointer'}}
@@ -1226,84 +1220,41 @@ export const RequestBotModal = () => {
                                     <input
                                         id='bot-terms-accept'
                                         type='checkbox'
-                                        checked={sectionAccepted}
-                                        onChange={(e) => {
-                                            const on = e.target.checked;
-                                            setTermsAccepted(on);
-                                            setAcceptedSectionIds((prev) => {
-                                                if (on) {
-                                                    return prev.includes(section.id) ? prev : [...prev, section.id];
-                                                }
-                                                return prev.filter((id) => id !== section.id);
-                                            });
-                                        }}
+                                        checked={termsAccepted}
+                                        onChange={(e) => setTermsAccepted(e.target.checked)}
                                         disabled={submitting}
                                         style={{marginTop: 3}}
                                         data-testid='bot-terms-checkbox'
                                     />
-                                    <span>{`I have read and agree to “${section.title}”.`}</span>
+                                    <span>{'I have read and agree to these Terms and Conditions.'}</span>
                                 </label>
-                                <div style={{display: 'flex', justifyContent: 'space-between', gap: 8}}>
+                                <div style={{display: 'flex', justifyContent: 'flex-end', gap: 8}}>
                                     <button
                                         className='btn btn-tertiary'
                                         onClick={cancelTerms}
                                         disabled={submitting}
                                     >{'Cancel'}</button>
-                                    <div>
-                                        {step > 0 ? (
-                                            <button
-                                                className='btn btn-tertiary'
-                                                style={{marginRight: 8}}
-                                                disabled={submitting}
-                                                onClick={() => {
-                                                    setTermsAccepted(false);
-                                                    setTermsStep(step - 1);
-                                                }}
-                                            >{'Back'}</button>
-                                        ) : null}
-                                        <button
-                                            className='btn btn-primary'
-                                            onClick={() => {
-                                                if (!sectionAccepted) {
-                                                    setError('Check the box to agree to this Terms section.');
-                                                    return;
-                                                }
-                                                const accepted = acceptedSectionIds.includes(section.id) ?
-                                                    acceptedSectionIds :
-                                                    [...acceptedSectionIds, section.id];
-                                                setAcceptedSectionIds(accepted);
-                                                if (!isLast) {
-                                                    setTermsAccepted(false);
-                                                    setTermsStep(step + 1);
-                                                    return;
-                                                }
-                                                if (sections.some((s) => !accepted.includes(s.id))) {
-                                                    setError('Accept every Terms section before submitting.');
-                                                    return;
-                                                }
-                                                if (profileBusy) {
-                                                    setError('Wait for the profile image to finish preparing.');
-                                                    return;
-                                                }
-                                                if (loadingChannels) {
-                                                    setError('Wait for the channels to finish loading.');
-                                                    return;
-                                                }
-                                                sendRequest();
-                                            }}
-                                            disabled={submitting || profileBusy || loadingChannels || !sectionAccepted}
-                                        >
-                                            {(() => {
-                                                if (submitting) {
-                                                    return 'Submitting…';
-                                                }
-                                                if (isLast) {
-                                                    return 'Agree and submit';
-                                                }
-                                                return 'Agree and continue';
-                                            })()}
-                                        </button>
-                                    </div>
+                                    <button
+                                        className='btn btn-primary'
+                                        onClick={() => {
+                                            if (!termsAccepted) {
+                                                setError('Check the box to agree to the Terms and Conditions.');
+                                                return;
+                                            }
+                                            if (profileBusy) {
+                                                setError('Wait for the profile image to finish preparing.');
+                                                return;
+                                            }
+                                            if (loadingChannels) {
+                                                setError('Wait for the channels to finish loading.');
+                                                return;
+                                            }
+                                            sendRequest();
+                                        }}
+                                        disabled={submitting || profileBusy || loadingChannels || !termsAccepted}
+                                    >
+                                        {submitting ? 'Submitting…' : 'Agree and submit'}
+                                    </button>
                                 </div>
                             </div>
                         </div>

@@ -1,12 +1,9 @@
 import manifest from 'manifest';
 import React, {useEffect, useMemo, useState} from 'react';
 
-import {readSiblingSetting} from './ApprovalChannelPicker';
-
 // ComplianceSectionsEditor: System Console custom setting for
-// BotComplianceSections. Title + body rows with + Add section. Only
-// interactive when BotComplianceEnabled is on (sibling bool). Empty value
-// shows the built-in default pack so admins see what requesters get.
+// BotComplianceSections. Only interactive when BotComplianceEnabled is on.
+// Admins pick built-in defaults or Custom (editable title/body sections).
 
 type Props = {
     id: string;
@@ -146,46 +143,49 @@ function readSiblingBool(props: Pick<Props, 'config' | 'currentState'>, key: str
     return readFrom(props.currentState) ?? readFrom(props.config) ?? false;
 }
 
+type TermsMode = 'builtin' | 'custom';
+
 export const ComplianceSectionsEditor: React.FC<Props> = (props) => {
     const enabled = readSiblingBool(props, 'BotComplianceEnabled');
-
-    // Legacy single statement — surface as one section if sections JSON empty.
-    const legacyStatement = readSiblingSetting(props, 'BotComplianceStatement');
-
     const storedRows = useMemo(() => parseComplianceSections(props.value || ''), [props.value]);
-    const displayRows = useMemo(() => {
-        if (storedRows.length > 0) {
-            return storedRows;
-        }
-        if (legacyStatement.trim()) {
-            return [{
-                id: 'statement',
-                title: 'Terms and Conditions',
-                text: legacyStatement.trim(),
-                required: true,
-            }];
-        }
-        return DEFAULT_COMPLIANCE_SECTIONS;
-    }, [storedRows, legacyStatement]);
+    const mode: TermsMode = storedRows.length > 0 ? 'custom' : 'builtin';
 
-    const [rows, setRows] = useState<ComplianceSectionRow[]>(displayRows);
-    const usingBuiltIn = storedRows.length === 0 && !legacyStatement.trim();
+    const [rows, setRows] = useState<ComplianceSectionRow[]>(
+        storedRows.length > 0 ? storedRows : DEFAULT_COMPLIANCE_SECTIONS.map((r) => ({...r})),
+    );
 
     useEffect(() => {
-        setRows(displayRows);
-    }, [displayRows]);
+        if (storedRows.length > 0) {
+            setRows(storedRows);
+            return;
+        }
+        setRows(DEFAULT_COMPLIANCE_SECTIONS.map((r) => ({...r})));
+    }, [storedRows]);
 
-    const commit = (next: ComplianceSectionRow[]) => {
+    const commitCustom = (next: ComplianceSectionRow[]) => {
         setRows(next);
         props.onChange(props.id, serializeComplianceSections(next));
         props.setSaveNeeded?.();
+    };
+
+    const useBuiltIn = () => {
+        setRows(DEFAULT_COMPLIANCE_SECTIONS.map((r) => ({...r})));
+        props.onChange(props.id, '');
+        props.setSaveNeeded?.();
+    };
+
+    const useCustom = () => {
+        const starter = storedRows.length > 0 ?
+            storedRows :
+            DEFAULT_COMPLIANCE_SECTIONS.map((r) => ({...r}));
+        commitCustom(starter);
     };
 
     if (!enabled) {
         return (
             <div style={{padding: '8px 0', opacity: 0.75}}>
                 <p style={{margin: 0}}>
-                    {'Turn on Require bot compliance acceptance above to configure Terms sections. The + Add section control stays hidden while Terms are off.'}
+                    {'Turn on Require bot Terms acceptance above to choose built-in defaults or write your own. Terms stay off until you opt in.'}
                 </p>
             </div>
         );
@@ -193,7 +193,7 @@ export const ComplianceSectionsEditor: React.FC<Props> = (props) => {
 
     const updateRow = (idx: number, patch: Partial<ComplianceSectionRow>) => {
         const next = rows.map((r, i) => (i === idx ? {...r, ...patch} : r));
-        commit(next);
+        commitCustom(next);
     };
 
     const addRow = () => {
@@ -201,11 +201,11 @@ export const ComplianceSectionsEditor: React.FC<Props> = (props) => {
             return;
         }
         const id = `section_${rows.length + 1}`;
-        commit([...rows, {id, title: '', text: '', required: true}]);
+        commitCustom([...rows, {id, title: '', text: '', required: true}]);
     };
 
     const removeRow = (idx: number) => {
-        commit(rows.filter((_, i) => i !== idx));
+        commitCustom(rows.filter((_, i) => i !== idx));
     };
 
     const moveRow = (idx: number, direction: -1 | 1) => {
@@ -215,99 +215,156 @@ export const ComplianceSectionsEditor: React.FC<Props> = (props) => {
         }
         const next = rows.slice();
         [next[idx], next[target]] = [next[target], next[idx]];
-        commit(next);
-    };
-
-    const loadBuiltIn = () => {
-        commit(DEFAULT_COMPLIANCE_SECTIONS.map((r) => ({...r})));
+        commitCustom(next);
     };
 
     return (
         <div style={{padding: '8px 0'}}>
-            <div style={{marginBottom: 12, fontSize: 14, opacity: 0.85}}>
-                {'Each row is one Terms step. Requesters accept every section in order when they submit a bot request. '}
-                {usingBuiltIn ? (
-                    <strong>{'Showing built-in defaults (not saved yet). Edit or click Load built-in pack, then Save.'}</strong>
-                ) : null}
+            <div
+                role='radiogroup'
+                aria-label='Bot Terms source'
+                style={{display: 'flex', flexDirection: 'column', gap: 8, marginBottom: 14}}
+            >
+                <label style={{display: 'flex', alignItems: 'flex-start', gap: 8, fontWeight: 'normal', cursor: props.disabled ? 'default' : 'pointer'}}>
+                    <input
+                        type='radio'
+                        name={`${props.id}-terms-mode`}
+                        checked={mode === 'builtin'}
+                        disabled={props.disabled}
+                        onChange={useBuiltIn}
+                        style={{marginTop: 3}}
+                    />
+                    <span>
+                        <strong>{'Use built-in defaults'}</strong>
+                        <br/>
+                        <span style={{opacity: 0.75, fontSize: 13}}>
+                            {'Authorized use, responsibility, credentials, least privilege, audit, and accuracy. Requesters see them in one scrollable Terms page.'}
+                        </span>
+                    </span>
+                </label>
+                <label style={{display: 'flex', alignItems: 'flex-start', gap: 8, fontWeight: 'normal', cursor: props.disabled ? 'default' : 'pointer'}}>
+                    <input
+                        type='radio'
+                        name={`${props.id}-terms-mode`}
+                        checked={mode === 'custom'}
+                        disabled={props.disabled}
+                        onChange={useCustom}
+                        style={{marginTop: 3}}
+                    />
+                    <span>
+                        <strong>{'Custom Terms'}</strong>
+                        <br/>
+                        <span style={{opacity: 0.75, fontSize: 13}}>
+                            {'Edit section titles and bodies below. Still shown as one scrollable document on submit.'}
+                        </span>
+                    </span>
+                </label>
             </div>
 
-            {rows.map((row, idx) => (
+            {mode === 'builtin' ? (
                 <div
-                    key={`${row.id}-${idx}`}
                     style={{
                         border: '1px solid rgba(63, 67, 80, 0.16)',
                         borderRadius: 4,
                         padding: 12,
-                        marginBottom: 10,
-                        background: 'rgba(255,255,255,0.4)',
+                        maxHeight: 280,
+                        overflowY: 'auto',
+                        background: 'rgba(255,255,255,0.35)',
+                        fontSize: 13,
+                        lineHeight: 1.45,
                     }}
                 >
-                    <div style={{display: 'flex', gap: 8, marginBottom: 8, alignItems: 'center'}}>
-                        <span style={{opacity: 0.65, fontSize: 12, minWidth: 52}}>{`§ ${idx + 1}`}</span>
-                        <input
-                            className='form-control'
-                            value={row.title}
-                            placeholder='Section title'
-                            disabled={props.disabled}
-                            onChange={(e) => updateRow(idx, {
-                                title: e.target.value,
-                                id: row.id.startsWith('section_') || !row.id ? slugSectionID(e.target.value, idx) : row.id,
-                            })}
-                            style={{flex: 1}}
-                        />
-                        <button
-                            type='button'
-                            className='btn btn-sm btn-tertiary'
-                            disabled={props.disabled || idx === 0}
-                            onClick={() => moveRow(idx, -1)}
-                            aria-label='Move section up'
-                        >{'↑'}</button>
-                        <button
-                            type='button'
-                            className='btn btn-sm btn-tertiary'
-                            disabled={props.disabled || idx === rows.length - 1}
-                            onClick={() => moveRow(idx, 1)}
-                            aria-label='Move section down'
-                        >{'↓'}</button>
-                        <button
-                            type='button'
-                            className='btn btn-sm btn-danger'
-                            disabled={props.disabled || rows.length <= 1}
-                            onClick={() => removeRow(idx)}
-                        >{'Remove'}</button>
-                    </div>
-                    <textarea
-                        className='form-control'
-                        value={row.text}
-                        placeholder='Section body requesters must accept'
-                        disabled={props.disabled}
-                        rows={4}
-                        onChange={(e) => updateRow(idx, {text: e.target.value})}
-                    />
+                    {DEFAULT_COMPLIANCE_SECTIONS.map((row) => (
+                        <div
+                            key={row.id}
+                            style={{marginBottom: 12}}
+                        >
+                            <strong>{row.title}</strong>
+                            <div style={{whiteSpace: 'pre-wrap', opacity: 0.9, marginTop: 4}}>{row.text}</div>
+                        </div>
+                    ))}
                 </div>
-            ))}
+            ) : (
+                <>
+                    {rows.map((row, idx) => (
+                        <div
+                            key={`${row.id}-${idx}`}
+                            style={{
+                                border: '1px solid rgba(63, 67, 80, 0.16)',
+                                borderRadius: 4,
+                                padding: 12,
+                                marginBottom: 10,
+                                background: 'rgba(255,255,255,0.4)',
+                            }}
+                        >
+                            <div style={{display: 'flex', gap: 8, marginBottom: 8, alignItems: 'center'}}>
+                                <span style={{opacity: 0.65, fontSize: 12, minWidth: 52}}>{`§ ${idx + 1}`}</span>
+                                <input
+                                    className='form-control'
+                                    value={row.title}
+                                    placeholder='Section title'
+                                    disabled={props.disabled}
+                                    onChange={(e) => updateRow(idx, {
+                                        title: e.target.value,
+                                        id: row.id.startsWith('section_') || !row.id ? slugSectionID(e.target.value, idx) : row.id,
+                                    })}
+                                    style={{flex: 1}}
+                                />
+                                <button
+                                    type='button'
+                                    className='btn btn-sm btn-tertiary'
+                                    disabled={props.disabled || idx === 0}
+                                    onClick={() => moveRow(idx, -1)}
+                                    aria-label='Move section up'
+                                >{'↑'}</button>
+                                <button
+                                    type='button'
+                                    className='btn btn-sm btn-tertiary'
+                                    disabled={props.disabled || idx === rows.length - 1}
+                                    onClick={() => moveRow(idx, 1)}
+                                    aria-label='Move section down'
+                                >{'↓'}</button>
+                                <button
+                                    type='button'
+                                    className='btn btn-sm btn-danger'
+                                    disabled={props.disabled || rows.length <= 1}
+                                    onClick={() => removeRow(idx)}
+                                >{'Remove'}</button>
+                            </div>
+                            <textarea
+                                className='form-control'
+                                value={row.text}
+                                placeholder='Section body'
+                                disabled={props.disabled}
+                                rows={4}
+                                onChange={(e) => updateRow(idx, {text: e.target.value})}
+                            />
+                        </div>
+                    ))}
 
-            <div style={{display: 'flex', gap: 8, flexWrap: 'wrap'}}>
-                <button
-                    type='button'
-                    className='btn btn-primary'
-                    disabled={props.disabled || rows.length >= MAX_SECTIONS}
-                    onClick={addRow}
-                >
-                    {'+ Add section'}
-                </button>
-                <button
-                    type='button'
-                    className='btn btn-tertiary'
-                    disabled={props.disabled}
-                    onClick={loadBuiltIn}
-                >
-                    {'Load built-in pack'}
-                </button>
-                {rows.length >= MAX_SECTIONS ? (
-                    <span style={{alignSelf: 'center', fontSize: 12, opacity: 0.7}}>{`Max ${MAX_SECTIONS} sections`}</span>
-                ) : null}
-            </div>
+                    <div style={{display: 'flex', gap: 8, flexWrap: 'wrap'}}>
+                        <button
+                            type='button'
+                            className='btn btn-primary'
+                            disabled={props.disabled || rows.length >= MAX_SECTIONS}
+                            onClick={addRow}
+                        >
+                            {'+ Add section'}
+                        </button>
+                        <button
+                            type='button'
+                            className='btn btn-tertiary'
+                            disabled={props.disabled}
+                            onClick={() => commitCustom(DEFAULT_COMPLIANCE_SECTIONS.map((r) => ({...r})))}
+                        >
+                            {'Reset from built-in pack'}
+                        </button>
+                        {rows.length >= MAX_SECTIONS ? (
+                            <span style={{alignSelf: 'center', fontSize: 12, opacity: 0.7}}>{`Max ${MAX_SECTIONS} sections`}</span>
+                        ) : null}
+                    </div>
+                </>
+            )}
         </div>
     );
 };

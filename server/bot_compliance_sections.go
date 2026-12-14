@@ -31,9 +31,8 @@ type botComplianceSectionAccept struct {
 	Text       string `json:"text,omitempty"`
 }
 
-// defaultBotComplianceSections is the built-in pack derived from the historical
-// single-statement Terms. Used when BotComplianceSections is blank and no
-// legacy BotComplianceStatement override is set.
+// defaultBotComplianceSections is the built-in pack used when Terms are
+// required and BotComplianceSections is blank (Use built-in defaults).
 func defaultBotComplianceSections() []botComplianceSection {
 	return []botComplianceSection{
 		{
@@ -76,18 +75,10 @@ func defaultBotComplianceSections() []botComplianceSection {
 }
 
 // effectiveBotComplianceSections returns the Terms pack for requesters.
-// Priority: configured JSON sections → legacy single statement → built-in pack.
+// Configured JSON sections win; otherwise the built-in pack.
 func (c *configuration) effectiveBotComplianceSections() []botComplianceSection {
 	if sections, ok := parseBotComplianceSections(c.BotComplianceSections); ok && len(sections) > 0 {
 		return sections
-	}
-	if text := strings.TrimSpace(c.BotComplianceStatement); text != "" {
-		return []botComplianceSection{{
-			ID:       "statement",
-			Title:    "Terms and Conditions",
-			Text:     text,
-			Required: true,
-		}}
 	}
 	return defaultBotComplianceSections()
 }
