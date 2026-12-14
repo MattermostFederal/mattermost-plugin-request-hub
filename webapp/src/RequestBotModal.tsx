@@ -63,10 +63,9 @@ const termsDialogStyle: React.CSSProperties = {
 };
 const statementStyle: React.CSSProperties = {
     flex: '1 1 auto',
-    minHeight: 120,
-    maxHeight: 'min(50vh, 420px)',
+    minHeight: 160,
+    maxHeight: 'min(55vh, 480px)',
     overflowY: 'auto',
-    whiteSpace: 'pre-wrap',
     padding: '12px 16px',
     marginBottom: 16,
     border: '1px solid var(--center-channel-color-16, rgba(61,60,64,0.16))',
@@ -360,7 +359,7 @@ export const RequestBotModal = () => {
 
     const [botForm, setBotForm] = useState<BotForm | null | typeof botFormLoading>(botFormLoading);
     const [termsOpen, setTermsOpen] = useState(false);
-    const [termsAccepted, setTermsAccepted] = useState(false);
+    const [acceptedSectionIds, setAcceptedSectionIds] = useState<string[]>([]);
 
     // The bot questionnaire: the form values it was downloaded with, and
     // the staged upload the request will carry.
@@ -404,7 +403,7 @@ export const RequestBotModal = () => {
         setOutgoingWebhookName('');
         setOutgoingCallbackURL('');
         setTermsOpen(false);
-        setTermsAccepted(false);
+        setAcceptedSectionIds([]);
         setQuestionnaireFor('');
         setQuestionnaireId('');
         setQuestionnaireAttachedFor('');
@@ -458,7 +457,7 @@ export const RequestBotModal = () => {
     const termsVisible = termsOpen && botForm !== botFormLoading && Boolean(botForm?.compliance.enabled);
     const cancelTerms = () => {
         setTermsOpen(false);
-        setTermsAccepted(false);
+        setAcceptedSectionIds([]);
     };
     const termsTrap = useDialogFocusTrap(() => {
         if (!submitting) {
@@ -710,7 +709,7 @@ export const RequestBotModal = () => {
         } finally {
             setSubmitting(false);
             setTermsOpen(false);
-            setTermsAccepted(false);
+            setAcceptedSectionIds([]);
         }
     };
 
@@ -1176,6 +1175,15 @@ export const RequestBotModal = () => {
                             required: true,
                             sha256: botForm.compliance.sha256 || '',
                         }];
+                    const allAccepted = sections.every((s) => acceptedSectionIds.includes(s.id));
+                    const toggleSection = (id: string, on: boolean) => {
+                        setAcceptedSectionIds((prev) => {
+                            if (on) {
+                                return prev.includes(id) ? prev : [...prev, id];
+                            }
+                            return prev.filter((x) => x !== id);
+                        });
+                    };
                     return (
                         <div
                             style={nestedOverlayStyle}
@@ -1197,37 +1205,47 @@ export const RequestBotModal = () => {
                                     style={{marginTop: 0, marginBottom: 8}}
                                 >{'Terms and Conditions'}</h3>
                                 <p style={{opacity: 0.7, marginTop: 0, marginBottom: 12, fontSize: 13}}>
-                                    {'Scroll through the full Terms, then confirm you agree.'}
+                                    {'Scroll through each section and check every box before submitting.'}
                                 </p>
                                 <div
                                     style={statementStyle}
                                     data-testid='bot-compliance-text'
                                 >
-                                    {sections.map((section, idx) => (
-                                        <div
-                                            key={section.id}
-                                            style={{marginBottom: idx === sections.length - 1 ? 0 : 20}}
-                                        >
-                                            <h4 style={{margin: '0 0 8px', fontSize: 15}}>{section.title}</h4>
-                                            <div style={{whiteSpace: 'pre-wrap'}}>{section.text}</div>
-                                        </div>
-                                    ))}
+                                    {sections.map((section, idx) => {
+                                        const sectionAccepted = acceptedSectionIds.includes(section.id);
+                                        const checkboxId = `bot-terms-accept-${section.id}`;
+                                        return (
+                                            <div
+                                                key={section.id}
+                                                style={{
+                                                    marginBottom: idx === sections.length - 1 ? 0 : 20,
+                                                    paddingBottom: idx === sections.length - 1 ? 0 : 16,
+                                                    borderBottom: idx === sections.length - 1 ?
+                                                        undefined :
+                                                        '1px solid var(--center-channel-color-16, rgba(61,60,64,0.16))',
+                                                }}
+                                            >
+                                                <h4 style={{margin: '0 0 8px', fontSize: 15}}>{section.title}</h4>
+                                                <div style={{whiteSpace: 'pre-wrap', marginBottom: 10}}>{section.text}</div>
+                                                <label
+                                                    htmlFor={checkboxId}
+                                                    style={{display: 'flex', alignItems: 'flex-start', gap: 10, fontWeight: 'normal', cursor: 'pointer'}}
+                                                >
+                                                    <input
+                                                        id={checkboxId}
+                                                        type='checkbox'
+                                                        checked={sectionAccepted}
+                                                        onChange={(e) => toggleSection(section.id, e.target.checked)}
+                                                        disabled={submitting}
+                                                        style={{marginTop: 3}}
+                                                        data-testid={idx === 0 ? 'bot-terms-checkbox' : `bot-terms-checkbox-${section.id}`}
+                                                    />
+                                                    <span>{`I have read and agree to “${section.title}”.`}</span>
+                                                </label>
+                                            </div>
+                                        );
+                                    })}
                                 </div>
-                                <label
-                                    htmlFor='bot-terms-accept'
-                                    style={{display: 'flex', alignItems: 'flex-start', gap: 10, marginBottom: 16, fontWeight: 'normal', cursor: 'pointer'}}
-                                >
-                                    <input
-                                        id='bot-terms-accept'
-                                        type='checkbox'
-                                        checked={termsAccepted}
-                                        onChange={(e) => setTermsAccepted(e.target.checked)}
-                                        disabled={submitting}
-                                        style={{marginTop: 3}}
-                                        data-testid='bot-terms-checkbox'
-                                    />
-                                    <span>{'I have read and agree to these Terms and Conditions.'}</span>
-                                </label>
                                 <div style={{display: 'flex', justifyContent: 'flex-end', gap: 8}}>
                                     <button
                                         className='btn btn-tertiary'
@@ -1237,8 +1255,8 @@ export const RequestBotModal = () => {
                                     <button
                                         className='btn btn-primary'
                                         onClick={() => {
-                                            if (!termsAccepted) {
-                                                setError('Check the box to agree to the Terms and Conditions.');
+                                            if (!allAccepted) {
+                                                setError('Check every Terms section before submitting.');
                                                 return;
                                             }
                                             if (profileBusy) {
@@ -1251,7 +1269,7 @@ export const RequestBotModal = () => {
                                             }
                                             sendRequest();
                                         }}
-                                        disabled={submitting || profileBusy || loadingChannels || !termsAccepted}
+                                        disabled={submitting || profileBusy || loadingChannels || !allAccepted}
                                     >
                                         {submitting ? 'Submitting…' : 'Agree and submit'}
                                     </button>
