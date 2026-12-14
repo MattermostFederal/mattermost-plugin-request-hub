@@ -129,13 +129,11 @@ type configuration struct {
 	AllowTeamMemberRequests   bool
 	AllowTeamGuestRequests    bool
 	AllowBotTokenRequests     bool // covers full bot-account requests
-	// BotComplianceEnabled makes bot requesters accept Terms sections.
+	// BotComplianceEnabled opts in to requiring bot requesters accept Terms.
 	// BotComplianceSections is JSON [{id,title,text,required},...]. When blank,
-	// BotComplianceStatement (legacy single blob) is used if set; otherwise the
-	// built-in multi-section pack (see BotComplianceSections()).
-	BotComplianceEnabled   bool
-	BotComplianceStatement string
-	BotComplianceSections  string
+	// the built-in multi-section pack is used (see defaultBotComplianceSections).
+	BotComplianceEnabled  bool
+	BotComplianceSections string
 	// BotQuestionnaireRequired makes bot requests carry a completed bot
 	// questionnaire (see bot_questionnaire.go). BotQuestionnaireCardFields
 	// names the answers shown on the approval card. The template itself is

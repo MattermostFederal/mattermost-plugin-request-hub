@@ -72,24 +72,17 @@
             },
             {
                 "key": "BotComplianceEnabled",
-                "display_name": "Require bot compliance acceptance",
+                "display_name": "Require bot Terms acceptance",
                 "type": "bool",
-                "default": true,
-                "help_text": "When enabled, a bot requester must accept each Terms section (configured below) before the request is submitted. Acceptance time and exact section text are kept with the request and in audit history. Agents (MCP) can't submit bot requests while this is on."
+                "default": false,
+                "help_text": "Opt in: when enabled, a bot requester must accept the Terms document before the request is submitted. Choose built-in defaults or your own sections below. Acceptance time and exact text are kept with the request and in audit history. Agents (MCP) can't submit bot requests while this is on."
             },
             {
                 "key": "BotComplianceSections",
-                "display_name": "Bot Terms sections",
+                "display_name": "Bot Terms",
                 "type": "custom",
                 "default": "",
-                "help_text": "Shown when Require bot compliance acceptance is on. Add a title and body per section; requesters accept each section in order. Leave blank for the built-in multi-section pack. Changing sections does not rewrite what earlier requesters accepted."
-            },
-            {
-                "key": "BotComplianceStatement",
-                "display_name": "Bot compliance statement (legacy)",
-                "type": "longtext",
-                "default": "",
-                "help_text": "Legacy single-blob Terms. Used only when Bot Terms sections is empty. Prefer Bot Terms sections. Leave both blank for the built-in multi-section pack."
+                "help_text": "Shown when Require bot Terms acceptance is on. Use the built-in pack, or switch to Custom and edit title/body sections. Requesters see one scrollable Terms page (not one page per section). Leave Custom empty only while using built-in. Changing Terms does not rewrite what earlier requesters accepted."
             },
             {
                 "key": "BotQuestionnaireRequired",

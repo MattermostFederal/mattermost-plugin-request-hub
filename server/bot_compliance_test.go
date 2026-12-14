@@ -11,14 +11,25 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+func testBotComplianceSectionsJSON(title, text string) string {
+	raw, err := json.Marshal([]botComplianceSection{{
+		ID: "statement", Title: title, Text: text, Required: true,
+	}})
+	if err != nil {
+		panic(err)
+	}
+	return string(raw)
+}
+
 func TestBotComplianceText_BlankUsesTheDefaultPack(t *testing.T) {
-	got := (&configuration{BotComplianceStatement: "  \n "}).BotComplianceText()
+	got := (&configuration{}).BotComplianceText()
 	require.Equal(t, joinBotComplianceSections(defaultBotComplianceSections()), got)
-	require.Equal(t, "Terms and Conditions\n\nBe good.", (&configuration{BotComplianceStatement: " Be good. "}).BotComplianceText())
+	custom := &configuration{BotComplianceSections: testBotComplianceSectionsJSON("Terms and Conditions", "Be good.")}
+	require.Equal(t, "Terms and Conditions\n\nBe good.", custom.BotComplianceText())
 }
 
 func TestCheckBotCompliance(t *testing.T) {
-	on := &configuration{BotComplianceEnabled: true, BotComplianceStatement: "Be good."}
+	on := &configuration{BotComplianceEnabled: true, BotComplianceSections: testBotComplianceSectionsJSON("Terms and Conditions", "Be good.")}
 	hash := complianceHash(on.BotComplianceText())
 	sectionHashes := botComplianceSectionHashMap(on.effectiveBotComplianceSections())
 
@@ -153,7 +164,7 @@ func TestBotRequestDialog_AddsTheStatementWhenRequired(t *testing.T) {
 		require.NotEqual(t, fieldBotCompliance, el.Name)
 	}
 
-	p.setConfiguration(&configuration{BotComplianceEnabled: true, BotComplianceStatement: "Line one.\nLine two."})
+	p.setConfiguration(&configuration{BotComplianceEnabled: true, BotComplianceSections: testBotComplianceSectionsJSON("Terms and Conditions", "Line one.\nLine two.")})
 	on := p.botRequestDialog("~town-square")
 	pack := "Terms and Conditions\n\nLine one.\nLine two."
 	require.Equal(t, complianceHash(pack), on.State)
@@ -177,7 +188,7 @@ func TestBotSlashCommand_ShowsTheStatementWithoutTheFlag(t *testing.T) {
 	api := &plugintest.API{}
 	stubLogs(api)
 	p := newTestPlugin(api)
-	p.setConfiguration(&configuration{TwoStepApproverMode: twoStepModeSystemAdmin, AllowBotTokenRequests: true, BotComplianceEnabled: true, BotComplianceStatement: "Be good."})
+	p.setConfiguration(&configuration{TwoStepApproverMode: twoStepModeSystemAdmin, AllowBotTokenRequests: true, BotComplianceEnabled: true, BotComplianceSections: testBotComplianceSectionsJSON("Terms and Conditions", "Be good.")})
 
 	resp, appErr := p.ExecuteCommand(nil, commandArgs("bot svcbot Service Bot"))
 
@@ -202,7 +213,7 @@ func TestHandleBotForm(t *testing.T) {
 		`{"value":"external_saas","label":"External SaaS / vendor"},{"value":"other","label":"Other"}],`+
 		`"questionnaire":{"enabled":true,"required":false}}`, w.Body.String())
 
-	p.setConfiguration(&configuration{BotComplianceEnabled: true, BotComplianceStatement: "Be good.", BotQuestionnaireRequired: true})
+	p.setConfiguration(&configuration{BotComplianceEnabled: true, BotComplianceSections: testBotComplianceSectionsJSON("Terms and Conditions", "Be good."), BotQuestionnaireRequired: true})
 	w = serve(p, http.MethodGet, routeBotForm, "u1", "")
 	var form botFormDTO
 	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &form))
