@@ -105,7 +105,9 @@ Earlier versions had a system approver attribute and group. They are no longer r
 
 ### Locking down native channel creation
 
-The plugin intercepts the sidebar UI for non-admins, but it can't veto the native Mattermost channel creation API. To fully route members through the request flow, remove the **Create Public/Private Channel** permission from the System User role in **System Console → User Management → Permissions → System Scheme**.
+The **+** menu follows the Mattermost permission scheme. If the current user has **Create Public Channel** or **Create Private Channel** on the current team (for example a Team Admin whose role still grants create), Request Hub leaves native **Create new channel** alone. Users without those permissions get **Request new channel** instead (while channel requests are ready).
+
+The plugin still cannot veto the native Mattermost channel creation API. To fully route ordinary members through the request flow, remove **Create Public/Private Channel** from the member roles (typically **System User** / team user) in **System Console → User Management → Permissions → System Scheme**, and leave those permissions on **Team Admin** only if Team Admins should keep creating freely in their teams.
 
 The sidebar is only intercepted while a channel request can actually be submitted: **Allow channel requests** is on and at least one **channel domain prefix** is configured. Until then, members keep the native **Create new channel** item, so enabling the plugin before configuring prefixes doesn't leave them with a request that can only fail. A session that's already open checks again the first time it opens the **+** menu after its last check is more than a minute old, so a settings change reaches it without a reload.
 

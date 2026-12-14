@@ -3,12 +3,22 @@ import type {Store} from 'redux';
 import {fetchEnabledRequestTypesStrict, fetchPrefixes} from './client';
 import {closeMenuFrom} from './closeMenu';
 import {makeDebug} from './debug';
-import {openRequestModal} from './store';
+import {
+    currentUserCanCreateChannelInTeam,
+    getCurrentTeamId,
+    openRequestModal,
+} from './store';
+import type {GlobalState} from './store';
 
 // Mattermost exposes no plugin API to modify the sidebar "+" dropdown,
-// so we work through the DOM. Two cases:
-//   1. User HAS channel-creation permission -> menu contains "Create
-//      new channel". We relabel it + intercept its click.
+// so we work through the DOM. Permission scheme is source of truth:
+//   0. User HAS create_public_channel or create_private_channel on the
+//      current team (Team Admin with create, System Admin, etc.) ->
+//      leave native "Create new channel" alone.
+//   1. User LACKS those permissions but MM still showed "Create new
+//      channel" (stale UI) OR we are taking over a present item that
+//      shouldn't remain for gated members -> relabel + intercept.
+//      In the normal lockdown setup MM strips the native item, so:
 //   2. User LACKS the permission -> Mattermost strips that item.
 //      We clone a sibling item to inject a "Request new channel"
 //      entry in the same spot.
@@ -46,27 +56,16 @@ const SIBLING_LABELS = [
 ];
 const ITEM_SELECTOR = 'a, button, li, [role="menuitem"]';
 
-type UsersState = {
-    currentUserId: string;
-    profiles: Record<string, {roles?: string}>;
-};
-
-type MinimalState = {
-    entities?: {
-        users?: UsersState;
-    };
-};
-
 // Traces override behavior when localStorage
 // PLUGIN_CHANNEL_REQUESTS_DEBUG === "true". See ./debug.
 const debug = makeDebug('channel-requests');
 
-function isCurrentUserAdmin(store: Store): boolean {
-    const state = store.getState() as MinimalState;
-    const users = state?.entities?.users;
-    const currentUserId = users?.currentUserId ?? '';
-    const roles = users?.profiles?.[currentUserId]?.roles ?? '';
-    return roles.split(' ').includes('system_admin');
+// leaveNativeChannelCreate is true when the permission scheme already lets
+// this user create a public or private channel on the current team (or they
+// are a System Admin). Request Hub must not rewrite the + menu in that case.
+function leaveNativeChannelCreate(store: Store): boolean {
+    const state = store.getState() as GlobalState;
+    return currentUserCanCreateChannelInTeam(state, getCurrentTeamId(state));
 }
 
 // findSiblingItem returns the first menu item in `root` whose text
@@ -230,10 +229,6 @@ function restoreNative(menuRoot: HTMLElement): void {
 // channel requests aren't ready. Returns whether a "+" menu was found, so
 // the caller can refresh a stale readiness answer.
 function processDocument(store: Store, ready: boolean): boolean {
-    if (isCurrentUserAdmin(store)) {
-        return false;
-    }
-
     // Find every element that has at least one recognized sibling label
     // as an immediate child menu item. Walking every menu candidate is
     // O(n), but MM only has a handful of open menus at a time.
@@ -246,6 +241,13 @@ function processDocument(store: Store, ready: boolean): boolean {
     if (!menuRoot) {
         debug('processDocument: sibling found but no menu root');
         return false;
+    }
+
+    // Scheme grants native create (Team Admin, System Admin, or any role
+    // with create_public/private): restore any prior override and stop.
+    if (leaveNativeChannelCreate(store)) {
+        restoreNative(menuRoot);
+        return true;
     }
 
     if (!ready) {
@@ -356,7 +358,7 @@ export function installChannelCreationOverride(
     // Not while channel requests aren't ready: the native item keeps its
     // id, so it would still match by id and be hijacked.
     const onClick = (event: MouseEvent) => {
-        if (!ready || isCurrentUserAdmin(store)) {
+        if (!ready || leaveNativeChannelCreate(store)) {
             return;
         }
         const target = event.target as HTMLElement | null;

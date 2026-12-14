@@ -16,8 +16,12 @@ import reducer, {
     getCurrentTeamId,
     isBotRequestModalOpen,
     isBotTransferModalOpen,
+    currentUserCanCreateChannelInTeam,
+    haveITeamPermission,
     isCurrentUserChannelAdmin,
     isCurrentUserTeamAdmin,
+    PERMISSION_CREATE_PRIVATE_CHANNEL,
+    PERMISSION_CREATE_PUBLIC_CHANNEL,
     isWebhookTransferModalOpen,
     isHubModalOpen,
     isIncomingWebhookModalOpen,
@@ -233,6 +237,79 @@ test.describe('request type modals', () => {
         for (const [, key] of modals) {
             expect(opened[key], key).toBe(key === 'botRequestModalOpen');
         }
+    });
+});
+
+test.describe('currentUserCanCreateChannelInTeam', () => {
+    test('is true for System Admins without role permission lists', () => {
+        const state = stateWith({
+            users: {currentUserId: 'me', profiles: {me: {roles: 'system_user system_admin'}}},
+        });
+        expect(currentUserCanCreateChannelInTeam(state, 'team1')).toBe(true);
+    });
+
+    test('is true when team_admin role grants create_public_channel', () => {
+        const state = stateWith({
+            users: {currentUserId: 'me', profiles: {me: {roles: 'system_user'}}},
+            teams: {
+                currentTeamId: 'team1',
+                teams: {},
+                myMembers: {team1: {roles: 'team_user team_admin', scheme_admin: true}},
+            },
+            roles: {
+                roles: {
+                    team_admin: {permissions: [PERMISSION_CREATE_PUBLIC_CHANNEL]},
+                    team_user: {permissions: []},
+                    system_user: {permissions: []},
+                },
+            },
+        });
+        expect(currentUserCanCreateChannelInTeam(state, 'team1')).toBe(true);
+        expect(haveITeamPermission(state, 'team1', PERMISSION_CREATE_PUBLIC_CHANNEL)).toBe(true);
+    });
+
+    test('is true when only create_private_channel is granted', () => {
+        const state = stateWith({
+            users: {currentUserId: 'me', profiles: {me: {roles: 'system_user'}}},
+            teams: {
+                currentTeamId: 'team1',
+                teams: {},
+                myMembers: {team1: {roles: 'team_user', scheme_admin: false}},
+            },
+            roles: {
+                roles: {
+                    team_user: {permissions: [PERMISSION_CREATE_PRIVATE_CHANNEL]},
+                    system_user: {permissions: []},
+                },
+            },
+        });
+        expect(currentUserCanCreateChannelInTeam(state, 'team1')).toBe(true);
+    });
+
+    test('is false when member roles have no create permission', () => {
+        const state = stateWith({
+            users: {currentUserId: 'me', profiles: {me: {roles: 'system_user'}}},
+            teams: {
+                currentTeamId: 'team1',
+                teams: {},
+                myMembers: {team1: {roles: 'team_user', scheme_admin: false}},
+            },
+            roles: {
+                roles: {
+                    team_user: {permissions: ['join_public_channels']},
+                    system_user: {permissions: []},
+                },
+            },
+        });
+        expect(currentUserCanCreateChannelInTeam(state, 'team1')).toBe(false);
+    });
+
+    test('is false without a team id', () => {
+        const state = stateWith({
+            users: {currentUserId: 'me', profiles: {me: {roles: 'system_user'}}},
+            roles: {roles: {system_user: {permissions: [PERMISSION_CREATE_PUBLIC_CHANNEL]}}},
+        });
+        expect(currentUserCanCreateChannelInTeam(state, '')).toBe(false);
     });
 });
 
