@@ -380,66 +380,80 @@ test.describe('submit', () => {
 });
 
 test.describe('compliance statement', () => {
-    const DEFAULT_START = 'MATTERMOST REQUEST HUB';
+    const DEFAULT_START = 'Authorized use only';
     const sha256 = (text: string) => createHash('sha256').update(text).digest('hex');
     type History = {events: Array<{event: string; note?: string; detail?: Record<string, unknown>}>};
+    // Terms are opt-in; cases below turn them on explicitly.
+    const COMPLIANCE_ON = {botcomplianceenabled: true};
 
     test('the form gets the statement, and an accepted request keeps it, the card shows it and the history records it', async ({hub}) => {
         const requester = await hub.createUser();
-        const form = await hub.pluginFetch<{compliance: {enabled: boolean; text: string; sha256: string}}>(requester.username, '/api/v1/bot_form');
-        expect(form.compliance.enabled).toBe(true);
-        expect(form.compliance.text.startsWith(DEFAULT_START)).toBe(true);
-        expect(form.compliance.sha256).toBe(sha256(form.compliance.text));
+        await hub.withPluginConfig(COMPLIANCE_ON, async () => {
+            const form = await hub.pluginFetch<{compliance: {enabled: boolean; text: string; sha256: string}}>(requester.username, '/api/v1/bot_form');
+            expect(form.compliance.enabled).toBe(true);
+            expect(form.compliance.text.startsWith(DEFAULT_START)).toBe(true);
+            expect(form.compliance.sha256).toBe(sha256(form.compliance.text));
 
-        const username = botName();
-        const s = await submitOK(hub, requester, {username, compliance_text_hash: form.compliance.sha256});
-        const stored = await storedBotRequest(hub, s.requestId);
-        expect(stored?.compliance).toMatchObject({text: form.compliance.text, text_sha256: form.compliance.sha256});
-        expect(fieldValue(s.card, 'Compliance')).toBe(`accepted (sha256 ${form.compliance.sha256.slice(0, 8)})`);
+            const username = botName();
+            const s = await submitOK(hub, requester, {username, compliance_text_hash: form.compliance.sha256});
+            const stored = await storedBotRequest(hub, s.requestId);
+            expect(stored?.compliance).toMatchObject({text: form.compliance.text, text_sha256: form.compliance.sha256});
+            expect(fieldValue(s.card, 'Compliance')).toBe(`accepted (sha256 ${form.compliance.sha256.slice(0, 8)})`);
 
-        const history = await hub.kv<History>(`history_${s.requestId}`);
-        const submitted = history?.events.find((e) => e.event === 'submitted');
-        expect(submitted?.detail).toMatchObject({compliance_accepted: true, compliance_text_sha256: form.compliance.sha256, compliance_accepted_at: stored?.compliance?.accepted_at});
-        expect(submitted?.note).toContain(`accepted the bot compliance statement (sha256 ${form.compliance.sha256.slice(0, 8)})`);
+            const history = await hub.kv<History>(`history_${s.requestId}`);
+            const submitted = history?.events.find((e) => e.event === 'submitted');
+            expect(submitted?.detail).toMatchObject({compliance_accepted: true, compliance_text_sha256: form.compliance.sha256, compliance_accepted_at: stored?.compliance?.accepted_at});
+            expect(submitted?.note).toContain(`accepted the bot compliance statement (sha256 ${form.compliance.sha256.slice(0, 8)})`);
+        });
     });
 
     test('a request that does not accept it is refused', async ({hub}) => {
         const requester = await hub.createUser();
         const username = botName();
-        expect(await submitBot(hub, requester.username, {username, compliance_accepted: false})).toEqual({error: 'Accept the bot compliance statement to submit this request.'});
-        await expectNothingSubmitted(hub, requester, username);
+        await hub.withPluginConfig(COMPLIANCE_ON, async () => {
+            expect(await submitBot(hub, requester.username, {username, compliance_accepted: false})).toEqual({error: 'Accept the bot compliance statement to submit this request.'});
+            await expectNothingSubmitted(hub, requester, username);
+        });
     });
 
     test('a request without the hash of the statement it showed is refused', async ({hub}) => {
         const requester = await hub.createUser();
         const username = botName();
-        expect(await submitBot(hub, requester.username, {username, compliance_text_hash: ''})).toEqual({
-            error: 'Open the bot form again so it shows the current compliance statement, then resubmit.',
+        await hub.withPluginConfig(COMPLIANCE_ON, async () => {
+            expect(await submitBot(hub, requester.username, {username, compliance_text_hash: ''})).toEqual({
+                error: 'Open the bot form again so it shows the current compliance statement, then resubmit.',
+            });
+            await expectNothingSubmitted(hub, requester, username);
         });
-        await expectNothingSubmitted(hub, requester, username);
     });
 
     test('a statement changed after the form opened is refused', async ({hub}) => {
         const requester = await hub.createUser();
         const username = botName();
-        expect(await submitBot(hub, requester.username, {username, compliance_text_hash: sha256('an older statement')})).toEqual({
-            error: 'The bot compliance statement changed after you opened the form. Read it again and resubmit.',
+        await hub.withPluginConfig(COMPLIANCE_ON, async () => {
+            expect(await submitBot(hub, requester.username, {username, compliance_text_hash: sha256('an older statement')})).toEqual({
+                error: 'The bot compliance statement changed after you opened the form. Read it again and resubmit.',
+            });
+            await expectNothingSubmitted(hub, requester, username);
         });
-        await expectNothingSubmitted(hub, requester, username);
     });
 
     test('a custom statement is the one accepted, and slash shows it until it is accepted', async ({hub}) => {
         const requester = await hub.createUser();
         const statement = `Custom statement ${uid('s')}.`;
-        await hub.withPluginConfig({botcompliancestatement: statement}, async () => {
+        const title = 'Terms and Conditions';
+        const joined = `${title}\n\n${statement}`;
+        // Sections require a non-empty title; slash quotes join as title + blank + text.
+        const sections = JSON.stringify([{id: 'custom', title, text: statement, required: true}]);
+        await hub.withPluginConfig({...COMPLIANCE_ON, botcompliancesections: sections}, async () => {
             const username = botName();
-            expect(await hub.slash(requester.username, `bot ${username} Custom Bot`)).toBe(
-                `Bot requests need you to accept this statement:\n\n> ${statement}\n\nTo accept it, run the command again with \`--accept-compliance\`.`);
+            expect(await hub.slash(requester.username, `bot ${username} Custom Bot ${DECLARE}`)).toBe(
+                `Bot requests need you to accept this statement:\n\n> ${title}\n> \n> ${statement}\n\nTo accept it, run the command again with \`--accept-compliance\`.`);
             await expectNothingSubmitted(hub, requester, username);
 
             expect(await hub.slash(requester.username, `bot ${username} Custom Bot ${DECLARE} ${ACCEPT}`)).toBe(SUBMITTED);
             const card = await hub.findCardIn(REQUEST_CHANNELS.bot, `@${username}`);
-            expect((await storedBotRequest(hub, cardRequestId(card)))?.compliance).toMatchObject({text: statement, text_sha256: sha256(statement)});
+            expect((await storedBotRequest(hub, cardRequestId(card)))?.compliance).toMatchObject({text: joined, text_sha256: sha256(joined)});
         });
     });
 

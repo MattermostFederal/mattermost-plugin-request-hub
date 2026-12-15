@@ -208,7 +208,7 @@ test.describe('audit trail', () => {
                 data_ingestion: 'member permissions in channels the bot is added to (Mattermost user role)',
                 home_team_id: hub.teamId, home_channel_name: 'Town Square',
                 requester_id: requester.id, requester_username: requester.username, approved_by_username: ADMIN,
-                compliance_accepted: true, rh_managed: true,
+                compliance_accepted: false, rh_managed: true,
             });
             expect((await exportAs(hub, ADMIN, '?type=bot_inventory&kind=bot')).status).toBe(400);
         });
