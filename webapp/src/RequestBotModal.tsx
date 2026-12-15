@@ -1267,7 +1267,8 @@ export const RequestBotModal = () => {
                                                                 'rgba(var(--center-channel-color-rgb, 63, 67, 80), 0.12)',
                                                         }}
                                                     >{idx + 1}</span>
-                                                    <h4 style={{
+                                                    <h4
+                                                        style={{
                                                         margin: 0,
                                                         fontSize: 15,
                                                         fontWeight: 600,
@@ -1276,7 +1277,8 @@ export const RequestBotModal = () => {
                                                     }}
                                                     >{section.title}</h4>
                                                 </div>
-                                                <div style={{
+                                                <div
+                                                    style={{
                                                     whiteSpace: 'pre-wrap',
                                                     fontSize: 13.5,
                                                     lineHeight: 1.55,
