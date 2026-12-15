@@ -5,18 +5,28 @@ import (
 	"net/http"
 	"strings"
 
+	"github.com/mattermost/mattermost/server/public/model"
 	"github.com/pkg/errors"
 )
 
 const (
-	// kvWebhookIconPrefix stores optional icons for standalone webhook requests
-	// until approval, then for the created hook id after fulfill.
+	// kvWebhookIconPrefix stages an optional icon under the webhook request id
+	// until approval.
 	kvWebhookIconPrefix = "webhook_icon_"
-	routeWebhookIcon    = "/api/v1/webhook_icon"
+	// kvWebhookIconPublicPrefix holds the icon served by routeWebhookIcon. It is
+	// keyed by a random opaque id, never a hook id: an incoming hook's id is
+	// the secret in /hooks/<id> and the icon URL is readable by anyone who can
+	// see the hook.
+	kvWebhookIconPublicPrefix = "webhook_icon_pub_"
+	routeWebhookIcon          = "/api/v1/webhook_icon"
 )
 
 func webhookIconKVKey(id string) string {
 	return kvWebhookIconPrefix + id
+}
+
+func webhookPublicIconKVKey(iconID string) string {
+	return kvWebhookIconPublicPrefix + iconID
 }
 
 func (p *Plugin) storeWebhookIcon(id string, data []byte) error {
@@ -49,30 +59,42 @@ func (p *Plugin) deleteWebhookIcon(id string) {
 	}
 }
 
-// moveWebhookIcon copies a staged request icon onto the created hook id and
-// drops the request key.
-func (p *Plugin) moveWebhookIcon(fromRequestID, toHookID string) error {
-	data, err := p.loadWebhookIcon(fromRequestID)
+// publishWebhookIcon moves the icon staged for requestID under a new random
+// id and returns that id, or "" when nothing was staged.
+func (p *Plugin) publishWebhookIcon(requestID string) (string, error) {
+	data, err := p.loadWebhookIcon(requestID)
 	if err != nil {
-		return err
+		return "", err
 	}
 	if len(data) == 0 {
-		return nil
+		return "", nil
 	}
-	if err := p.storeWebhookIcon(toHookID, data); err != nil {
-		return err
+	iconID := model.NewId()
+	if appErr := p.API.KVSet(webhookPublicIconKVKey(iconID), data); appErr != nil {
+		return "", errors.Errorf("store webhook icon: %s", appErr.Error())
 	}
-	p.deleteWebhookIcon(fromRequestID)
-	return nil
+	p.deleteWebhookIcon(requestID)
+	return iconID, nil
 }
 
-func (p *Plugin) webhookIconURL(hookID string) string {
-	base := strings.TrimRight(p.siteURL(), "/")
-	hookID = strings.TrimSpace(hookID)
-	if base == "" || hookID == "" {
+// publishedWebhookIconURL publishes the icon staged for requestID and returns
+// its public URL, or "" when there is no icon or it could not be published.
+func (p *Plugin) publishedWebhookIconURL(requestID string) string {
+	iconID, err := p.publishWebhookIcon(requestID)
+	if err != nil {
+		p.API.LogWarn("failed to publish webhook icon", "request_id", requestID, "error", err.Error())
 		return ""
 	}
-	return fmt.Sprintf("%s/plugins/%s%s/%s", base, manifest.Id, routeWebhookIcon, hookID)
+	return p.webhookIconURL(iconID)
+}
+
+func (p *Plugin) webhookIconURL(iconID string) string {
+	base := strings.TrimRight(p.siteURL(), "/")
+	iconID = strings.TrimSpace(iconID)
+	if base == "" || iconID == "" {
+		return ""
+	}
+	return fmt.Sprintf("%s/plugins/%s%s/%s", base, manifest.Id, routeWebhookIcon, iconID)
 }
 
 // handleWebhookIcon serves a stored webhook icon (public URL used as IconURL).
@@ -83,12 +105,12 @@ func (p *Plugin) handleWebhookIcon(w http.ResponseWriter, r *http.Request) {
 	}
 	id := strings.TrimPrefix(r.URL.Path, routeWebhookIcon+"/")
 	id = strings.Trim(id, "/")
-	if id == "" || strings.Contains(id, "/") {
+	if !model.IsValidId(id) {
 		http.NotFound(w, r)
 		return
 	}
-	data, err := p.loadWebhookIcon(id)
-	if err != nil || len(data) == 0 {
+	data, appErr := p.API.KVGet(webhookPublicIconKVKey(id))
+	if appErr != nil || len(data) == 0 {
 		http.NotFound(w, r)
 		return
 	}

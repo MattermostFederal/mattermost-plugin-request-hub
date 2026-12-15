@@ -292,6 +292,12 @@ func (p *Plugin) decideBotRequest(actingUserID, requestID, clickedPostID string,
 		if req.RequesterID != "" && actingUser.Id == req.RequesterID {
 			return decisionResult{Reply: "You created this request — you cannot approve it. Another security or system approver must review this ticket."}
 		}
+		if msg := p.botApprovalBlocker(req, requester, requesterErr); msg != "" {
+			return decisionResult{Reply: msg}
+		}
+		if msg := p.botWebhookCreatorBlocker(req, actingUser.Id); msg != "" {
+			return decisionResult{Reply: msg}
+		}
 		if res, ok := p.claimRecord(key, rawReq, cards, "bot request"); !ok {
 			return res
 		}

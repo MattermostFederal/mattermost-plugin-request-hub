@@ -299,17 +299,8 @@ func (p *Plugin) botApprovalBlocker(req *botRequest, requester *model.User, requ
 			return "The bot owner is no longer an active user. Deny this request instead."
 		}
 	}
-	for _, hook := range []struct{ channelID, webhookType string }{
-		{req.IncomingWebhookChannelID, webhookTypeIncoming},
-		{req.OutgoingWebhookChannelID, webhookTypeOutgoing},
-	} {
-		if hook.channelID == "" {
-			continue
-		}
-		channel, appErr := p.API.GetChannel(hook.channelID)
-		if msg := p.webhookChannelBlocker(hook.channelID, hook.webhookType, channel, appErr, requester); msg != "" {
-			return msg
-		}
+	if msg := p.webhookSpecsChannelBlocker(effectiveBotWebhooks(req), requester); msg != "" {
+		return msg
 	}
 	return p.botHomeBlocker(req, requester)
 }
@@ -330,25 +321,73 @@ func (p *Plugin) webhookCreatorBlocker(actingUserID, teamID, webhookType string)
 	return fmt.Sprintf("You can't give the final approval: it creates an %s webhook, which needs permission to manage other people's %s webhooks in that team (Team Admins and System Admins have it). Ask someone who has it to approve.", webhookType, webhookType)
 }
 
-// botWebhookCreatorBlocker applies webhookCreatorBlocker to each webhook a
-// bot request asks for.
-func (p *Plugin) botWebhookCreatorBlocker(req *botRequest, actingUserID string) string {
-	for _, hook := range []struct{ channelID, webhookType string }{
-		{req.IncomingWebhookChannelID, webhookTypeIncoming},
-		{req.OutgoingWebhookChannelID, webhookTypeOutgoing},
-	} {
-		if hook.channelID == "" {
-			continue
-		}
-		channel, appErr := p.API.GetChannel(hook.channelID)
-		if appErr != nil || channel == nil {
-			return approvalCheckRetryText
-		}
-		if msg := p.webhookCreatorBlocker(actingUserID, channel.TeamId, hook.webhookType); msg != "" {
+// webhookSpecsChannelBlocker applies webhookChannelBlocker to every webhook
+// in specs, not just the first of each type.
+func (p *Plugin) webhookSpecsChannelBlocker(specs []botWebhookSpec, requester *model.User) string {
+	for _, spec := range specs {
+		channel, appErr := p.API.GetChannel(spec.ChannelID)
+		if msg := p.webhookChannelBlocker(spec.ChannelID, spec.Type, channel, appErr, requester); msg != "" {
 			return msg
 		}
 	}
 	return ""
+}
+
+// webhookSpecsCreatorBlocker applies webhookCreatorBlocker to each webhook in
+// specs.
+func (p *Plugin) webhookSpecsCreatorBlocker(specs []botWebhookSpec, actingUserID string) string {
+	for _, spec := range specs {
+		channel, appErr := p.API.GetChannel(spec.ChannelID)
+		if appErr != nil || channel == nil {
+			return approvalCheckRetryText
+		}
+		if msg := p.webhookCreatorBlocker(actingUserID, channel.TeamId, spec.Type); msg != "" {
+			return msg
+		}
+	}
+	return ""
+}
+
+// botWebhookCreatorBlocker applies webhookCreatorBlocker to each webhook a
+// bot request still has to create.
+func (p *Plugin) botWebhookCreatorBlocker(req *botRequest, actingUserID string) string {
+	return p.webhookSpecsCreatorBlocker(effectiveBotWebhooks(req), actingUserID)
+}
+
+// botManageApprovalBlocker re-checks a bot update ticket on every approve,
+// including a remainder retry: the requester is still active and still the
+// bot's owner, the bot is neither retired nor disabled, and the requester can
+// still use the channel of each webhook left to create.
+func (p *Plugin) botManageApprovalBlocker(req *botManageRequest, requester *model.User, requesterErr *model.AppError) string {
+	if msg := p.requesterBlocker(req.RequesterID, requester, requesterErr); msg != "" {
+		return msg
+	}
+	index, err := p.loadBotIndex(req.BotUserID)
+	if err != nil {
+		p.API.LogWarn("failed to load bot index for manage approval", "bot_user_id", req.BotUserID, "error", err.Error())
+		return approvalCheckRetryText
+	}
+	if index == nil {
+		return "The bot is no longer managed by Request Hub. Deny this request instead."
+	}
+	if index.RetiredAt != 0 {
+		return "The bot has been retired. Deny this request instead."
+	}
+	if botIndexOwner(*index) != req.RequesterID {
+		return "The requester no longer owns this bot. Deny this request instead."
+	}
+	bot, botErr := p.API.GetBot(req.BotUserID, true)
+	if lookupFailed(botErr) {
+		p.API.LogWarn("failed to load bot for manage approval", "bot_user_id", req.BotUserID, "error", botErr.Error())
+		return approvalCheckRetryText
+	}
+	if botErr != nil || bot == nil {
+		return "The bot no longer exists. Deny this request instead."
+	}
+	if bot.DeleteAt != 0 {
+		return "The bot is disabled. Deny this request instead."
+	}
+	return p.webhookSpecsChannelBlocker(req.Webhooks, requester)
 }
 
 // webhookApprovalBlocker re-checks a webhook request before either step.

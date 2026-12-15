@@ -34,7 +34,7 @@ type webhookRequest struct {
 	Description string `json:"description"`
 	Username    string `json:"username,omitempty"`     // posts-as override
 	CallbackURL string `json:"callback_url,omitempty"` // outgoing only
-	// HasIcon is true when PNG/JPEG bytes were stored under webhook_icon_<id>.
+	// HasIcon is true when PNG/JPEG bytes were staged under webhook_icon_<id>.
 	HasIcon bool `json:"has_icon,omitempty"`
 	// CreatedAt is when the request was submitted, in milliseconds.
 	// Requests saved by older versions get it from migratePendingRequests.
@@ -284,9 +284,7 @@ func (p *Plugin) createWebhookForRequest(req *webhookRequest, adminUserID string
 			return "", "", errors.Wrap(apiErr, "failed to create incoming webhook")
 		}
 		if req.HasIcon {
-			if moveErr := p.moveWebhookIcon(req.ID, hook.Id); moveErr != nil {
-				p.API.LogWarn("failed to move webhook icon", "request_id", req.ID, "hook_id", hook.Id, "error", moveErr.Error())
-			} else if iconURL := p.webhookIconURL(hook.Id); iconURL != "" {
+			if iconURL := p.publishedWebhookIconURL(req.ID); iconURL != "" {
 				hook.IconURL = iconURL
 				if _, _, updErr := client.UpdateIncomingWebhook(ctx, hook); updErr != nil {
 					p.API.LogWarn("failed to set webhook icon URL", "hook_id", hook.Id, "error", updErr.Error())
@@ -312,9 +310,7 @@ func (p *Plugin) createWebhookForRequest(req *webhookRequest, adminUserID string
 			return "", "", errors.Wrap(apiErr, "failed to create outgoing webhook")
 		}
 		if req.HasIcon {
-			if moveErr := p.moveWebhookIcon(req.ID, hook.Id); moveErr != nil {
-				p.API.LogWarn("failed to move webhook icon", "request_id", req.ID, "hook_id", hook.Id, "error", moveErr.Error())
-			} else if iconURL := p.webhookIconURL(hook.Id); iconURL != "" {
+			if iconURL := p.publishedWebhookIconURL(req.ID); iconURL != "" {
 				hook.IconURL = iconURL
 				if _, _, updErr := client.UpdateOutgoingWebhook(ctx, hook); updErr != nil {
 					p.API.LogWarn("failed to set outgoing webhook icon URL", "hook_id", hook.Id, "error", updErr.Error())
