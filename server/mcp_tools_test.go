@@ -280,6 +280,9 @@ func TestMCPTools_HonorRequestTypeSettings(t *testing.T) {
 		{"request_bot", withBotDecl(map[string]any{
 			"username": "svcbot", "display_name": "Service Bot", "owner": "owner",
 		}), func(c *configuration) { c.BotComplianceEnabled = true }, botComplianceMCPMsg},
+		{"request_bot", withBotDecl(map[string]any{
+			"username": "svcbot", "display_name": "Service Bot", "owner": "owner",
+		}), func(c *configuration) { c.BotQuestionnaireRequired = true }, botQuestionnaireMCPMsg},
 		{"request_webhook", map[string]any{
 			"webhook_type": "incoming", "channel_id": "ch1", "display_name": "Alerts",
 		}, func(c *configuration) { c.AllowWebhookRequests = false }, webhookRequestsDisabledMsg},
@@ -415,7 +418,7 @@ func mcpRequestCases() map[string]mcpRequestCase {
 			kvPrefix: kvBotRequestPrefix,
 			want: map[string]any{
 				"username": "svcbot", "owner_user_id": nil, "purpose": "Posts CI results",
-				"hosting_env": "ci_cd", "home_team_id": "team1", "home_channel_id": testHomeChannelID,
+				"backup_owner_user_id": testBackupOwnerID, "home_team_id": "team1", "home_channel_id": testHomeChannelID,
 			},
 		},
 		"request_webhook incoming": {
@@ -555,6 +558,7 @@ func TestMCPRequestTools_ReturnValidationErrors(t *testing.T) {
 			stubLogLevels(api)
 			p := newMCPTestPlugin(t, api, &configuration{})
 			api.On("GetUserByUsername", "ghost").Return(nil, testAppErr("not found")).Maybe()
+			api.On("GetUserByUsername", "backup").Return(&model.User{Id: testBackupOwnerID, Username: "backup"}, nil).Maybe()
 
 			result := callMCPTool(t, p, "u1", tc.tool, tc.args)
 
@@ -623,8 +627,7 @@ func TestMCPRequestTools_NonMemberIsRefused(t *testing.T) {
 // withBotDecl adds a valid declaration and home to request_bot arguments.
 func withBotDecl(args map[string]any) map[string]any {
 	out := map[string]any{
-		"purpose": "Posts CI results", "integration_endpoint": testBotIntegURL, "architecture_url": testBotArchURL,
-		"hosting_env": "ci_cd", "team_id": "team1", "channel_id": testHomeChannelID,
+		"purpose": "Posts CI results", "backup_owner": "backup", "team_id": "team1", "channel_id": testHomeChannelID,
 	}
 	maps.Copy(out, args)
 	return out

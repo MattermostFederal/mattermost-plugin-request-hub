@@ -38,7 +38,7 @@ const (
 	teamArgsHint            = "<Team name> [--name <url name>] [--description <text>] [--invite-only] [--team-admin]"
 	teamMemberArgsHint      = "@user [@user ...] [--reason <text>]"
 	teamGuestArgsHint       = "<email> --channels ~channel [~channel ...] [--reason <text>]"
-	botArgsHint             = "<username> <Display name> --purpose <text> --integration <https-url> --env ci_cd|on_prem_server|cloud_or_k8s|workstation|external_saas|other [--architecture <https-url>] [--hosting-other <text>] [--owner @user] [--accept-compliance]"
+	botArgsHint             = "<username> <Display name> --purpose <text> --backup-owner @user [--owner @user] [--accept-compliance]"
 	incomingWebhookArgsHint = "~channel <Display name> [--description <text>]"
 	outgoingWebhookArgsHint = "~channel <Display name> --callback <url> [--description <text>]"
 	subcommandPrefixes      = "prefixes"
@@ -333,6 +333,10 @@ func (p *Plugin) openChannelAdminRequestDialog(triggerID string) error {
 func (p *Plugin) executeBotRequestCommand(args *model.CommandArgs) (*model.CommandResponse, *model.AppError) {
 	if !p.getConfiguration().RequestEnabled(requestTypeBot) {
 		return ephemeralResponse(botRequestsDisabledMsg), nil
+	}
+	// The dialog can't attach the bot questionnaire.
+	if p.getConfiguration().QuestionnaireRequired() {
+		return ephemeralResponse(p.slashQuestionnaireText()), nil
 	}
 	// The channel the form is opened from is the bot's home, so it must be
 	// a team's public or private channel.
@@ -858,7 +862,7 @@ func (p *Plugin) executeBotCreateCommand(args *model.CommandArgs, params []comma
 
 	usage := func(err error) *model.CommandResponse { return usageReply(err, "bot", botArgsHint) }
 	positional, flags, err := readArgs(params, "--owner", "--accept-compliance",
-		"--purpose", "--integration", "--architecture", "--env", "--hosting-other")
+		"--purpose", "--backup-owner")
 	if err != nil {
 		return usage(err)
 	}
@@ -877,19 +881,7 @@ func (p *Plugin) executeBotCreateCommand(args *model.CommandArgs, params []comma
 	if err != nil {
 		return usage(err)
 	}
-	integration, err := flagText(flags, "--integration", "an https URL")
-	if err != nil {
-		return usage(err)
-	}
-	architecture, err := flagText(flags, "--architecture", "an https URL")
-	if err != nil {
-		return usage(err)
-	}
-	env, err := flagOne(flags, "--env")
-	if err != nil {
-		return usage(err)
-	}
-	hostingOther, err := flagText(flags, "--hosting-other", "some text")
+	backupOwner, err := flagOne(flags, "--backup-owner")
 	if err != nil {
 		return usage(err)
 	}
@@ -906,6 +898,22 @@ func (p *Plugin) executeBotCreateCommand(args *model.CommandArgs, params []comma
 		}
 		ownerID = ownerIDs[0]
 	}
+	var backupOwnerID string
+	if _, given := flags["--backup-owner"]; given {
+		ids, resolveErr := p.resolveUsernameList([]string{backupOwner})
+		if resolveErr != nil {
+			return ephemeralResponse(resolveErr.Error())
+		}
+		if len(ids) == 0 {
+			return usage(errors.New("name the backup owner as `@user`"))
+		}
+		backupOwnerID = ids[0]
+	}
+
+	// The slash command can't attach the bot questionnaire.
+	if p.getConfiguration().QuestionnaireRequired() {
+		return ephemeralResponse(p.slashQuestionnaireText())
+	}
 
 	// Without the flag, show the statement to accept rather than refuse it
 	// unread.
@@ -918,13 +926,10 @@ func (p *Plugin) executeBotCreateCommand(args *model.CommandArgs, params []comma
 		DisplayName: strings.Join(positional[1:], " "),
 		OwnerUserID: ownerID,
 
-		Purpose:            purpose,
-		ArchitectureURL:    architecture,
-		IntegrationURL:     integration,
-		HostingEnv:         env,
-		HostingOtherDetail: hostingOther,
-		HomeTeamID:         args.TeamId,
-		HomeChannelID:      args.ChannelId,
+		BackupOwnerUserID: backupOwnerID,
+		Purpose:           purpose,
+		HomeTeamID:        args.TeamId,
+		HomeChannelID:     args.ChannelId,
 
 		// --accept-compliance accepts the statement configured now, the one
 		// a refused slash command prints.
