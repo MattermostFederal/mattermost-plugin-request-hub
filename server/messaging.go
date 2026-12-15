@@ -256,7 +256,7 @@ func (p *Plugin) canRelayApprovalThreadReply(user *model.User, anchor threadAnch
 		return p.canApprove(user)
 	case requestTypeChannelAdmin:
 		return p.canApproveAdminRequest(user, anchor.ScopeID)
-	case requestTypeTeam, requestTypeTeamAdmin, requestTypeTeamMember, requestTypeTeamGuest:
+	case requestTypeTeam, requestTypeTeamAdmin, requestTypeTeamMember, requestTypeTeamGuest, requestTypeBugReport:
 		return user.IsSystemAdmin()
 	case requestTypeBot, requestTypeBotManage, requestTypeWebhook, requestTypeBotTransfer, requestTypeWebhookTransfer:
 		// System Admins can always ask clarifying questions in the thread,

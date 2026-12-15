@@ -21,6 +21,7 @@ export const REQUEST_CHANNELS = {
     webhook: 'mattermost-webhook-requests',
     team: 'mattermost-team-requests',
     audit: 'mattermost-audit-requests',
+    bug: 'mattermost-bug-reports',
 } as const;
 export const APPROVAL_CHANNEL = REQUEST_CHANNELS.channel;
 
