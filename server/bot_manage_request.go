@@ -98,7 +98,9 @@ func mustMarshalBotManageRequest(req *botManageRequest) []byte {
 	return data
 }
 
-// listOwnedBotsForUser returns RH-indexed bots where owner_id == userID.
+// listOwnedBotsForUser returns RH-indexed bots the user both owns in the
+// index and owns live in Mattermost (OwnerId). Index/live skew hides the bot
+// from the picker so manage cannot be opened by a former owner.
 func (p *Plugin) listOwnedBotsForUser(userID string) ([]ownedBotDTO, error) {
 	bots, err := p.listBotIndex()
 	if err != nil {
@@ -110,6 +112,10 @@ func (p *Plugin) listOwnedBotsForUser(userID string) ([]ownedBotDTO, error) {
 			continue
 		}
 		if botIndexOwner(e) != userID {
+			continue
+		}
+		liveOwner, liveErr := p.liveBotOwnerID(e.BotUserID, botIndexOwner(e))
+		if liveErr != nil || liveOwner != userID {
 			continue
 		}
 		username, display := e.Username, e.DisplayName
@@ -202,11 +208,22 @@ func (p *Plugin) submitBotManageRequest(requesterID string, in botManageInput) (
 	if index.RetiredAt != 0 {
 		return "", errors.New("that bot has already been retired")
 	}
-	if botIndexOwner(*index) != requesterID {
+	indexOwner := botIndexOwner(*index)
+	if indexOwner != requesterID {
 		return "", errors.New("only the bot's owner can update it here")
 	}
-	if _, liveErr := p.API.GetBot(botUserID, true); liveErr != nil {
+	// Index and live OwnerId must both match; fail closed on lookup errors so
+	// a transfer/Console reassignment can't leave a former owner managing.
+	liveOwner, liveErr := p.liveBotOwnerID(botUserID, indexOwner)
+	if errors.Is(liveErr, errBotGone) {
 		return "", errors.New("that bot no longer exists")
+	}
+	if liveErr != nil {
+		p.API.LogWarn("failed to load live bot owner for manage", "bot_user_id", botUserID, "error", liveErr.Error())
+		return "", errors.New("could not verify the bot's current owner; try again")
+	}
+	if liveOwner != requesterID {
+		return "", errors.New("only the bot's owner can update it here")
 	}
 
 	disable := in.DisableBot
@@ -885,7 +902,13 @@ func (p *Plugin) handleBotMembershipChannels(w http.ResponseWriter, r *http.Requ
 		http.Error(w, "bot not found", http.StatusNotFound)
 		return
 	}
-	if botIndexOwner(*index) != userID {
+	indexOwner := botIndexOwner(*index)
+	if indexOwner != userID {
+		http.Error(w, "forbidden", http.StatusForbidden)
+		return
+	}
+	liveOwner, liveErr := p.liveBotOwnerID(botUserID, indexOwner)
+	if liveErr != nil || liveOwner != userID {
 		http.Error(w, "forbidden", http.StatusForbidden)
 		return
 	}
