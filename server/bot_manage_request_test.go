@@ -50,6 +50,22 @@ func TestSubmitBotManageRequest_RejectsNonOwner(t *testing.T) {
 	require.EqualError(t, err, "only the bot's owner can update it here")
 }
 
+func TestSubmitBotManageRequest_RejectsWhenLiveOwnerDiverges(t *testing.T) {
+	api := &plugintest.API{}
+	p := newTestPlugin(api)
+	p.setConfiguration(&configuration{AllowBotTokenRequests: true})
+	stubLogLines(api)
+
+	botID := model.NewId()
+	api.On("GetUser", "u_req").Return(&model.User{Id: "u_req", Username: "req"}, nil)
+	entry := botIndexEntry{BotUserID: botID, Username: "svc", OwnerUserID: "u_req"}
+	api.On("KVGet", kvBotIndexPrefix+botID).Return(mustJSON(t, entry), nil)
+	api.On("GetBot", botID, true).Return(&model.Bot{UserId: botID, Username: "svc", OwnerId: "new-owner"}, nil)
+
+	_, err := p.submitBotManageRequest("u_req", botManageInput{BotUserID: botID, IssueToken: true})
+	require.EqualError(t, err, "only the bot's owner can update it here")
+}
+
 func TestSubmitBotManageRequest_RequiresAChange(t *testing.T) {
 	api := &plugintest.API{}
 	p := newTestPlugin(api)
@@ -60,7 +76,7 @@ func TestSubmitBotManageRequest_RequiresAChange(t *testing.T) {
 	api.On("GetUser", "owner1").Return(&model.User{Id: "owner1", Username: "owner"}, nil)
 	entry := botIndexEntry{BotUserID: botID, Username: "svc", OwnerUserID: "owner1", HomeTeamID: "t1", HomeChannelID: model.NewId()}
 	api.On("KVGet", kvBotIndexPrefix+botID).Return(mustJSON(t, entry), nil)
-	api.On("GetBot", botID, true).Return(&model.Bot{UserId: botID, Username: "svc"}, nil)
+	api.On("GetBot", botID, true).Return(&model.Bot{UserId: botID, Username: "svc", OwnerId: "owner1"}, nil)
 
 	_, err := p.submitBotManageRequest("owner1", botManageInput{BotUserID: botID})
 	require.EqualError(t, err, "pick at least one change: issue a token, add webhooks, change membership or home, or disable the bot")

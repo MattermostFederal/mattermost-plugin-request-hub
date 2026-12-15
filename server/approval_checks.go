@@ -3,6 +3,7 @@ package main
 import (
 	"fmt"
 	"net/http"
+	"strings"
 
 	"github.com/mattermost/mattermost/server/public/model"
 )
@@ -386,6 +387,11 @@ func (p *Plugin) botManageApprovalBlocker(req *botManageRequest, requester *mode
 	}
 	if bot.DeleteAt != 0 {
 		return "The bot is disabled. Deny this request instead."
+	}
+	// Live OwnerId wins when set; index-only agreement is not enough after a
+	// transfer/Console reassignment that left the RH index stale.
+	if owner := strings.TrimSpace(bot.OwnerId); owner != "" && owner != req.RequesterID {
+		return "The requester no longer owns this bot. Deny this request instead."
 	}
 	return p.webhookSpecsChannelBlocker(req.Webhooks, requester)
 }
