@@ -400,6 +400,8 @@ export type BotWebhookSpec = {
     type: 'incoming' | 'outgoing';
     channel_id: string;
     display_name?: string;
+    description?: string;
+    username?: string;
     callback_url?: string;
 };
 
@@ -630,6 +632,8 @@ export type IncomingWebhookPayload = {
     channel_id: string;
     display_name: string;
     description?: string;
+    username?: string;
+    icon?: string;
 };
 
 export type OutgoingWebhookPayload = {
@@ -637,6 +641,8 @@ export type OutgoingWebhookPayload = {
     display_name: string;
     description?: string;
     callback_url: string;
+    username?: string;
+    icon?: string;
 };
 
 export async function submitBotRequest(payload: BotRequestPayload): Promise<ChannelRequestResult> {

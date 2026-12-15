@@ -3,6 +3,7 @@ import {useDispatch, useSelector} from 'react-redux';
 
 import {submitOutgoingWebhookRequest} from './client';
 import {useDialogFocusTrap} from './dialogA11y';
+import {IntegrationIconField} from './IntegrationIconField';
 import {
     closeOutgoingWebhookModal,
     getChannelType,
@@ -34,6 +35,7 @@ const dialogStyle: React.CSSProperties = {
     boxShadow: '0 8px 24px rgba(0, 0, 0, 0.24)',
 };
 const fieldStyle: React.CSSProperties = {marginBottom: 16};
+const helpStyle: React.CSSProperties = {display: 'block', opacity: 0.6, marginTop: 4};
 
 export const RequestOutgoingWebhookModal = () => {
     const dispatch = useDispatch();
@@ -47,6 +49,9 @@ export const RequestOutgoingWebhookModal = () => {
     const [displayName, setDisplayName] = useState('');
     const [callbackUrl, setCallbackUrl] = useState('');
     const [description, setDescription] = useState('');
+    const [username, setUsername] = useState('');
+    const [icon, setIcon] = useState('');
+    const [iconBusy, setIconBusy] = useState(false);
     const [submitting, setSubmitting] = useState(false);
     const [error, setError] = useState('');
     const [success, setSuccess] = useState('');
@@ -55,6 +60,9 @@ export const RequestOutgoingWebhookModal = () => {
         setDisplayName('');
         setCallbackUrl('');
         setDescription('');
+        setUsername('');
+        setIcon('');
+        setIconBusy(false);
         setError('');
         setSuccess('');
         setSubmitting(false);
@@ -73,7 +81,7 @@ export const RequestOutgoingWebhookModal = () => {
 
     const submit = async () => {
         if (!displayName.trim()) {
-            setError('A display name is required.');
+            setError('A title is required.');
             return;
         }
         if (!callbackUrl.trim()) {
@@ -82,6 +90,10 @@ export const RequestOutgoingWebhookModal = () => {
         }
         if (!callbackUrl.trim().startsWith('http://') && !callbackUrl.trim().startsWith('https://')) {
             setError('Callback URL must start with http:// or https://');
+            return;
+        }
+        if (iconBusy) {
+            setError('Wait for the profile picture to finish preparing.');
             return;
         }
         if (!inPublicChannel) {
@@ -97,6 +109,8 @@ export const RequestOutgoingWebhookModal = () => {
                 display_name: displayName.trim(),
                 callback_url: callbackUrl.trim(),
                 description: description.trim() || undefined,
+                username: username.trim() || undefined,
+                icon: icon || undefined,
             });
             if (result.error) {
                 setError(result.error);
@@ -147,6 +161,31 @@ export const RequestOutgoingWebhookModal = () => {
                 ) : (
                     <div>
                         <div style={fieldStyle}>
+                            <label htmlFor='owh-display-name'>{'Title'}</label>
+                            <input
+                                id='owh-display-name'
+                                className='form-control'
+                                value={displayName}
+                                maxLength={64}
+                                placeholder='e.g. Alerting Bridge'
+                                onChange={(e) => setDisplayName(e.target.value)}
+                            />
+                            <small style={helpStyle}>{'Name shown on the webhook settings page (up to 64 characters).'}</small>
+                        </div>
+                        <div style={fieldStyle}>
+                            <label htmlFor='owh-description'>{'Description (optional)'}</label>
+                            <textarea
+                                id='owh-description'
+                                className='form-control'
+                                value={description}
+                                maxLength={500}
+                                rows={2}
+                                placeholder='What does this webhook do? What system receives events?'
+                                onChange={(e) => setDescription(e.target.value)}
+                            />
+                            <small style={helpStyle}>{'Short note for admins about what this webhook does.'}</small>
+                        </div>
+                        <div style={fieldStyle}>
                             <label>{'Source channel'}</label>
                             <div
                                 style={{
@@ -160,22 +199,11 @@ export const RequestOutgoingWebhookModal = () => {
                                 {channelName || channelId}
                                 {teamName ? <span style={{marginLeft: 6, fontSize: 12}}>{`(Team: ${teamName})`}</span> : null}
                             </div>
-                            <small style={{opacity: 0.6}}>
+                            <small style={helpStyle}>
                                 {inPublicChannel ?
-                                    'The webhook will fire on messages in this channel. Switch channels before opening the form to change the source.' :
+                                    'Public channel whose messages trigger the outgoing webhook. Switch channels before opening the form to change the source.' :
                                     'Open a public channel on this team before submitting. Outgoing webhooks can only use public channels.'}
                             </small>
-                        </div>
-                        <div style={fieldStyle}>
-                            <label htmlFor='owh-display-name'>{'Display name'}</label>
-                            <input
-                                id='owh-display-name'
-                                className='form-control'
-                                value={displayName}
-                                maxLength={64}
-                                placeholder='e.g. Alerting Bridge'
-                                onChange={(e) => setDisplayName(e.target.value)}
-                            />
                         </div>
                         <div style={fieldStyle}>
                             <label htmlFor='owh-callback-url'>{'Callback URL'}</label>
@@ -187,18 +215,29 @@ export const RequestOutgoingWebhookModal = () => {
                                 placeholder='https://example.com/webhook'
                                 onChange={(e) => setCallbackUrl(e.target.value)}
                             />
-                            <small style={{opacity: 0.6}}>{'The endpoint that will receive POST requests from Mattermost.'}</small>
+                            <small style={helpStyle}>{'HTTPS endpoint that receives POST requests from Mattermost.'}</small>
                         </div>
                         <div style={fieldStyle}>
-                            <label htmlFor='owh-description'>{'Description (optional)'}</label>
-                            <textarea
-                                id='owh-description'
+                            <label htmlFor='owh-username'>{'Username (optional)'}</label>
+                            <input
+                                id='owh-username'
                                 className='form-control'
-                                value={description}
-                                maxLength={500}
-                                rows={2}
-                                placeholder='What does this webhook do? What system receives events?'
-                                onChange={(e) => setDescription(e.target.value)}
+                                value={username}
+                                maxLength={64}
+                                placeholder='posts-as username'
+                                onChange={(e) => setUsername(e.target.value)}
+                            />
+                            <small style={helpStyle}>{'Username this integration posts as when Mattermost relays the event.'}</small>
+                        </div>
+                        <div style={fieldStyle}>
+                            <IntegrationIconField
+                                mode='upload'
+                                id='owh-icon'
+                                disabled={submitting}
+                                value={icon}
+                                onChange={setIcon}
+                                onBusyChange={setIconBusy}
+                                onError={setError}
                             />
                         </div>
                         {error ? <div
@@ -216,7 +255,7 @@ export const RequestOutgoingWebhookModal = () => {
                             <button
                                 className='btn btn-primary'
                                 onClick={submit}
-                                disabled={submitting}
+                                disabled={submitting || iconBusy}
                             >
                                 {submitting ? 'Submitting…' : 'Submit request'}
                             </button>

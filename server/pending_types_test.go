@@ -142,7 +142,7 @@ func typedSubmits() []typedSubmit {
 				api.On("GetChannelMember", "ch1", "u_req").Return(&model.ChannelMember{}, nil)
 			},
 			submit: func(p *Plugin) (string, error) {
-				return p.submitWebhookRequest("u_req", webhookTypeIncoming, " ch1 ", "Alerts", "", "")
+				return p.submitWebhookRequest("u_req", webhookTypeIncoming, " ch1 ", "Alerts", "", "", "", "")
 			},
 		},
 	)

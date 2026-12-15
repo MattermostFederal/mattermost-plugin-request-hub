@@ -175,7 +175,7 @@ func TestSystemAdminWebhookRequestQueues(t *testing.T) {
 	api.On("GetChannel", "ch1").Return(&model.Channel{Id: "ch1", Name: "alerts", TeamId: "team1", Type: model.ChannelTypeOpen}, nil)
 	api.On("GetTeam", "team1").Return(&model.Team{Id: "team1", DisplayName: "Ops"}, nil).Maybe()
 
-	msg, err := p.submitWebhookRequest(testSysAdminID, webhookTypeIncoming, "ch1", "Alerts", "", "")
+	msg, err := p.submitWebhookRequest(testSysAdminID, webhookTypeIncoming, "ch1", "Alerts", "", "", "", "")
 
 	require.NoError(t, err)
 	require.Contains(t, msg, "two-step approval")
@@ -824,7 +824,7 @@ func TestSubmitWebhookRequest_Refusals(t *testing.T) {
 	for _, tc := range cases {
 		in := tc.in
 		runSubmitCases(t, []submitCase{tc.submitCase}, func(p *Plugin) error {
-			_, err := p.submitWebhookRequest("u_req", in.hookType, in.channelID, in.displayName, in.description, in.callbackURL)
+			_, err := p.submitWebhookRequest("u_req", in.hookType, in.channelID, in.displayName, in.description, in.callbackURL, "", "")
 			return err
 		})
 	}

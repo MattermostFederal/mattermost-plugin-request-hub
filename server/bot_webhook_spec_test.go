@@ -101,3 +101,40 @@ func TestCleanBotWebhookSpec_NameByteCap(t *testing.T) {
 	require.Error(t, err)
 	require.Contains(t, err.Error(), "Webhook 1 name")
 }
+
+func TestCleanBotWebhookSpec_DescriptionAndUsername(t *testing.T) {
+	got, err := cleanBotWebhookSpec(botWebhookSpec{
+		Type: webhookTypeIncoming, ChannelID: "c1",
+		DisplayName: "Alerts", Description: "  build noise  ", Username: "  posts-as  ",
+	}, 1)
+	require.NoError(t, err)
+	require.Equal(t, "build noise", got.Description)
+	require.Equal(t, "posts-as", got.Username)
+
+	_, err = cleanBotWebhookSpec(botWebhookSpec{
+		Type: webhookTypeIncoming, ChannelID: "c1",
+		Description: strings.Repeat("d", maxWebhookDescriptionBytes+1),
+	}, 2)
+	require.Error(t, err)
+	require.Contains(t, err.Error(), "Webhook 2 description")
+
+	_, err = cleanBotWebhookSpec(botWebhookSpec{
+		Type: webhookTypeIncoming, ChannelID: "c1",
+		Username: strings.Repeat("u", 65),
+	}, 3)
+	require.Error(t, err)
+	require.Contains(t, err.Error(), "username must be 64")
+}
+
+func TestNormalizeBotWebhooks_KeepsDescriptionUsername(t *testing.T) {
+	got, err := normalizeBotWebhooks(botRequestInput{
+		Webhooks: []botWebhookSpec{{
+			Type: webhookTypeIncoming, ChannelID: "c1", DisplayName: "In",
+			Description: "custom desc", Username: "custom-user",
+		}},
+	})
+	require.NoError(t, err)
+	require.Len(t, got, 1)
+	require.Equal(t, "custom desc", got[0].Description)
+	require.Equal(t, "custom-user", got[0].Username)
+}

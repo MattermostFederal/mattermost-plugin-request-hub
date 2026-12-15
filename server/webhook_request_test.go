@@ -1,9 +1,11 @@
 package main
 
 import (
+	"encoding/base64"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/mattermost/mattermost/server/public/model"
@@ -63,28 +65,28 @@ func stubWebhookChannel(api *plugintest.API, teamName, channelID string) {
 
 func TestSubmitWebhookRequest_RequiresChannel(t *testing.T) {
 	p := newTestPlugin(&plugintest.API{})
-	_, err := p.submitWebhookRequest("u1", webhookTypeIncoming, "", "My Hook", "", "")
+	_, err := p.submitWebhookRequest("u1", webhookTypeIncoming, "", "My Hook", "", "", "", "")
 	require.Error(t, err)
 	require.Contains(t, err.Error(), "target channel is required")
 }
 
 func TestSubmitWebhookRequest_RequiresDisplayName(t *testing.T) {
 	p := newTestPlugin(&plugintest.API{})
-	_, err := p.submitWebhookRequest("u1", webhookTypeIncoming, "ch1", "  ", "", "")
+	_, err := p.submitWebhookRequest("u1", webhookTypeIncoming, "ch1", "  ", "", "", "", "")
 	require.Error(t, err)
 	require.Contains(t, err.Error(), "display name is required")
 }
 
 func TestSubmitWebhookRequest_OutgoingRequiresCallbackURL(t *testing.T) {
 	p := newTestPlugin(&plugintest.API{})
-	_, err := p.submitWebhookRequest("u1", webhookTypeOutgoing, "ch1", "Hook", "", "")
+	_, err := p.submitWebhookRequest("u1", webhookTypeOutgoing, "ch1", "Hook", "", "", "", "")
 	require.Error(t, err)
 	require.Contains(t, err.Error(), "callback URL")
 }
 
 func TestSubmitWebhookRequest_RejectsUnknownType(t *testing.T) {
 	p := newTestPlugin(&plugintest.API{})
-	_, err := p.submitWebhookRequest("u1", "magic", "ch1", "Hook", "", "")
+	_, err := p.submitWebhookRequest("u1", "magic", "ch1", "Hook", "", "", "", "")
 	require.Error(t, err)
 	require.Contains(t, err.Error(), "unknown webhook type")
 }
@@ -111,7 +113,7 @@ func TestSubmitWebhookRequest_SystemAdminQueuesNotBypasses(t *testing.T) {
 	api.On("GetDirectChannel", "u_admin", "bot-user-id").Return(&model.Channel{Id: "dm-ch"}, nil)
 	api.On("CreatePost", mock.Anything).Return(&model.Post{Id: "dm-1"}, nil)
 
-	msg, err := p.submitWebhookRequest("u_admin", webhookTypeIncoming, "ch1", "Monitoring Alerts", "", "")
+	msg, err := p.submitWebhookRequest("u_admin", webhookTypeIncoming, "ch1", "Monitoring Alerts", "", "", "", "")
 
 	require.NoError(t, err)
 	// System Admins still queue for two-step approval (no create bypass).
@@ -142,13 +144,61 @@ func TestSubmitWebhookRequest_RegularUserQueuesInWebhookChannel(t *testing.T) {
 	api.On("GetDirectChannel", "u_req", "bot-user-id").Return(&model.Channel{Id: "dm-ch"}, nil)
 	api.On("CreatePost", mock.Anything).Return(&model.Post{Id: "dm-1"}, nil)
 
-	msg, err := p.submitWebhookRequest("u_req", webhookTypeIncoming, "ch1", "Monitoring Alerts", "watch for alerts", "")
+	msg, err := p.submitWebhookRequest("u_req", webhookTypeIncoming, "ch1", "Monitoring Alerts", "watch for alerts", "", "", "")
 
 	require.NoError(t, err)
 	require.Contains(t, msg, "submitted for approval")
 	require.NotNil(t, approvalPost)
 	require.Equal(t, "wh-ch", approvalPost.ChannelId)
 	api.AssertCalled(t, "KVSet", mock.Anything, mock.Anything)
+}
+
+func TestSubmitWebhookRequest_StoresUsernameAndIcon(t *testing.T) {
+	api := &plugintest.API{}
+	stubPendingLists(api)
+	stubLogs(api)
+	defer api.AssertExpectations(t)
+	p := newTestPlugin(api)
+	p.setConfiguration(&configuration{TwoStepApproverMode: twoStepModeSystemAdmin, ApprovalTeam: "appteam", AllowWebhookRequests: true})
+
+	pngBytes := testPNGBytes(t)
+	iconDataURL := "data:image/png;base64," + base64.StdEncoding.EncodeToString(pngBytes)
+
+	api.On("GetChannel", "ch1").Return(&model.Channel{Id: "ch1", TeamId: "team-id", Name: "alerts", Type: model.ChannelTypeOpen}, nil)
+	api.On("GetUser", "u_req").Return(&model.User{Id: "u_req", Username: "reqer", Roles: "system_user"}, nil)
+	api.On("GetChannelMember", "ch1", "u_req").Return(&model.ChannelMember{}, nil)
+
+	var storedReq *webhookRequest
+	var storedIcon []byte
+	api.On("KVSet", mock.Anything, mock.Anything).Run(func(args mock.Arguments) {
+		key := args.String(0)
+		raw := args.Get(1).([]byte)
+		if strings.HasPrefix(key, kvWebhookRequestPrefix) {
+			var req webhookRequest
+			if json.Unmarshal(raw, &req) == nil && req.DisplayName != "" {
+				storedReq = &req
+			}
+		}
+		if strings.HasPrefix(key, kvWebhookIconPrefix) {
+			storedIcon = append([]byte(nil), raw...)
+		}
+	}).Return(nil)
+
+	stubWebhookChannel(api, "appteam", "wh-ch")
+	api.On("CreatePost", mock.MatchedBy(func(p *model.Post) bool { return p.ChannelId == "wh-ch" })).
+		Return(&model.Post{Id: "approval-1"}, nil)
+	api.On("GetDirectChannel", "u_req", "bot-user-id").Return(&model.Channel{Id: "dm-ch"}, nil)
+	api.On("CreatePost", mock.Anything).Return(&model.Post{Id: "dm-1"}, nil)
+
+	msg, err := p.submitWebhookRequest("u_req", webhookTypeIncoming, "ch1", "Monitoring Alerts", "watch for alerts", "", "poster", iconDataURL)
+
+	require.NoError(t, err)
+	require.Contains(t, msg, "submitted for approval")
+	require.NotNil(t, storedReq)
+	require.Equal(t, "poster", storedReq.Username)
+	require.Equal(t, "watch for alerts", storedReq.Description)
+	require.True(t, storedReq.HasIcon)
+	require.Equal(t, pngBytes, storedIcon)
 }
 
 func TestSubmitWebhookRequest_OutgoingQueuesWithCallbackURL(t *testing.T) {
@@ -171,7 +221,7 @@ func TestSubmitWebhookRequest_OutgoingQueuesWithCallbackURL(t *testing.T) {
 	api.On("GetDirectChannel", "u_req", "bot-user-id").Return(&model.Channel{Id: "dm-ch"}, nil)
 	api.On("CreatePost", mock.Anything).Return(&model.Post{Id: "dm-1"}, nil)
 
-	msg, err := p.submitWebhookRequest("u_req", webhookTypeOutgoing, "ch1", "Incident Relay", "sends to PagerDuty", "https://pd.example.com/hook")
+	msg, err := p.submitWebhookRequest("u_req", webhookTypeOutgoing, "ch1", "Incident Relay", "sends to PagerDuty", "https://pd.example.com/hook", "", "")
 
 	require.NoError(t, err)
 	require.Contains(t, msg, "submitted for approval")
@@ -300,7 +350,7 @@ func TestSubmitWebhookRequest_RejectsNonMember(t *testing.T) {
 	api.On("GetChannel", "ch1").Return(&model.Channel{Id: "ch1", TeamId: "team-id", Name: "secret", Type: model.ChannelTypePrivate}, nil)
 	api.On("GetChannelMember", "ch1", "u_req").Return(nil, testAppErr("not a member"))
 
-	_, err := p.submitWebhookRequest("u_req", webhookTypeIncoming, "ch1", "Hook", "", "")
+	_, err := p.submitWebhookRequest("u_req", webhookTypeIncoming, "ch1", "Hook", "", "", "", "")
 	require.Error(t, err)
 	require.Contains(t, err.Error(), "member of the channel")
 }
@@ -313,7 +363,7 @@ func TestSubmitWebhookRequest_RejectsDirectMessageChannel(t *testing.T) {
 	api.On("GetUser", "u_req").Return(&model.User{Id: "u_req", Username: "reqer", Roles: "system_user"}, nil)
 	api.On("GetChannel", "dm1").Return(&model.Channel{Id: "dm1", Type: model.ChannelTypeDirect}, nil)
 
-	_, err := p.submitWebhookRequest("u_req", webhookTypeIncoming, "dm1", "Hook", "", "")
+	_, err := p.submitWebhookRequest("u_req", webhookTypeIncoming, "dm1", "Hook", "", "", "", "")
 	require.Error(t, err)
 	require.Contains(t, err.Error(), "public or private")
 }

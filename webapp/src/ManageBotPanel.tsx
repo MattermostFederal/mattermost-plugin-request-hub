@@ -74,6 +74,7 @@ export const ManageBotPanel: React.FC<Props> = ({onClose}) => {
     const [removeChannelIds, setRemoveChannelIds] = useState<string[]>([]);
 
     const [issueToken, setIssueToken] = useState(false);
+    const [membershipOpen, setMembershipOpen] = useState(false);
     const [webhooks, setWebhooks] = useState<WebhookDraft[]>([]);
     const [changeHome, setChangeHome] = useState(false);
     const [homeChannelId, setHomeChannelId] = useState('');
@@ -139,6 +140,7 @@ export const ManageBotPanel: React.FC<Props> = ({onClose}) => {
     // membership.
     useEffect(() => {
         setIssueToken(false);
+        setMembershipOpen(false);
         setWebhooks([]);
         setAddTeamIds([]);
         setAddChannelIds([]);
@@ -291,6 +293,8 @@ export const ManageBotPanel: React.FC<Props> = ({onClose}) => {
             type: row.type,
             channel_id: row.channelId,
             display_name: row.displayName.trim() || undefined,
+            description: row.description.trim() || undefined,
+            username: row.username.trim() || undefined,
             callback_url: row.type === 'outgoing' ? row.callbackURL.trim() : undefined,
         }));
 
@@ -408,6 +412,73 @@ export const ManageBotPanel: React.FC<Props> = ({onClose}) => {
                                 ) : null}
                             </div>
 
+                            <div style={sectionStyle}>
+                                <div style={{fontWeight: 600, marginBottom: 6}}>{'Channel membership (optional)'}</div>
+                                <small style={{display: 'block', opacity: 0.6, marginBottom: 10}}>
+                                    {'Add the bot to more teams and channels, or remove it from channels it is in. Channels you add become eligible webhook targets below.'}
+                                </small>
+                                {membershipOpen ? (
+                                    <>
+                                        <ChipMultiSelect
+                                            id='manage-add-teams'
+                                            label='Add to teams'
+                                            options={teams.map((t) => ({id: t.id, label: t.display_name || t.name}))}
+                                            selectedIds={addTeamIds}
+                                            onChange={(ids) => setAddTeamIds(ids.slice(0, MAX_BOT_JOIN_TEAMS))}
+                                            disabled={submitting}
+                                            loading={loadingTeams}
+                                            placeholder={loadingTeams ? 'Loading teams…' : 'Add a team…'}
+                                            help='Teams you belong to. The bot joins each on approval.'
+                                        />
+                                        <ChipMultiSelect
+                                            id='manage-add-channels'
+                                            label='Add to channels'
+                                            options={addChannels.map((c) => {
+                                                const teamName = teams.find((t) => t.id === c.team_id)?.display_name ||
+                                                    teams.find((t) => t.id === c.team_id)?.name;
+                                                return {id: c.id, label: `~${c.name}`, menuLabel: channelLabel(c, teamName)};
+                                            })}
+                                            selectedIds={addChannelIds}
+                                            onChange={(ids) => setAddChannelIds(ids.slice(0, MAX_BOT_JOIN_CHANNELS))}
+                                            disabled={submitting || addTeamIds.length === 0}
+                                            loading={loadingAddChannels}
+                                            placeholder={addChannelPlaceholder(addTeamIds.length > 0, loadingAddChannels)}
+                                            help='Channels on the teams above for the bot to join.'
+                                        />
+                                        <ChipMultiSelect
+                                            id='manage-remove-channels'
+                                            label='Remove from channels'
+                                            options={membership.map((c) => ({id: c.id, label: `~${c.name}`, menuLabel: channelLabel(c)}))}
+                                            selectedIds={removeChannelIds}
+                                            onChange={setRemoveChannelIds}
+                                            disabled={submitting || membershipLoading || membership.length === 0}
+                                            loading={membershipLoading}
+                                            placeholder={membership.length ? 'Remove a channel…' : 'No current channels'}
+                                            help='Channels the bot is in now. Removing one also drops it as a webhook target.'
+                                        />
+                                        <button
+                                            type='button'
+                                            className='btn btn-tertiary btn-sm'
+                                            style={{marginTop: 8}}
+                                            disabled={submitting}
+                                            onClick={() => {
+                                                setMembershipOpen(false);
+                                                setAddTeamIds([]);
+                                                setAddChannelIds([]);
+                                                setRemoveChannelIds([]);
+                                            }}
+                                        >{'Remove channel membership changes'}</button>
+                                    </>
+                                ) : (
+                                    <button
+                                        type='button'
+                                        className='btn btn-tertiary btn-sm'
+                                        disabled={submitting}
+                                        onClick={() => setMembershipOpen(true)}
+                                    >{'Add channel membership…'}</button>
+                                )}
+                            </div>
+
                             <WebhookBuilder
                                 webhooks={webhooks}
                                 onChange={setWebhooks}
@@ -415,53 +486,9 @@ export const ManageBotPanel: React.FC<Props> = ({onClose}) => {
                                 disabled={submitting}
                                 usernameForPlaceholder={selectedBot?.username || ''}
                                 wrapperStyle={sectionStyle}
-                                helpText={`Add up to ${MAX_BOT_WEBHOOKS} webhooks. Each channel must be one the bot is a member of — its current channels, plus any you add below. Outgoing hooks need a public channel and callback URL.`}
+                                helpText={`Add up to ${MAX_BOT_WEBHOOKS} webhooks. Each channel must be one the bot is a member of — its current channels, plus any you add above. Outgoing hooks need a public channel and callback URL.`}
                                 emptyChannelText='The bot is not in an eligible channel yet'
                             />
-
-                            <div style={sectionStyle}>
-                                <div style={{fontWeight: 600, marginBottom: 6}}>{'Channel membership (optional)'}</div>
-                                <small style={{display: 'block', opacity: 0.6, marginBottom: 10}}>
-                                    {'Add the bot to more teams and channels, or remove it from channels it is in. Channels you add become eligible webhook targets on this ticket.'}
-                                </small>
-                                <ChipMultiSelect
-                                    id='manage-add-teams'
-                                    label='Add to teams'
-                                    options={teams.map((t) => ({id: t.id, label: t.display_name || t.name}))}
-                                    selectedIds={addTeamIds}
-                                    onChange={(ids) => setAddTeamIds(ids.slice(0, MAX_BOT_JOIN_TEAMS))}
-                                    disabled={submitting}
-                                    loading={loadingTeams}
-                                    placeholder={loadingTeams ? 'Loading teams…' : 'Add a team…'}
-                                    help='Teams you belong to. The bot joins each on approval.'
-                                />
-                                <ChipMultiSelect
-                                    id='manage-add-channels'
-                                    label='Add to channels'
-                                    options={addChannels.map((c) => {
-                                        const teamName = teams.find((t) => t.id === c.team_id)?.display_name ||
-                                            teams.find((t) => t.id === c.team_id)?.name;
-                                        return {id: c.id, label: `~${c.name}`, menuLabel: channelLabel(c, teamName)};
-                                    })}
-                                    selectedIds={addChannelIds}
-                                    onChange={(ids) => setAddChannelIds(ids.slice(0, MAX_BOT_JOIN_CHANNELS))}
-                                    disabled={submitting || addTeamIds.length === 0}
-                                    loading={loadingAddChannels}
-                                    placeholder={addChannelPlaceholder(addTeamIds.length > 0, loadingAddChannels)}
-                                    help='Channels on the teams above for the bot to join.'
-                                />
-                                <ChipMultiSelect
-                                    id='manage-remove-channels'
-                                    label='Remove from channels'
-                                    options={membership.map((c) => ({id: c.id, label: `~${c.name}`, menuLabel: channelLabel(c)}))}
-                                    selectedIds={removeChannelIds}
-                                    onChange={setRemoveChannelIds}
-                                    disabled={submitting || membershipLoading || membership.length === 0}
-                                    loading={membershipLoading}
-                                    placeholder={membership.length ? 'Remove a channel…' : 'No current channels'}
-                                    help='Channels the bot is in now. Removing one also drops it as a webhook target.'
-                                />
-                            </div>
 
                             <div style={sectionStyle}>
                                 <label style={checkLabelStyle}>

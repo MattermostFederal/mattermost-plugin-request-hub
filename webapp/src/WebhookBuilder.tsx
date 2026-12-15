@@ -1,5 +1,7 @@
 import React from 'react';
 
+import {IntegrationIconField} from './IntegrationIconField';
+
 // Shared multi-hook builder used by the bot request modal for both "Request a
 // new bot" and "Update a bot I own". Each row is one incoming or outgoing
 // webhook; the channel must be one the bot is (or will be) a member of, so the
@@ -13,6 +15,8 @@ export type WebhookDraft = {
     type: 'incoming' | 'outgoing';
     channelId: string;
     displayName: string;
+    description: string;
+    username: string;
     callbackURL: string;
 };
 
@@ -64,11 +68,18 @@ export const validateWebhookDrafts = (
                 return `Webhook ${n}: callback URL must start with http:// or https://.`;
             }
         }
+        if (row.username.trim().length > 64) {
+            return `Webhook ${n}: username must be 64 characters or fewer.`;
+        }
+        if (row.description.trim().length > 500) {
+            return `Webhook ${n}: description must be 500 characters or fewer.`;
+        }
     }
     return null;
 };
 
 const subFieldStyle: React.CSSProperties = {marginTop: 12};
+const helpStyle: React.CSSProperties = {display: 'block', opacity: 0.6, marginTop: 4};
 
 type WebhookBuilderProps = {
     webhooks: WebhookDraft[];
@@ -76,7 +87,7 @@ type WebhookBuilderProps = {
     channelOptions: WebhookChannelOption[];
     disabled?: boolean;
 
-    /** Seeds each new row's display name (e.g. "my-bot incoming"). */
+    /** Seeds each new row's display name and username (e.g. bot username). */
     usernameForPlaceholder?: string;
     max?: number;
     heading?: string;
@@ -112,6 +123,8 @@ export const WebhookBuilder = ({
             type,
             channelId: defaultChannel?.id || '',
             displayName: uname ? uname + suffix : '',
+            description: '',
+            username: uname,
             callbackURL: '',
         }]);
     };
@@ -171,7 +184,7 @@ export const WebhookBuilder = ({
                             </select>
                         </div>
                         <div style={subFieldStyle}>
-                            <label htmlFor={`wh-name-${index}`}>{'Display name'}</label>
+                            <label htmlFor={`wh-name-${index}`}>{'Title'}</label>
                             <input
                                 id={`wh-name-${index}`}
                                 className='form-control'
@@ -181,6 +194,21 @@ export const WebhookBuilder = ({
                                 placeholder={uname ? `${uname} ${row.type}` : `my-bot ${row.type}`}
                                 onChange={(e) => updateWebhookRow(index, {displayName: e.target.value})}
                             />
+                            <small style={helpStyle}>{'Name shown on the webhook settings page (up to 64 characters).'}</small>
+                        </div>
+                        <div style={subFieldStyle}>
+                            <label htmlFor={`wh-desc-${index}`}>{'Description (optional)'}</label>
+                            <textarea
+                                id={`wh-desc-${index}`}
+                                className='form-control'
+                                value={row.description}
+                                maxLength={500}
+                                rows={2}
+                                disabled={disabled}
+                                placeholder='What this webhook is for'
+                                onChange={(e) => updateWebhookRow(index, {description: e.target.value})}
+                            />
+                            <small style={helpStyle}>{'Short note for admins about what this webhook does.'}</small>
                         </div>
                         <div style={subFieldStyle}>
                             <label htmlFor={`wh-ch-${index}`}>{row.type === 'outgoing' ? 'Source channel' : 'Target channel'}</label>
@@ -200,6 +228,37 @@ export const WebhookBuilder = ({
                                     >{channelLabel(c)}</option>
                                 ))}
                             </select>
+                            <small style={helpStyle}>
+                                {row.type === 'outgoing' ?
+                                    'Public channel whose messages trigger the outgoing webhook.' :
+                                    'Default public or private channel that receives payloads. The bot must be a member.'}
+                            </small>
+                        </div>
+                        {row.type === 'incoming' ? (
+                            <div style={subFieldStyle}>
+                                <label>{'Lock to this channel'}</label>
+                                <small style={helpStyle}>{'Always on for Request Hub webhooks — the hook can post only to the selected channel.'}</small>
+                            </div>
+                        ) : null}
+                        <div style={subFieldStyle}>
+                            <label htmlFor={`wh-user-${index}`}>{'Username (optional)'}</label>
+                            <input
+                                id={`wh-user-${index}`}
+                                className='form-control'
+                                value={row.username}
+                                maxLength={64}
+                                disabled={disabled}
+                                placeholder={uname || 'posts-as username'}
+                                onChange={(e) => updateWebhookRow(index, {username: e.target.value})}
+                            />
+                            <small style={helpStyle}>{'Username this integration posts as. Defaults to the bot username; leave blank to keep that default.'}</small>
+                        </div>
+                        <div style={subFieldStyle}>
+                            <IntegrationIconField
+                                mode='inherit'
+                                id={`wh-icon-${index}`}
+                                inheritNote={"Uses this bot's icon when the webhook is created."}
+                            />
                         </div>
                         {row.type === 'outgoing' ? (
                             <div style={subFieldStyle}>
@@ -212,6 +271,7 @@ export const WebhookBuilder = ({
                                     placeholder='https://your-service.example.com/webhook'
                                     onChange={(e) => updateWebhookRow(index, {callbackURL: e.target.value})}
                                 />
+                                <small style={helpStyle}>{'HTTPS endpoint that receives POST requests from Mattermost.'}</small>
                             </div>
                         ) : null}
                     </div>
