@@ -281,7 +281,7 @@ func TestOnConfigurationChange_MigratesLegacyBotComplianceStatement(t *testing.T
 	}).Maybe()
 	api.On("KVSet", kvBotComplianceStatementMigrated, []byte("1")).Return(nil).Once()
 	api.On("SavePluginConfig", mock.MatchedBy(func(m map[string]any) bool {
-		raw, _ := m["BotComplianceSections"].(string)
+		raw, _ := m["botcompliancesections"].(string)
 		sections, ok := parseBotComplianceSections(raw)
 		return ok && len(sections) == 1 && sections[0].Text == "Legacy wording only."
 	})).Return(nil).Once()
@@ -310,15 +310,16 @@ func TestOnConfigurationChange_PreservesBotComplianceEnabledOnUpgrade(t *testing
 	api.On("KVGet", kvPrefixMaxLenV48).Return([]byte("1"), nil)
 	api.On("KVGet", kvBotComplianceStatementMigrated).Return([]byte("1"), nil)
 	api.On("KVGet", kvBotComplianceEnabledPreserveV1).Return(nil, nil).Once()
+	// Lowercase keys so key-case normalize is a no-op before the preserve path.
 	api.On("GetPluginConfig").Return(map[string]any{
-		"ApprovalTeam":         "appteam",
-		"ChannelNamePrefixes":  "ops-|Ops|32",
-		"AllowChannelRequests": true,
-		// BotComplianceEnabled intentionally absent
-	}).Once()
+		"approvalteam":         "appteam",
+		"channelnameprefixes":  "ops-|Ops|32",
+		"allowchannelrequests": true,
+		// botcomplianceenabled intentionally absent
+	}).Maybe()
 	api.On("KVSet", kvBotComplianceEnabledPreserveV1, []byte("1")).Return(nil).Once()
 	api.On("SavePluginConfig", mock.MatchedBy(func(m map[string]any) bool {
-		enabled, _ := m["BotComplianceEnabled"].(bool)
+		enabled, _ := m["botcomplianceenabled"].(bool)
 		return enabled
 	})).Return(nil).Once()
 	stubLogLevels(api)
@@ -339,7 +340,7 @@ func TestOnConfigurationChange_FreshInstallKeepsBotComplianceDisabled(t *testing
 	api.On("KVGet", kvPrefixMaxLenV48).Return([]byte("1"), nil)
 	api.On("KVGet", kvBotComplianceStatementMigrated).Return([]byte("1"), nil)
 	api.On("KVGet", kvBotComplianceEnabledPreserveV1).Return(nil, nil).Once()
-	api.On("GetPluginConfig").Return(map[string]any{}).Once()
+	api.On("GetPluginConfig").Return(map[string]any{}).Maybe()
 	api.On("KVSet", kvBotComplianceEnabledPreserveV1, []byte("1")).Return(nil).Once()
 	stubLogLevels(api)
 

@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"reflect"
 	"regexp"
+	"sort"
 	"strconv"
 	"strings"
 
@@ -377,6 +378,15 @@ func (p *Plugin) setConfiguration(configuration *configuration) {
 }
 
 func (p *Plugin) OnConfigurationChange() error {
+	// System Console always reads/writes plugin setting keys in lowercase
+	// (custom_plugin_settings lowercases schema keys). Plugin-side
+	// SavePluginConfig historically wrote PascalCase from json.Marshal, so
+	// both casings can coexist. Go's JSON unmarshal is case-insensitive, so
+	// the pair makes RequestEnabled (hub tiles, docs, slash) flip on each
+	// load; keeping only PascalCase also breaks the admin UI (it can't see
+	// the value and falls back to schema defaults). Normalize to lowercase.
+	p.normalizePluginSettingKeyCase()
+
 	configuration := new(configuration)
 
 	if err := p.API.LoadPluginConfiguration(configuration); err != nil {
@@ -751,7 +761,9 @@ func isEmptyPluginSetting(v any) bool {
 }
 
 // configurationToMap JSON-round-trips exported settings into the map shape
-// SavePluginConfig expects. Unexported computed fields are omitted.
+// SavePluginConfig expects. Keys are lowercased to match System Console
+// (Mattermost lowercases plugin schema keys on read/write). Unexported
+// computed fields are omitted.
 func configurationToMap(c *configuration) (map[string]any, error) {
 	b, err := json.Marshal(c)
 	if err != nil {
@@ -761,7 +773,103 @@ func configurationToMap(c *configuration) (map[string]any, error) {
 	if err := json.Unmarshal(b, &m); err != nil {
 		return nil, err
 	}
-	return m, nil
+	out := make(map[string]any, len(m))
+	for k, v := range m {
+		out[strings.ToLower(k)] = v
+	}
+	return out, nil
+}
+
+// normalizePluginSettingsMap rewrites setting keys to lowercase. When both
+// "AllowX" and "allowx" exist, the lowercase value wins (System Console's
+// last write). Non-setting keys are kept as-is.
+func normalizePluginSettingsMap(raw, canonicalLower map[string]any) (cleaned map[string]any, changed bool) {
+	if len(raw) == 0 || len(canonicalLower) == 0 {
+		return raw, false
+	}
+	cleaned = make(map[string]any, len(raw))
+	seenLower := make(map[string]struct{}, len(canonicalLower))
+
+	// Prefer exact lowercase keys first so admin saves win over PascalCase.
+	for k, v := range raw {
+		lk := strings.ToLower(k)
+		if _, isSetting := canonicalLower[lk]; !isSetting {
+			continue
+		}
+		if k == lk {
+			cleaned[lk] = v
+			seenLower[lk] = struct{}{}
+		}
+	}
+	for k, v := range raw {
+		lk := strings.ToLower(k)
+		if _, isSetting := canonicalLower[lk]; !isSetting {
+			cleaned[k] = v
+			continue
+		}
+		if _, have := seenLower[lk]; have {
+			continue
+		}
+		cleaned[lk] = v
+		seenLower[lk] = struct{}{}
+	}
+	if len(cleaned) != len(raw) {
+		return cleaned, true
+	}
+	for k := range raw {
+		if ck, ok := cleaned[k]; !ok || ck != raw[k] {
+			return cleaned, true
+		}
+		lk := strings.ToLower(k)
+		if _, isSetting := canonicalLower[lk]; isSetting && k != lk {
+			return cleaned, true
+		}
+	}
+	return cleaned, false
+}
+
+// misCasedPluginSettingKeys lists persisted keys that match a setting under
+// case-insensitive compare but are not already lowercase.
+func misCasedPluginSettingKeys(raw, canonicalLower map[string]any) []string {
+	if len(raw) == 0 || len(canonicalLower) == 0 {
+		return nil
+	}
+	var out []string
+	for k := range raw {
+		lk := strings.ToLower(k)
+		if _, ok := canonicalLower[lk]; ok && k != lk {
+			out = append(out, k)
+		}
+	}
+	sort.Strings(out)
+	return out
+}
+
+// normalizePluginSettingKeyCase rewrites persisted plugin settings to
+// lowercase keys. SavePluginConfig re-enters OnConfigurationChange; the
+// second pass finds nothing to change and returns immediately.
+func (p *Plugin) normalizePluginSettingKeyCase() {
+	raw := p.API.GetPluginConfig()
+	if len(raw) == 0 {
+		return
+	}
+	canonical, err := configurationToMap(&configuration{})
+	if err != nil {
+		p.API.LogWarn("channel-requests: could not build canonical settings map", "error", err.Error())
+		return
+	}
+	cleaned, changed := normalizePluginSettingsMap(raw, canonical)
+	if !changed {
+		return
+	}
+	moved := misCasedPluginSettingKeys(raw, canonical)
+	if appErr := p.API.SavePluginConfig(cleaned); appErr != nil {
+		p.API.LogWarn("channel-requests: failed to normalize plugin setting key case",
+			"keys", strings.Join(moved, ","), "error", appErr.Error())
+		return
+	}
+	p.API.LogInfo("channel-requests: normalized plugin setting keys to lowercase",
+		"keys", strings.Join(moved, ","))
 }
 
 // parsePrefixList parses the admin's multi-line prefix-list setting.
