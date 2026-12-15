@@ -22,6 +22,7 @@ const (
 	pendingKindTeamMember = requestTypeTeamMember
 	pendingKindTeamGuest  = requestTypeTeamGuest
 	pendingKindBot        = requestTypeBot
+	pendingKindBotManage  = requestTypeBotManage
 	pendingKindWebhook    = requestTypeWebhook
 	// pendingKindAuditExport is a request for a copy of the audit history.
 	pendingKindAuditExport = requestTypeAuditExport
@@ -114,6 +115,13 @@ var pendingKinds = map[string]pendingKindInfo{
 		newRecord: func() storedRequest { return &botRequest{} },
 		duplicate: func(key string) error {
 			return errors.Errorf("you already have a pending request for bot @%s", key)
+		},
+	},
+	pendingKindBotManage: {
+		kvPrefix:  kvBotManageRequestPrefix,
+		newRecord: func() storedRequest { return &botManageRequest{} },
+		duplicate: func(string) error {
+			return errors.New("there's already a pending update ticket for this bot")
 		},
 	},
 	pendingKindWebhook: {

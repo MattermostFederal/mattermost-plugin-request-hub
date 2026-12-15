@@ -527,6 +527,8 @@ func kindLabel(kind string) string {
 		return "guest invite"
 	case pendingKindBot:
 		return "bot account"
+	case pendingKindBotManage:
+		return "bot update"
 	case pendingKindWebhook:
 		return "webhook"
 	case pendingKindBotTransfer:

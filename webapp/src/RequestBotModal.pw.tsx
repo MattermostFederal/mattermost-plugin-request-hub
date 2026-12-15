@@ -66,6 +66,39 @@ async function fillRequired(page: import('@playwright/test').Page, username = 'h
     await pickBackupOwner(page);
 }
 
+const ONE_BOT = [{bot_user_id: 'bot1', username: 'helper', display_name: 'Helper', has_token: true}];
+const TWO_BOTS = [...ONE_BOT, {bot_user_id: 'bot2', username: 'relay', display_name: 'Relay', has_token: false}];
+const MEMBERSHIP = [
+    {id: 'chan1', name: 'town-square', display_name: 'Town Square', type: 'O', team_id: 'team1'},
+    {id: 'chan2', name: 'ops', display_name: 'Ops', type: 'P', team_id: 'team1'},
+];
+
+async function stubOwnedBots(page: import('@playwright/test').Page, bots: unknown[] = ONE_BOT) {
+    await page.route(`${API}/owned_bots`, (route) => route.fulfill({contentType: 'application/json', body: JSON.stringify(bots)}));
+}
+
+async function stubMembership(page: import('@playwright/test').Page, channels: unknown[] = MEMBERSHIP) {
+    await page.route(
+        (url) => url.pathname.endsWith('/api/v1/bot_membership_channels'),
+        (route) => route.fulfill({contentType: 'application/json', body: JSON.stringify(channels)}),
+    );
+}
+
+// captureManageSubmit stubs the manage endpoint and returns a holder whose
+// .body is set to the posted JSON once a request lands.
+async function captureManageSubmit(page: import('@playwright/test').Page, response: unknown = {message: 'Update sent.'}) {
+    const holder: {body?: Record<string, unknown>} = {};
+    await page.route(`${API}/submit_bot_manage_request`, async (route) => {
+        holder.body = route.request().postDataJSON();
+        await route.fulfill({contentType: 'application/json', body: JSON.stringify(response)});
+    });
+    return holder;
+}
+
+async function enterManageMode(page: import('@playwright/test').Page) {
+    await page.getByLabel('Update a bot I own', {exact: true}).check();
+}
+
 test.describe('RequestBotModal', () => {
     test.beforeEach(async ({page}) => {
         await stubBotForm(page);
@@ -418,6 +451,101 @@ test.describe('RequestBotModal', () => {
             await page.getByRole('button', {name: 'Submit request'}).click();
             await expect(page.getByText('Sent for approval.')).toBeVisible();
             expect(sent).not.toHaveProperty('questionnaire_id');
+        });
+    });
+
+    test.describe('manage mode', () => {
+        test('switches to the manage title and a single owned bot is preselected', async ({mount, page}) => {
+            await stubOwnedBots(page);
+            await stubMembership(page);
+            await mount(<StoreHarness pluginState={open}><RequestBotModal/></StoreHarness>);
+            await enterManageMode(page);
+            await expect(page.getByText('Update a bot you own')).toBeVisible();
+            await expect(page.getByLabel('Bot', {exact: true})).toHaveValue('bot1');
+        });
+
+        test('requires at least one change', async ({mount, page}) => {
+            await stubOwnedBots(page);
+            await stubMembership(page);
+            await mount(<StoreHarness pluginState={open}><RequestBotModal/></StoreHarness>);
+            await enterManageMode(page);
+            await expect(page.getByLabel('Bot', {exact: true})).toHaveValue('bot1');
+            await page.getByRole('button', {name: 'Submit request'}).click();
+            await expect(page.getByRole('alert')).toHaveText('Pick at least one change to request.');
+        });
+
+        test('issues a token for the owned bot', async ({mount, page}) => {
+            await stubOwnedBots(page);
+            await stubMembership(page);
+            const sent = await captureManageSubmit(page);
+            await mount(<StoreHarness pluginState={open}><RequestBotModal/></StoreHarness>);
+            await enterManageMode(page);
+            await expect(page.getByLabel('Bot', {exact: true})).toHaveValue('bot1');
+            await page.getByLabel('Issue / rotate access token', {exact: true}).check();
+            await page.getByRole('button', {name: 'Submit request'}).click();
+            await expect(page.getByText('Update sent.')).toBeVisible();
+            expect(sent.body).toMatchObject({bot_user_id: 'bot1', issue_token: true});
+        });
+
+        test('disabling a bot hides the other actions and sends only disable_bot', async ({mount, page}) => {
+            await stubOwnedBots(page);
+            await stubMembership(page);
+            const sent = await captureManageSubmit(page);
+            await mount(<StoreHarness pluginState={open}><RequestBotModal/></StoreHarness>);
+            await enterManageMode(page);
+            await expect(page.getByLabel('Bot', {exact: true})).toHaveValue('bot1');
+            await page.getByLabel('Disable this bot', {exact: true}).check();
+            await expect(page.getByLabel('Issue / rotate access token', {exact: true})).toBeHidden();
+            await page.getByRole('button', {name: 'Submit request'}).click();
+            await expect(page.getByText('Update sent.')).toBeVisible();
+            expect(sent.body).toMatchObject({bot_user_id: 'bot1', disable_bot: true});
+            expect(sent.body).not.toHaveProperty('issue_token');
+        });
+
+        test('picks a bot, adds a webhook on a current channel, and removes another', async ({mount, page}) => {
+            await stubOwnedBots(page, TWO_BOTS);
+            await stubMembership(page);
+            const sent = await captureManageSubmit(page, {});
+            await mount(<StoreHarness pluginState={open}><RequestBotModal/></StoreHarness>);
+            await enterManageMode(page);
+            await page.getByLabel('Bot', {exact: true}).selectOption('bot1');
+            await page.getByRole('button', {name: 'Add incoming webhook'}).click();
+            await expect(page.locator('#wh-name-0')).toHaveValue('helper incoming');
+            await expect(page.locator('#wh-ch-0')).toHaveValue('chan1');
+            await selectChipOption(page, 'Remove from channels', 'chan2');
+            await expect(page.getByRole('button', {name: 'Remove ~ops'})).toBeVisible();
+            await page.getByRole('button', {name: 'Submit request'}).click();
+            await expect(page.getByText('Your bot update request has been submitted for approval.')).toBeVisible();
+            expect(sent.body).toMatchObject({
+                bot_user_id: 'bot1',
+                webhooks: [{type: 'incoming', channel_id: 'chan1', display_name: 'helper incoming'}],
+                remove_channel_ids: ['chan2'],
+            });
+        });
+
+        test('adds a team and channel, then sets that channel as the new home', async ({mount, page}) => {
+            await stubOwnedBots(page);
+            await stubMembership(page, []);
+            const sent = await captureManageSubmit(page);
+            await mount(<StoreHarness pluginState={open}><RequestBotModal/></StoreHarness>);
+            await enterManageMode(page);
+            await expect(page.getByLabel('Bot', {exact: true})).toHaveValue('bot1');
+            await selectChipOption(page, 'Add to teams', 'team2');
+            await expect(page.getByRole('button', {name: 'Remove Crimson'})).toBeVisible();
+            await expect(page.getByLabel('Add to channels')).toBeEnabled();
+            await selectChipOption(page, 'Add to channels', 'chan9');
+            await expect(page.getByRole('button', {name: 'Remove ~alerts'})).toBeVisible();
+            await page.getByLabel('Change home channel', {exact: true}).check();
+            await page.getByLabel('New home channel').selectOption('chan9');
+            await page.getByRole('button', {name: 'Submit request'}).click();
+            await expect(page.getByText('Update sent.')).toBeVisible();
+            expect(sent.body).toMatchObject({
+                bot_user_id: 'bot1',
+                join_team_ids: ['team2'],
+                join_channel_ids: ['chan9'],
+                home_team_id: 'team2',
+                home_channel_id: 'chan9',
+            });
         });
     });
 });

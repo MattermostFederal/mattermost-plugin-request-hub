@@ -69,7 +69,7 @@ test.describe('plugin entry point', () => {
             'Request Guest Invite',
             'Request Incoming Webhook',
             'Request Outgoing Webhook',
-            'Request a Bot',
+            'Bot requests',
         ]);
         expect(r.adminSettings).toEqual([
             'TwoStepApproverMode',
@@ -102,7 +102,7 @@ test.describe('plugin entry point', () => {
         expect(menu(r, 'Request Guest Invite')?.dispatch).toEqual({type: action('open_team_guest_request_modal')});
         expect(menu(r, 'Request Incoming Webhook')?.dispatch).toEqual({type: action('open_incoming_webhook_modal')});
         expect(menu(r, 'Request Outgoing Webhook')?.dispatch).toEqual({type: action('open_outgoing_webhook_modal')});
-        expect(menu(r, 'Request a Bot')?.dispatch).toEqual({type: action('open_bot_request_modal')});
+        expect(menu(r, 'Bot requests')?.dispatch).toEqual({type: action('open_bot_request_modal')});
     });
 
     test('channel-scoped menu items show only in public and private channels', async ({mount, page}) => {
@@ -113,7 +113,7 @@ test.describe('plugin entry point', () => {
         }
         expect(menu(r, 'Request Outgoing Webhook')?.shouldRender).toEqual({O: true, P: false, D: false, G: false, unknown: false});
         expect(menu(r, 'Request a Channel')?.shouldRender).toBeUndefined();
-        expect(menu(r, 'Request a Bot')?.shouldRender).toBeUndefined();
+        expect(menu(r, 'Bot requests')?.shouldRender).toBeUndefined();
     });
 
     test('Request Team Admin shows for a user who is not a Team Admin', async ({mount, page}) => {

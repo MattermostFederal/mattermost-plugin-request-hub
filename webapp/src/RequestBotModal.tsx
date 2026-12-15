@@ -1,6 +1,7 @@
 import React, {useEffect, useRef, useState} from 'react';
 import {useDispatch, useSelector} from 'react-redux';
 
+import {ChipMultiSelect} from './ChipMultiSelect';
 import {
     botQuestionnaireURL,
     fetchBotForm,
@@ -11,11 +12,14 @@ import {
 } from './client';
 import type {BotForm, BotHomeChannel, BotHomeTeam, BotRequestPayload, BotWebhookSpec} from './client';
 import {useDialogFocusTrap} from './dialogA11y';
+import {ManageBotPanel} from './ManageBotPanel';
 import {MemberPicker} from './MemberPicker';
 import {
     closeBotRequestModal,
     isBotRequestModalOpen,
 } from './store';
+import {channelLabel, validateWebhookDrafts, WebhookBuilder} from './WebhookBuilder';
+import type {WebhookDraft} from './WebhookBuilder';
 
 /** Server cap is 512 KiB decoded; keep the data URL under that after resize. */
 const MAX_BOT_PROFILE_BYTES = 512 * 1024;
@@ -27,16 +31,6 @@ const MAX_BOT_PROFILE_FILE_BYTES = 20 * 1024 * 1024;
 /** Matches server maxBotJoinTeams / maxBotJoinChannels (extras beyond home). */
 const MAX_BOT_JOIN_TEAMS = 20;
 const MAX_BOT_JOIN_CHANNELS = 20;
-
-/** Matches server maxBotWebhooksPerTicket. */
-const MAX_BOT_WEBHOOKS = 5;
-
-type WebhookDraft = {
-    type: 'incoming' | 'outgoing';
-    channelId: string;
-    displayName: string;
-    callbackURL: string;
-};
 
 const overlayStyle: React.CSSProperties = {
     position: 'fixed',
@@ -121,150 +115,9 @@ const readOnlyFieldStyle: React.CSSProperties = {
     borderRadius: 4,
     opacity: 0.7,
 };
-const subFieldStyle: React.CSSProperties = {marginTop: 12};
-
-const channelLabel = (ch: BotHomeChannel, teamName?: string) => {
-    const kind = ch.type === 'P' ? 'private' : 'public';
-    const base = `${ch.display_name || ch.name} (~${ch.name}, ${kind})`;
-    return teamName ? `${base} · ${teamName}` : base;
-};
-
-type ChipOption = {id: string; label: string; menuLabel?: string};
-
-type ChipMultiSelectProps = {
-    id: string;
-    label: string;
-    options: ChipOption[];
-    selectedIds: string[];
-    onChange: (ids: string[]) => void;
-    disabled?: boolean;
-    loading?: boolean;
-    placeholder?: string;
-    help?: string;
-};
-
-const chipWrapStyle: React.CSSProperties = {
-    display: 'flex',
-    flexWrap: 'wrap',
-    gap: 4,
-};
-
-const chipStyle: React.CSSProperties = {
-    display: 'inline-flex',
-    alignItems: 'center',
-    gap: 4,
-    padding: '2px 8px',
-    borderRadius: 12,
-    background: 'rgba(28, 88, 217, 0.12)',
-    fontSize: 13,
-};
-
-// A change this soon after a navigation key came from that key, not a pick.
-const SELECT_NAV_KEY_MS = 300;
-
 // questionnaireOutdatedMsg is shown when the form changed after the
 // questionnaire was attached: the attached copy no longer matches it.
 const questionnaireOutdatedMsg = 'You changed the form after attaching the questionnaire. Download it again, fill it in and attach the new copy.';
-
-// Space is left out: it opens the list, and a click in the open list is a
-// real pick.
-const isSelectNavKey = (key: string) => (key.length === 1 && key !== ' ') || ['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Home', 'End', 'PageUp', 'PageDown'].includes(key);
-
-const ChipMultiSelect = ({
-    id,
-    label,
-    options,
-    selectedIds,
-    onChange,
-    disabled,
-    loading,
-    placeholder,
-    help,
-}: ChipMultiSelectProps) => {
-    const selectRef = useRef<HTMLSelectElement>(null);
-    const navKeyAt = useRef(0);
-    const byId = new Map(options.map((o) => [o.id, o]));
-    const available = options.filter((o) => !selectedIds.includes(o.id));
-    return (
-        <div style={fieldStyle}>
-            <label htmlFor={id}>{label}</label>
-            <div
-                style={{
-                    ...chipWrapStyle,
-                    padding: selectedIds.length ? '6px 6px 2px' : 0,
-                    marginBottom: selectedIds.length ? 6 : 0,
-                }}
-            >
-                {selectedIds.map((sid) => {
-                    const opt = byId.get(sid);
-                    const chipLabel = opt?.label || sid;
-                    return (
-                        <span
-                            key={sid}
-                            style={chipStyle}
-                        >
-                            {chipLabel}
-                            <button
-                                type='button'
-                                aria-label={`Remove ${chipLabel}`}
-                                style={{
-                                    border: 'none',
-                                    background: 'transparent',
-                                    cursor: disabled ? 'not-allowed' : 'pointer',
-                                    padding: 0,
-                                    fontSize: 14,
-                                    lineHeight: 1,
-                                }}
-                                disabled={disabled}
-                                onClick={() => {
-                                    onChange(selectedIds.filter((x) => x !== sid));
-
-                                    // Keep focus in the picker after removing a chip.
-                                    window.setTimeout(() => selectRef.current?.focus(), 0);
-                                }}
-                            >
-                                {'×'}
-                            </button>
-                        </span>
-                    );
-                })}
-            </div>
-            <select
-                ref={selectRef}
-                id={id}
-                className='form-control'
-                value=''
-                disabled={disabled || loading || available.length === 0}
-                onKeyDown={(e) => {
-                    // Windows browsers change a closed <select> on arrow keys
-                    // and type-ahead. Remember when such a key was pressed so
-                    // the change it causes is not taken as a pick. Enter (or a
-                    // click) in an open list is a real pick.
-                    navKeyAt.current = isSelectNavKey(e.key) ? Date.now() : 0;
-                }}
-                onChange={(e) => {
-                    const next = e.target.value;
-                    e.target.value = '';
-                    const fromNavKey = Date.now() - navKeyAt.current < SELECT_NAV_KEY_MS;
-                    navKeyAt.current = 0;
-                    if (!next || fromNavKey) {
-                        return;
-                    }
-                    onChange(selectedIds.includes(next) ? selectedIds : [...selectedIds, next]);
-                }}
-            >
-                <option value=''>{loading ? 'Loading…' : (placeholder || 'Add…')}</option>
-                {available.map((o) => (
-                    <option
-                        key={o.id}
-                        value={o.id}
-                    >{o.menuLabel || o.label}</option>
-                ))}
-            </select>
-            {help ? <small style={{opacity: 0.6}}>{help}</small> : null}
-        </div>
-    );
-};
 
 /** Read a PNG/JPEG file, downscale if needed, and return a data URL under the size cap. */
 export const readBotProfileImage = (file: File): Promise<string> => {
@@ -364,6 +217,10 @@ const submitButtonLabel = (submitting: boolean, profileBusy: boolean, loadingCha
 export const RequestBotModal = () => {
     const dispatch = useDispatch();
     const isOpen = useSelector(isBotRequestModalOpen);
+
+    // Mode toggle: request a new bot (default), or update a bot the caller owns.
+    const [mode, setMode] = useState<'create' | 'manage'>('create');
+
     const [username, setUsername] = useState('');
     const [displayName, setDisplayName] = useState('');
     const [purpose, setPurpose] = useState('');
@@ -439,6 +296,7 @@ export const RequestBotModal = () => {
         setError('');
         setSuccess('');
         setSubmitting(false);
+        setMode('create');
     };
 
     const attachQuestionnaire = async (file: File | undefined) => {
@@ -490,7 +348,7 @@ export const RequestBotModal = () => {
     }, termsVisible);
 
     useEffect(() => {
-        if (!isOpen) {
+        if (!isOpen || mode !== 'create') {
             return undefined;
         }
         let live = true;
@@ -503,10 +361,10 @@ export const RequestBotModal = () => {
         return () => {
             live = false;
         };
-    }, [isOpen]);
+    }, [isOpen, mode]);
 
     useEffect(() => {
-        if (!isOpen) {
+        if (!isOpen || mode !== 'create') {
             return undefined;
         }
         let cancelled = false;
@@ -534,10 +392,10 @@ export const RequestBotModal = () => {
         return () => {
             cancelled = true;
         };
-    }, [isOpen]);
+    }, [isOpen, mode]);
 
     useEffect(() => {
-        if (!isOpen || teamIds.length === 0) {
+        if (!isOpen || mode !== 'create' || teamIds.length === 0) {
             setChannels([]);
             setChannelIds([]);
 
@@ -588,7 +446,7 @@ export const RequestBotModal = () => {
         return () => {
             cancelled = true;
         };
-    }, [isOpen, teamIds.join(',')]);
+    }, [isOpen, mode, teamIds.join(',')]);
 
     if (!isOpen) {
         return null;
@@ -597,6 +455,9 @@ export const RequestBotModal = () => {
     const membershipChannels = channelIds.
         map((id) => channels.find((c) => c.id === id)).
         filter((c): c is BotHomeChannel => Boolean(c));
+
+    const primaryChannel = channels.find((c) => c.id === channelIds[0]);
+    const primaryChannelLabel = primaryChannel ? channelLabel(primaryChannel) : (channelIds[0] || 'Pick a channel above');
 
     // The home channel is the first channel chip; the home team is its team.
     const homeChannelId = channelIds[0] || '';
@@ -618,28 +479,6 @@ export const RequestBotModal = () => {
     const questionnaireKey = JSON.stringify(questionnaireValues);
     const questionnaireOutdated = Boolean(questionnaireId) && questionnaireAttachedFor !== questionnaireKey;
     const questionnaireReady = Boolean(username.trim() && purpose.trim() && homeTeamId && homeChannelId && backupOwner.trim());
-
-    const addWebhookRow = (type: 'incoming' | 'outgoing') => {
-        if (webhooks.length >= MAX_BOT_WEBHOOKS) {
-            return;
-        }
-        const defaultChannel = membershipChannels.find((c) => type === 'incoming' || c.type === 'O') || membershipChannels[0];
-        const suffix = type === 'incoming' ? ' incoming' : ' outgoing';
-        setWebhooks((rows) => [...rows, {
-            type,
-            channelId: defaultChannel?.id || '',
-            displayName: username.trim() ? username.trim() + suffix : '',
-            callbackURL: '',
-        }]);
-    };
-
-    const updateWebhookRow = (index: number, patch: Partial<WebhookDraft>) => {
-        setWebhooks((rows) => rows.map((row, i) => (i === index ? {...row, ...patch} : row)));
-    };
-
-    const removeWebhookRow = (index: number) => {
-        setWebhooks((rows) => rows.filter((_, i) => i !== index));
-    };
 
     const validateForm = (): string | null => {
         const u = username.trim().toLowerCase();
@@ -687,30 +526,9 @@ export const RequestBotModal = () => {
                 return questionnaireOutdatedMsg;
             }
         }
-        if (webhooks.length > MAX_BOT_WEBHOOKS) {
-            return `At most ${MAX_BOT_WEBHOOKS} webhooks can be requested with one bot.`;
-        }
-        for (let i = 0; i < webhooks.length; i++) {
-            const row = webhooks[i];
-            const n = i + 1;
-            if (!row.channelId) {
-                return `Webhook ${n}: pick a channel the bot will join.`;
-            }
-            if (!channelIds.includes(row.channelId)) {
-                return `Webhook ${n}: channel must be one of the bot's teams/channels above.`;
-            }
-            const ch = channels.find((c) => c.id === row.channelId);
-            if (row.type === 'outgoing' && ch && ch.type !== 'O') {
-                return `Webhook ${n}: outgoing webhooks can only use public channels.`;
-            }
-            if (row.type === 'outgoing') {
-                if (!row.callbackURL.trim()) {
-                    return `Webhook ${n}: a callback URL is required for outgoing webhooks.`;
-                }
-                if (!row.callbackURL.trim().startsWith('http://') && !row.callbackURL.trim().startsWith('https://')) {
-                    return `Webhook ${n}: callback URL must start with http:// or https://.`;
-                }
-            }
+        const webhookError = validateWebhookDrafts(webhooks, membershipChannels);
+        if (webhookError) {
+            return webhookError;
         }
         return null;
     };
@@ -806,12 +624,40 @@ export const RequestBotModal = () => {
                 <h3
                     id='rb-title'
                     style={{marginTop: 0}}
-                >{'Request a Bot Account'}</h3>
-                <p style={{opacity: 0.72}}>
-                    {'Bot account requests need a security approval and a system approval from two different people. The bot is always a regular Mattermost user (never Team Admin or System Admin). On approval it is joined to the home team and channel you pick.'}
-                </p>
+                >{mode === 'manage' ? 'Update a bot you own' : 'Request a Bot Account'}</h3>
+                {mode === 'create' ? (
+                    <p style={{opacity: 0.72}}>
+                        {'Bot account requests need a security approval and a system approval from two different people. The bot is always a regular Mattermost user (never Team Admin or System Admin). On approval it is joined to the home team and channel you pick.'}
+                    </p>
+                ) : null}
 
-                {success ? (
+                <div style={{display: 'flex', gap: 16, flexWrap: 'wrap', marginBottom: 16}}>
+                    <label style={{display: 'inline-flex', alignItems: 'center', gap: 6, fontWeight: 600, cursor: 'pointer'}}>
+                        <input
+                            type='radio'
+                            name='bot-request-mode'
+                            checked={mode === 'create'}
+                            disabled={submitting}
+                            onChange={() => setMode('create')}
+                        />
+                        {'Request a new bot'}
+                    </label>
+                    <label style={{display: 'inline-flex', alignItems: 'center', gap: 6, fontWeight: 600, cursor: 'pointer'}}>
+                        <input
+                            type='radio'
+                            name='bot-request-mode'
+                            checked={mode === 'manage'}
+                            disabled={submitting}
+                            onChange={() => setMode('manage')}
+                        />
+                        {'Update a bot I own'}
+                    </label>
+                </div>
+
+                {mode === 'manage' && (
+                    <ManageBotPanel onClose={close}/>
+                )}
+                {mode === 'create' && success && (
                     <div>
                         <div
                             className='alert alert-success'
@@ -824,7 +670,8 @@ export const RequestBotModal = () => {
                             >{'Close'}</button>
                         </div>
                     </div>
-                ) : (
+                )}
+                {mode === 'create' && !success && (
                     <div>
                         <div style={fieldStyle}>
                             <label htmlFor='bot-username'>{'Bot username'}</label>
@@ -1046,115 +893,14 @@ export const RequestBotModal = () => {
                             )}
                         </div>
 
-                        <div style={sectionStyle}>
-                            <div style={{fontWeight: 600, marginBottom: 6}}>{'Webhooks (optional)'}</div>
-                            <small style={{display: 'block', opacity: 0.6, marginBottom: 10}}>
-                                {`Add up to ${MAX_BOT_WEBHOOKS} incoming and/or outgoing webhooks. Each channel must be one the bot will join (selected above). Outgoing hooks need a public channel and callback URL.`}
-                            </small>
-                            {webhooks.map((row, index) => {
-                                const channelOptions = membershipChannels.filter((c) => row.type === 'incoming' || c.type === 'O');
-                                return (
-                                    <div
-                                        key={`wh-${index}`}
-                                        style={{
-                                            marginBottom: 12,
-                                            padding: 12,
-                                            border: '1px solid var(--center-channel-color-16, rgba(61,60,64,0.16))',
-                                            borderRadius: 8,
-                                        }}
-                                    >
-                                        <div style={{display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8}}>
-                                            <strong>{`Webhook ${index + 1}`}</strong>
-                                            <button
-                                                type='button'
-                                                className='btn btn-tertiary btn-sm'
-                                                onClick={() => removeWebhookRow(index)}
-                                                disabled={submitting}
-                                            >{'Remove'}</button>
-                                        </div>
-                                        <div style={subFieldStyle}>
-                                            <label htmlFor={`wh-type-${index}`}>{'Type'}</label>
-                                            <select
-                                                id={`wh-type-${index}`}
-                                                className='form-control'
-                                                value={row.type}
-                                                disabled={submitting}
-                                                onChange={(e) => {
-                                                    const type = e.target.value === 'outgoing' ? 'outgoing' : 'incoming';
-                                                    const nextChannel = membershipChannels.find((c) => type === 'incoming' || c.type === 'O');
-                                                    updateWebhookRow(index, {
-                                                        type,
-                                                        channelId: nextChannel?.id || '',
-                                                        callbackURL: type === 'outgoing' ? row.callbackURL : '',
-                                                    });
-                                                }}
-                                            >
-                                                <option value='incoming'>{'Incoming'}</option>
-                                                <option value='outgoing'>{'Outgoing'}</option>
-                                            </select>
-                                        </div>
-                                        <div style={subFieldStyle}>
-                                            <label htmlFor={`wh-name-${index}`}>{'Display name'}</label>
-                                            <input
-                                                id={`wh-name-${index}`}
-                                                className='form-control'
-                                                value={row.displayName}
-                                                maxLength={64}
-                                                disabled={submitting}
-                                                placeholder={username.trim() ? `${username.trim()} ${row.type}` : `my-bot ${row.type}`}
-                                                onChange={(e) => updateWebhookRow(index, {displayName: e.target.value})}
-                                            />
-                                        </div>
-                                        <div style={subFieldStyle}>
-                                            <label htmlFor={`wh-ch-${index}`}>{row.type === 'outgoing' ? 'Source channel' : 'Target channel'}</label>
-                                            <select
-                                                id={`wh-ch-${index}`}
-                                                className='form-control'
-                                                value={row.channelId}
-                                                disabled={submitting || channelOptions.length === 0}
-                                                onChange={(e) => updateWebhookRow(index, {channelId: e.target.value})}
-                                            >
-                                                {channelOptions.length === 0 ? (
-                                                    <option value=''>{'Pick channels above first'}</option>
-                                                ) : channelOptions.map((c) => (
-                                                    <option
-                                                        key={c.id}
-                                                        value={c.id}
-                                                    >{channelLabel(c)}</option>
-                                                ))}
-                                            </select>
-                                        </div>
-                                        {row.type === 'outgoing' ? (
-                                            <div style={subFieldStyle}>
-                                                <label htmlFor={`wh-cb-${index}`}>{'Callback URL'}</label>
-                                                <input
-                                                    id={`wh-cb-${index}`}
-                                                    className='form-control'
-                                                    value={row.callbackURL}
-                                                    disabled={submitting}
-                                                    placeholder='https://your-service.example.com/webhook'
-                                                    onChange={(e) => updateWebhookRow(index, {callbackURL: e.target.value})}
-                                                />
-                                            </div>
-                                        ) : null}
-                                    </div>
-                                );
-                            })}
-                            <div style={{display: 'flex', gap: 8, flexWrap: 'wrap'}}>
-                                <button
-                                    type='button'
-                                    className='btn btn-tertiary btn-sm'
-                                    disabled={submitting || webhooks.length >= MAX_BOT_WEBHOOKS}
-                                    onClick={() => addWebhookRow('incoming')}
-                                >{'Add incoming webhook'}</button>
-                                <button
-                                    type='button'
-                                    className='btn btn-tertiary btn-sm'
-                                    disabled={submitting || webhooks.length >= MAX_BOT_WEBHOOKS}
-                                    onClick={() => addWebhookRow('outgoing')}
-                                >{'Add outgoing webhook'}</button>
-                            </div>
-                        </div>
+                        <WebhookBuilder
+                            webhooks={webhooks}
+                            onChange={setWebhooks}
+                            channelOptions={membershipChannels}
+                            disabled={submitting}
+                            usernameForPlaceholder={username}
+                            wrapperStyle={sectionStyle}
+                        />
 
                         {botForm !== botFormLoading && botForm?.questionnaire.enabled ? (
                             <div style={sectionStyle}>

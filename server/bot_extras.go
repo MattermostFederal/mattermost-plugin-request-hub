@@ -147,8 +147,7 @@ func (p *Plugin) createOutgoingWebhookFromSpec(authToken, botUserID, username st
 }
 
 // provisionBotWebhooks creates hooks in order. On the first failure it stops
-// (keeps earlier successes). P1 finishes the ticket with issues rather than
-// leaving a pending remainder for retry.
+// (keeps earlier successes). The caller parks a pending remainder for retry.
 func (p *Plugin) provisionBotWebhooks(
 	authToken, botUserID string,
 	req *botRequest,

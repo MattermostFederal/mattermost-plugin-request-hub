@@ -472,6 +472,11 @@ func TestHandleBotAction_ExtrasFailuresAreReported(t *testing.T) {
 	stubLogs(api)
 	p := newTestPlugin(api)
 	stubSiteURL(api, ts.URL)
+	api.On("GetUser", mock.AnythingOfType("string")).Return(
+		func(id string) (*model.User, *model.AppError) {
+			return &model.User{Id: id, Username: id, Roles: "system_user system_admin"}, nil
+		},
+	).Maybe()
 	finalBot(t, api, finalBotApproval(botRequest{
 		RequestToken: true, IncomingWebhookChannelID: "ch1",
 		OutgoingWebhookChannelID: "ch2", OutgoingWebhookCallbackURL: "https://hooks.example.com/out",
@@ -486,12 +491,15 @@ func TestHandleBotAction_ExtrasFailuresAreReported(t *testing.T) {
 	api.On("GetChannelMember", "ch2", "u_req").Return(&model.ChannelMember{}, nil).Maybe()
 	api.On("GetTeamMember", "team1", "new-bot-id").Return(&model.TeamMember{}, nil)
 	api.On("AddChannelMember", "ch1", "new-bot-id").Return(&model.ChannelMember{}, nil)
+	api.On("KVSet", mock.MatchedBy(func(k string) bool { return strings.HasPrefix(k, kvBotRequestPrefix) }), mock.Anything).Return(nil)
+	api.On("GetPost", mock.Anything).Return(nil, testAppErr("no post")).Maybe()
+	api.On("UpdatePost", mock.Anything).Return(&model.Post{Id: "post1"}, nil).Maybe()
 	replies := extrasReply(api)
 
 	resp := runAsAdmin(t, p, botActionHandler, true)
 
 	require.NotNil(t, resp.Update)
-	require.Contains(t, resp.Update.Message, "Bot **@svcbot** created")
+	require.Contains(t, resp.Update.Message, "previous approval attempt failed")
 	all := strings.Join(*replies, "\n")
 	require.Contains(t, all, "token generation failed")
 	require.Contains(t, all, "created 0 of 2 webhooks; stopped: webhook 1")
