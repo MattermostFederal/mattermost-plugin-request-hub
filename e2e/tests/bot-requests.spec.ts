@@ -306,7 +306,7 @@ test.describe('submit', () => {
         {title: 'no backup owner', error: "Pick a backup owner: someone who can look after the bot when its owner can't.", body: async (_h, _r, u) => ({username: u, backup_owner: ' '})},
         {title: 'unknown backup owner', error: 'The backup owner must be picked from the list.', body: async (_h, _r, u) => ({username: u, backup_owner: 'nobody-by-this-name'})},
         {title: 'the requester as backup owner', error: 'The backup owner must be someone other than the bot owner.', body: async (_h, r, u) => ({username: u, backup_owner: r.username})},
-        {title: 'a bot as backup owner', error: 'The backup owner must be an active user.', body: async (_h, _r, u) => ({username: u, backup_owner: HUB_BOT})},
+        {title: 'a bot as backup owner', error: 'The backup owner must be picked from the list.', body: async (_h, _r, u) => ({username: u, backup_owner: HUB_BOT})},
         {
             title: 'home channel the requester is not in',
             error: "The bot's home channel must be a channel you're a member of.",
