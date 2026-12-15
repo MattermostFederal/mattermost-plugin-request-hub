@@ -9,7 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
-* **Require bot Terms acceptance** defaults to **off** (opt-in). Fresh installs and configs that never stored the setting no longer require Terms before a bot request. If you relied on the previous default-on behavior, turn **Require bot Terms acceptance** back on after upgrade. Installs that already saved `true` keep requiring Terms. Terms can now be a multi-section pack (built-in or custom); invalid custom JSON blocks new bot submissions until fixed instead of silently using the built-in pack.
+* **Require bot Terms acceptance** defaults to **off** (opt-in) for fresh installs. Upgrades that already had Request Hub settings but never persisted this toggle keep Terms **on** (one-shot migration). Explicitly saved `true`/`false` values are unchanged. Terms can now be a multi-section pack (built-in or custom); invalid custom JSON blocks new bot submissions until fixed instead of silently using the built-in pack. API/form bot submits must send `compliance_section_hashes` (section id → SHA-256) in addition to `compliance_text_hash`; pack-hash-only clients are refused.
 
 ## [0.7.1](https://github.com/MattermostFederal/mattermost-plugin-request-hub/compare/v0.7.0...v0.7.1) (2026-12-01)
 
