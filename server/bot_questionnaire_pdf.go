@@ -720,17 +720,16 @@ func (p *Plugin) questionnaireForSubmit(requesterID, id, username string) (*ques
 // Failures are logged: the answers are already on the request.
 //
 // submitBotRequest keeps a copy of the PDF under
-// kvQuestionnaireUnpostedPrefix+request ID before the cards go out. It is
-// removed once the PDF is in a thread and otherwise stays for good, so the
-// requester's file is never lost.
+// kvQuestionnaireUnpostedPrefix+request ID before the cards go out. The
+// submit removes it once the PDF is in a thread and the file ID is stored
+// on the request; otherwise it stays for good, so the requester's file is
+// never lost.
 func (p *Plugin) attachQuestionnaire(req *botRequest, pdf []byte) (fileID, postID string) {
 	var problems []string
 	defer func() {
 		keptKey := ""
 		if fileID == "" {
 			keptKey = kvQuestionnaireUnpostedPrefix + req.ID
-		} else {
-			p.dropQuestionnaireCopy(req.ID)
 		}
 		p.auditQuestionnaireAttached(req, fileID, postID, keptKey, problems)
 	}()

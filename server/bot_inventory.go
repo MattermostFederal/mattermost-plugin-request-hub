@@ -597,9 +597,9 @@ func inventoryAuthMethod(r inventoryRow) string {
 	return strings.ToUpper(s[:1]) + s[1:]
 }
 
-// inventoryQuestionnaire is q as the export shows it: a copy whose
-// integration endpoint answer is scrubbed like the endpoint column, so a
-// token in its query string doesn't leave in the JSON or the summaries.
+// inventoryQuestionnaire is q as the export shows it: a copy whose link
+// answers (questionnaireURLFields) are scrubbed like the endpoint column,
+// so a token in a query string doesn't leave in the JSON or the summaries.
 func inventoryQuestionnaire(q *questionnaireAnswers) *questionnaireAnswers {
 	if q == nil {
 		return nil
@@ -607,7 +607,7 @@ func inventoryQuestionnaire(q *questionnaireAnswers) *questionnaireAnswers {
 	out := *q
 	out.Answers = slices.Clone(q.Answers)
 	for i := range out.Answers {
-		if out.Answers[i].Field == qfIntegrationEndpoint {
+		if slices.Contains(questionnaireURLFields, out.Answers[i].Field) {
 			out.Answers[i].Value = inventoryEndpointCell(out.Answers[i].Value)
 		}
 	}

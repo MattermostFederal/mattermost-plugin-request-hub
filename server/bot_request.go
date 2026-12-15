@@ -362,6 +362,11 @@ func (p *Plugin) submitBotRequest(requesterID string, input botRequestInput) (su
 			Kind: requestTypeBot,
 		},
 	})
+	// Dropped only after the file ID is stored, so a final approval never
+	// sees the copy gone and the file ID still empty.
+	if questionnaire != nil && req.QuestionnaireFileID != "" {
+		p.dropQuestionnaireCopy(req.ID)
+	}
 
 	return "Your bot account request has been submitted for approval. It needs a security approval and a system approval. You'll be notified as each step completes.", nil
 }

@@ -857,11 +857,14 @@ func TestSubmitBotRequest_Questionnaire(t *testing.T) {
 			Run(func(args mock.Arguments) { a.reply = args.Get(0).(*model.Post) }).Return(&model.Post{Id: "reply-1"}, nil)
 		api.On("KVCompareAndDelete", kvQuestionnaireStagePrefix+"u_req", staged).Return(true, nil)
 		// A copy is kept before the card goes out, and removed once the
-		// PDF is in the thread.
+		// PDF is in the thread and its file ID is stored, so a final
+		// approval never sees neither.
 		isKept := mock.MatchedBy(func(k string) bool { return strings.HasPrefix(k, kvQuestionnaireUnpostedPrefix) })
 		api.On("KVSet", isKept, pdf).Return(nil).Once()
 		if !uploadFails {
-			api.On("KVDelete", isKept).Return(nil).Once()
+			api.On("KVDelete", isKept).Run(func(mock.Arguments) {
+				require.Equal(t, "file-1", a.final.QuestionnaireFileID, "the file ID is stored before the kept copy goes")
+			}).Return(nil).Once()
 		}
 		api.On("CreatePost", mock.MatchedBy(func(post *model.Post) bool { return post.ChannelId == "bots-ch" && post.RootId == "" })).
 			Run(func(args mock.Arguments) { a.card = args.Get(0).(*model.Post) }).Return(&model.Post{Id: "post-1"}, nil)
@@ -1248,7 +1251,6 @@ func TestAttachQuestionnaire_RecordsTheReplyWithThePDF(t *testing.T) {
 	api.On("UploadFile", pdf, "ch-b", mock.Anything).Return(&model.FileInfo{Id: "file-b"}, nil)
 	api.On("CreatePost", mock.MatchedBy(func(post *model.Post) bool { return post.RootId == "card-a" })).Return(&model.Post{Id: "reply-a"}, nil)
 	api.On("CreatePost", mock.MatchedBy(func(post *model.Post) bool { return post.RootId == "card-b" })).Return(&model.Post{Id: "reply-b"}, nil)
-	api.On("KVDelete", kvQuestionnaireUnpostedPrefix+"req1").Return(nil).Once()
 
 	fileID, postID := p.attachQuestionnaire(req, pdf)
 	require.Equal(t, "file-b", fileID)
@@ -1258,6 +1260,7 @@ func TestAttachQuestionnaire_RecordsTheReplyWithThePDF(t *testing.T) {
 	require.Equal(t, "file-b", (*events)[0].Detail["file_id"])
 	require.Equal(t, "reply-b", (*events)[0].Detail["post_id"])
 	require.Nil(t, (*events)[0].Detail["pdf_kv_key"], "a thread has the PDF, so the kept copy goes")
+	api.AssertNotCalled(t, "KVDelete", kvQuestionnaireUnpostedPrefix+"req1", "the submit drops the copy once the file ID is stored")
 }
 
 // A type stored as a separate object is followed, as a PDF reader would, and
