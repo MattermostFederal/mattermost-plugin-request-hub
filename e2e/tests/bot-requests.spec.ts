@@ -682,7 +682,9 @@ test.describe('system_admin mode', () => {
             const outgoing = (await admin.getOutgoingWebhooks('', hub.teamId, 0, 200)).find((h) => h.creator_id === botId);
             expect(outgoing).toMatchObject({channel_id: channelId, display_name: 'Out Hook', callback_urls: ['https://example.com/hook']});
             await hub.findDM(requester.username, `/hooks/${incoming!.id}`);
-            await hub.findDM(requester.username, '**Outgoing webhook** *Out Hook* is now active.');
+            // Outgoing line is "**Outgoing webhook** *Out Hook* → ~channel is now active."
+            await hub.findDM(requester.username, '**Outgoing webhook** *Out Hook*');
+            await hub.findDM(requester.username, 'is now active.');
         });
     });
 
