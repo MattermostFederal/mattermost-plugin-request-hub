@@ -977,7 +977,7 @@ func (p *Plugin) executeWebhookCreateCommand(args *model.CommandArgs, webhookTyp
 	}
 
 	return submitReply(p.submitWebhookRequest(args.UserId, webhookType, channelIDs[0],
-		strings.Join(positional[1:], " "), description, callbackURL))
+		strings.Join(positional[1:], " "), description, callbackURL, "", ""))
 }
 
 // resolveChannelRefs resolves `~name` (or bare name) references to public

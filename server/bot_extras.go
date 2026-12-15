@@ -82,6 +82,14 @@ func (p *Plugin) createIncomingWebhookFromSpec(authToken, botUserID, username st
 	if name == "" {
 		name = fmt.Sprintf("Incoming webhook for @%s", username)
 	}
+	desc := strings.TrimSpace(spec.Description)
+	if desc == "" {
+		desc = fmt.Sprintf("Incoming webhook for bot @%s", username)
+	}
+	postAs := strings.TrimSpace(spec.Username)
+	if postAs == "" {
+		postAs = username
+	}
 
 	channel, appErr := p.API.GetChannel(spec.ChannelID)
 	if appErr != nil {
@@ -94,7 +102,9 @@ func (p *Plugin) createIncomingWebhookFromSpec(authToken, botUserID, username st
 		UserId:        botUserID,
 		ChannelLocked: true,
 		DisplayName:   name,
-		Description:   fmt.Sprintf("Incoming webhook for bot @%s", username),
+		Description:   desc,
+		Username:      postAs,
+		IconURL:       p.botUserIconURL(botUserID),
 	})
 	if err != nil {
 		return "", fmt.Errorf("create incoming webhook: %w", err)
@@ -125,6 +135,14 @@ func (p *Plugin) createOutgoingWebhookFromSpec(authToken, botUserID, username st
 	if name == "" {
 		name = fmt.Sprintf("Outgoing webhook for @%s", username)
 	}
+	desc := strings.TrimSpace(spec.Description)
+	if desc == "" {
+		desc = fmt.Sprintf("Outgoing webhook for bot @%s", username)
+	}
+	postAs := strings.TrimSpace(spec.Username)
+	if postAs == "" {
+		postAs = username
+	}
 
 	channel, appErr := p.API.GetChannel(spec.ChannelID)
 	if appErr != nil {
@@ -136,7 +154,9 @@ func (p *Plugin) createOutgoingWebhookFromSpec(authToken, botUserID, username st
 		ChannelId:    spec.ChannelID,
 		CreatorId:    botUserID,
 		DisplayName:  name,
-		Description:  fmt.Sprintf("Outgoing webhook for bot @%s", username),
+		Description:  desc,
+		Username:     postAs,
+		IconURL:      p.botUserIconURL(botUserID),
 		CallbackURLs: []string{spec.CallbackURL},
 		ContentType:  "application/json",
 	})
@@ -144,6 +164,17 @@ func (p *Plugin) createOutgoingWebhookFromSpec(authToken, botUserID, username st
 		return "", fmt.Errorf("create outgoing webhook: %w", err)
 	}
 	return hook.Id, nil
+}
+
+// botUserIconURL is the Mattermost profile-image URL for a bot account. Used as
+// the webhook IconURL so bot-attached hooks inherit the bot's avatar.
+func (p *Plugin) botUserIconURL(botUserID string) string {
+	base := strings.TrimRight(p.siteURL(), "/")
+	botUserID = strings.TrimSpace(botUserID)
+	if base == "" || botUserID == "" {
+		return ""
+	}
+	return fmt.Sprintf("%s/api/v4/users/%s/image", base, botUserID)
 }
 
 // provisionBotWebhooks creates hooks in order. On the first failure it stops

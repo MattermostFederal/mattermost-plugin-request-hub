@@ -15,6 +15,8 @@ type botWebhookSpec struct {
 	Type        string `json:"type"` // webhookTypeIncoming | webhookTypeOutgoing
 	ChannelID   string `json:"channel_id"`
 	DisplayName string `json:"display_name,omitempty"`
+	Description string `json:"description,omitempty"`
+	Username    string `json:"username,omitempty"` // posts-as; defaults to the bot username on create
 	CallbackURL string `json:"callback_url,omitempty"` // outgoing only
 }
 
@@ -77,6 +79,14 @@ func cleanBotWebhookSpec(w botWebhookSpec, n int) (botWebhookSpec, error) {
 	if err := checkByteLen(fmt.Sprintf("Webhook %d name", n), name, maxWebhookNameBytes); err != nil {
 		return botWebhookSpec{}, err
 	}
+	desc := strings.TrimSpace(w.Description)
+	if err := checkByteLen(fmt.Sprintf("Webhook %d description", n), desc, maxWebhookDescriptionBytes); err != nil {
+		return botWebhookSpec{}, err
+	}
+	uname := strings.TrimSpace(w.Username)
+	if len(uname) > 64 {
+		return botWebhookSpec{}, errors.Errorf("Webhook %d: username must be 64 characters or fewer", n)
+	}
 	callback := strings.TrimSpace(w.CallbackURL)
 	if typ == webhookTypeOutgoing {
 		if err := checkCallbackURL(callback); err != nil {
@@ -85,7 +95,7 @@ func cleanBotWebhookSpec(w botWebhookSpec, n int) (botWebhookSpec, error) {
 	} else {
 		callback = ""
 	}
-	return botWebhookSpec{Type: typ, ChannelID: ch, DisplayName: name, CallbackURL: callback}, nil
+	return botWebhookSpec{Type: typ, ChannelID: ch, DisplayName: name, Description: desc, Username: uname, CallbackURL: callback}, nil
 }
 
 // botMembershipChannelSet is home + join channels for a bot request.

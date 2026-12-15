@@ -121,7 +121,7 @@ func TestSubmitWebhookRequest_StoreFailure(t *testing.T) {
 	api.On("KVSet", mock.MatchedBy(func(key string) bool { return strings.HasPrefix(key, kvWebhookRequestPrefix) }), mock.Anything).
 		Return(testAppErr("kv down"))
 
-	_, err := p.submitWebhookRequest("u_req", webhookTypeIncoming, "ch1", "Alerts", "", "")
+	_, err := p.submitWebhookRequest("u_req", webhookTypeIncoming, "ch1", "Alerts", "", "", "", "")
 
 	require.EqualError(t, err, "could not save your request; try again")
 	api.AssertCalled(t, "LogError", "failed to store webhook request", "error", mock.Anything)
@@ -146,7 +146,7 @@ func TestSubmitWebhookRequest_ApprovalPostFailureRemovesRequest(t *testing.T) {
 	api.On("KVDelete", mock.MatchedBy(func(key string) bool { return strings.HasPrefix(key, kvWebhookRequestPrefix) })).
 		Run(func(args mock.Arguments) { deleted = args.String(0) }).Return(nil)
 
-	_, err := p.submitWebhookRequest("u_req", webhookTypeIncoming, "ch1", "Alerts", "", "")
+	_, err := p.submitWebhookRequest("u_req", webhookTypeIncoming, "ch1", "Alerts", "", "", "", "")
 
 	require.EqualError(t, err, "could not send your request to the approvers; try again or contact a System Admin")
 	require.NotEmpty(t, deleted)

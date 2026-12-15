@@ -18,9 +18,10 @@ import (
 // hookCapture records the webhook bodies sent to the REST API and answers
 // like mmAPIStub does. status overrides the reply code when non-zero.
 type hookCapture struct {
-	incoming *model.IncomingWebhook
-	outgoing *model.OutgoingWebhook
-	status   int
+	incoming       *model.IncomingWebhook
+	incomingUpdate *model.IncomingWebhook
+	outgoing       *model.OutgoingWebhook
+	status         int
 	// onIncoming, when set, runs as the incoming webhook request arrives.
 	onIncoming func()
 }
@@ -35,8 +36,8 @@ func (c *hookCapture) server(t *testing.T) *httptest.Server {
 			return
 		}
 		w.Header().Set("Content-Type", "application/json")
-		switch r.URL.Path {
-		case "/api/v4/hooks/incoming":
+		switch {
+		case r.URL.Path == "/api/v4/hooks/incoming" && r.Method == http.MethodPost:
 			if c.onIncoming != nil {
 				c.onIncoming()
 			}
@@ -45,13 +46,18 @@ func (c *hookCapture) server(t *testing.T) *httptest.Server {
 			c.incoming = &hook
 			hook.Id = "in-hook-id"
 			_ = json.NewEncoder(w).Encode(hook)
-		case "/api/v4/hooks/outgoing":
+		case r.URL.Path == "/api/v4/hooks/incoming/in-hook-id" && r.Method == http.MethodPut:
+			var hook model.IncomingWebhook
+			require.NoError(t, json.Unmarshal(body, &hook))
+			c.incomingUpdate = &hook
+			_ = json.NewEncoder(w).Encode(hook)
+		case r.URL.Path == "/api/v4/hooks/outgoing" && r.Method == http.MethodPost:
 			var hook model.OutgoingWebhook
 			require.NoError(t, json.Unmarshal(body, &hook))
 			c.outgoing = &hook
 			hook.Id = "out-hook-id"
 			_ = json.NewEncoder(w).Encode(hook)
-		case "/api/v4/users/new-bot-id/tokens":
+		case r.URL.Path == "/api/v4/users/new-bot-id/tokens":
 			var token model.UserAccessToken
 			require.NoError(t, json.Unmarshal(body, &token))
 			_ = json.NewEncoder(w).Encode(model.UserAccessToken{Id: "tok-id", Token: "tok-value", UserId: "new-bot-id", ExpiresAt: token.ExpiresAt})
@@ -86,7 +92,8 @@ func TestCreateWebhookForRequest_IncomingOwnedByRequesterAndLocked(t *testing.T)
 	stubApproverSession(api)
 
 	_, hookID, err := p.createWebhookForRequest(&webhookRequest{
-		RequesterID: "u_req", WebhookType: webhookTypeIncoming, ChannelID: "ch1", TeamID: "team1", DisplayName: "Alerts",
+		RequesterID: "u_req", WebhookType: webhookTypeIncoming, ChannelID: "ch1", TeamID: "team1",
+		DisplayName: "Alerts", Description: "ops noise", Username: "hook-user",
 	}, "admin1")
 
 	require.NoError(t, err)
@@ -96,6 +103,8 @@ func TestCreateWebhookForRequest_IncomingOwnedByRequesterAndLocked(t *testing.T)
 	require.True(t, capture.incoming.ChannelLocked)
 	require.Equal(t, "ch1", capture.incoming.ChannelId)
 	require.Equal(t, "team1", capture.incoming.TeamId)
+	require.Equal(t, "ops noise", capture.incoming.Description)
+	require.Equal(t, "hook-user", capture.incoming.Username)
 }
 
 func TestCreateWebhookForRequest_OutgoingOwnedByRequester(t *testing.T) {
@@ -227,6 +236,9 @@ func TestCreateIncomingWebhookForBot_OwnedByBotAndLocked(t *testing.T) {
 	require.True(t, capture.incoming.ChannelLocked)
 	require.Equal(t, "team1", capture.incoming.TeamId)
 	require.Equal(t, "Incoming webhook for @svcbot", capture.incoming.DisplayName)
+	require.Equal(t, "svcbot", capture.incoming.Username)
+	require.Equal(t, "Incoming webhook for bot @svcbot", capture.incoming.Description)
+	require.Contains(t, capture.incoming.IconURL, "/api/v4/users/new-bot-id/image")
 }
 
 func TestCreateIncomingWebhookForBot_KeepsRequestedName(t *testing.T) {
@@ -244,6 +256,51 @@ func TestCreateIncomingWebhookForBot_KeepsRequestedName(t *testing.T) {
 
 	require.NoError(t, err)
 	require.Equal(t, "Build alerts", capture.incoming.DisplayName)
+}
+
+func TestCreateIncomingWebhookFromSpec_CustomDescriptionUsernameAndIcon(t *testing.T) {
+	capture := &hookCapture{}
+	ts := capture.server(t)
+	api := &plugintest.API{}
+	p := newTestPlugin(api)
+	stubSiteURL(api, ts.URL)
+	api.On("GetChannel", "ch1").Return(&model.Channel{Id: "ch1", TeamId: "team1"}, nil)
+
+	_, err := p.createIncomingWebhookFromSpec("tok1", "new-bot-id", "svcbot", botWebhookSpec{
+		Type: webhookTypeIncoming, ChannelID: "ch1", DisplayName: "Build alerts",
+		Description: "CI noise", Username: "ci-poster",
+	})
+
+	require.NoError(t, err)
+	require.NotNil(t, capture.incoming)
+	require.True(t, capture.incoming.ChannelLocked)
+	require.Equal(t, "Build alerts", capture.incoming.DisplayName)
+	require.Equal(t, "CI noise", capture.incoming.Description)
+	require.Equal(t, "ci-poster", capture.incoming.Username)
+	require.Contains(t, capture.incoming.IconURL, "/api/v4/users/new-bot-id/image")
+}
+
+func TestCreateOutgoingWebhookFromSpec_CustomDescriptionUsernameAndIcon(t *testing.T) {
+	capture := &hookCapture{}
+	ts := capture.server(t)
+	api := &plugintest.API{}
+	p := newTestPlugin(api)
+	stubSiteURL(api, ts.URL)
+	api.On("GetChannel", "ch1").Return(&model.Channel{Id: "ch1", TeamId: "team1"}, nil)
+
+	hookID, err := p.createOutgoingWebhookFromSpec("tok1", "new-bot-id", "svcbot", botWebhookSpec{
+		Type: webhookTypeOutgoing, ChannelID: "ch1", DisplayName: "Relay",
+		Description: "PagerDuty", Username: "relay-user",
+		CallbackURL: "https://hooks.example.com/out",
+	})
+
+	require.NoError(t, err)
+	require.Equal(t, "out-hook-id", hookID)
+	require.NotNil(t, capture.outgoing)
+	require.Equal(t, "Relay", capture.outgoing.DisplayName)
+	require.Equal(t, "PagerDuty", capture.outgoing.Description)
+	require.Equal(t, "relay-user", capture.outgoing.Username)
+	require.Contains(t, capture.outgoing.IconURL, "/api/v4/users/new-bot-id/image")
 }
 
 func TestCreateIncomingWebhookForBot_ChannelLoadFailure(t *testing.T) {

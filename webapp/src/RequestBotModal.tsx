@@ -10,8 +10,10 @@ import {
     submitBotRequest,
     uploadBotQuestionnaire,
 } from './client';
-import type {BotForm, BotHomeChannel, BotHomeTeam, BotRequestPayload, BotWebhookSpec} from './client';
+import type {BotForm, BotHomeChannel, BotHomeTeam, BotWebhookSpec} from './client';
 import {useDialogFocusTrap} from './dialogA11y';
+import {IntegrationIconField} from './IntegrationIconField';
+import {readBotProfileImage} from './integrationImage';
 import {ManageBotPanel} from './ManageBotPanel';
 import {MemberPicker} from './MemberPicker';
 import {
@@ -21,12 +23,7 @@ import {
 import {channelLabel, validateWebhookDrafts, WebhookBuilder} from './WebhookBuilder';
 import type {WebhookDraft} from './WebhookBuilder';
 
-/** Server cap is 512 KiB decoded; keep the data URL under that after resize. */
-const MAX_BOT_PROFILE_BYTES = 512 * 1024;
-const MAX_BOT_PROFILE_EDGE = 512;
-
-/** Reject giant originals before FileReader/decode freezes the tab. Canvas still shrinks typical phone photos. */
-const MAX_BOT_PROFILE_FILE_BYTES = 20 * 1024 * 1024;
+export {readBotProfileImage};
 
 /** Matches server maxBotJoinTeams / maxBotJoinChannels (extras beyond home). */
 const MAX_BOT_JOIN_TEAMS = 20;
@@ -108,86 +105,10 @@ const sectionStyle: React.CSSProperties = {
     marginTop: 8,
     marginBottom: 16,
 };
-const readOnlyFieldStyle: React.CSSProperties = {
-    padding: '6px 12px',
-    background: 'var(--center-channel-bg)',
-    border: '1px solid var(--center-channel-color-16, rgba(61,60,64,0.16))',
-    borderRadius: 4,
-    opacity: 0.7,
-};
+
 // questionnaireOutdatedMsg is shown when the form changed after the
 // questionnaire was attached: the attached copy no longer matches it.
 const questionnaireOutdatedMsg = 'You changed the form after attaching the questionnaire. Download it again, fill it in and attach the new copy.';
-
-/** Read a PNG/JPEG file, downscale if needed, and return a data URL under the size cap. */
-export const readBotProfileImage = (file: File): Promise<string> => {
-    return new Promise((resolve, reject) => {
-        if (!file.type.match(/^image\/(png|jpe?g)$/i)) {
-            reject(new Error('Profile image must be a PNG or JPEG file.'));
-            return;
-        }
-        if (file.size > MAX_BOT_PROFILE_FILE_BYTES) {
-            reject(new Error(`Profile image file is too large (max ${MAX_BOT_PROFILE_FILE_BYTES / (1024 * 1024)} MB before resize).`));
-            return;
-        }
-        const reader = new FileReader();
-        reader.onerror = () => reject(new Error('Could not read that image file.'));
-        reader.onload = () => {
-            const dataURL = typeof reader.result === 'string' ? reader.result : '';
-            if (!dataURL) {
-                reject(new Error('Could not read that image file.'));
-                return;
-            }
-            const img = new Image();
-            img.onerror = () => reject(new Error('Profile image could not be decoded. Try another PNG or JPEG.'));
-            img.onload = () => {
-                const scale = Math.min(1, MAX_BOT_PROFILE_EDGE / Math.max(img.width, img.height, 1));
-                const width = Math.max(1, Math.round(img.width * scale));
-                const height = Math.max(1, Math.round(img.height * scale));
-                const canvas = document.createElement('canvas');
-                canvas.width = width;
-                canvas.height = height;
-                const ctx = canvas.getContext('2d');
-                if (!ctx) {
-                    reject(new Error('Could not prepare the profile image.'));
-                    return;
-                }
-                const preferJPEG = file.type.toLowerCase().includes('jpeg') || file.type.toLowerCase().includes('jpg');
-                const paint = (asJPEG: boolean) => {
-                    if (asJPEG) {
-                        // JPEG has no alpha — fill white so transparent PNG areas are not black.
-                        ctx.fillStyle = '#ffffff';
-                        ctx.fillRect(0, 0, width, height);
-                    } else {
-                        ctx.clearRect(0, 0, width, height);
-                    }
-                    ctx.drawImage(img, 0, 0, width, height);
-                };
-                paint(preferJPEG);
-                let out = canvas.toDataURL(preferJPEG ? 'image/jpeg' : 'image/png', 0.9);
-
-                // If still oversized, force JPEG at lower quality.
-                const approxBytes = (s: string) => Math.floor((s.length - (s.indexOf(',') + 1)) * 0.75);
-                if (approxBytes(out) > MAX_BOT_PROFILE_BYTES) {
-                    paint(true);
-                    for (const q of [0.8, 0.65, 0.5, 0.35]) {
-                        out = canvas.toDataURL('image/jpeg', q);
-                        if (approxBytes(out) <= MAX_BOT_PROFILE_BYTES) {
-                            break;
-                        }
-                    }
-                }
-                if (approxBytes(out) > MAX_BOT_PROFILE_BYTES) {
-                    reject(new Error(`Profile image must be at most ${MAX_BOT_PROFILE_BYTES / 1024} KB after resize.`));
-                    return;
-                }
-                resolve(out);
-            };
-            img.src = dataURL;
-        };
-        reader.readAsDataURL(file);
-    });
-};
 
 const botFormLoading = 'loading';
 
@@ -231,10 +152,7 @@ export const RequestBotModal = () => {
     const [teamIds, setTeamIds] = useState<string[]>([]);
     const [channelIds, setChannelIds] = useState<string[]>([]);
     const [profileImage, setProfileImage] = useState('');
-    const [profilePreview, setProfilePreview] = useState('');
     const [profileBusy, setProfileBusy] = useState(false);
-    const profileInputRef = useRef<HTMLInputElement>(null);
-    const profileSessionRef = useRef(0);
     const [loadingTeams, setLoadingTeams] = useState(false);
     const [loadingChannels, setLoadingChannels] = useState(false);
     const [homeLoadError, setHomeLoadError] = useState('');
@@ -265,7 +183,6 @@ export const RequestBotModal = () => {
     const [success, setSuccess] = useState('');
 
     const reset = () => {
-        profileSessionRef.current += 1;
         setUsername('');
         setDisplayName('');
         setPurpose('');
@@ -275,11 +192,7 @@ export const RequestBotModal = () => {
         setTeamIds([]);
         setChannelIds([]);
         setProfileImage('');
-        setProfilePreview('');
         setProfileBusy(false);
-        if (profileInputRef.current) {
-            profileInputRef.current.value = '';
-        }
         setHomeLoadError('');
         setRequestToken(true);
         setWebhooks([]);
@@ -457,7 +370,6 @@ export const RequestBotModal = () => {
         filter((c): c is BotHomeChannel => Boolean(c));
 
     const primaryChannel = channels.find((c) => c.id === channelIds[0]);
-    const primaryChannelLabel = primaryChannel ? channelLabel(primaryChannel) : (channelIds[0] || 'Pick a channel above');
 
     // The home channel is the first channel chip; the home team is its team.
     const homeChannelId = channelIds[0] || '';
@@ -546,6 +458,8 @@ export const RequestBotModal = () => {
                 type: row.type,
                 channel_id: row.channelId,
                 display_name: row.displayName.trim() || undefined,
+                description: row.description.trim() || undefined,
+                username: row.username.trim() || undefined,
                 callback_url: row.type === 'outgoing' ? row.callbackURL.trim() : undefined,
             }));
             const result = await submitBotRequest({
@@ -697,109 +611,17 @@ export const RequestBotModal = () => {
                             />
                         </div>
                         <div style={fieldStyle}>
-                            <label htmlFor='bot-profile-image'>{'Profile image (optional)'}</label>
-                            <div style={{display: 'flex', alignItems: 'center', gap: 12}}>
-                                <button
-                                    type='button'
-                                    data-testid='bot-profile-image-pick'
-                                    aria-label={profilePreview ? 'Change profile image' : 'Choose a profile image'}
-                                    title={profilePreview ? 'Change image' : 'Choose an image'}
-                                    disabled={submitting || profileBusy}
-                                    onClick={() => profileInputRef.current?.click()}
-                                    style={{
-                                        width: 64,
-                                        height: 64,
-                                        flex: '0 0 64px',
-                                        padding: 0,
-                                        borderRadius: '50%',
-                                        overflow: 'hidden',
-                                        cursor: submitting || profileBusy ? 'default' : 'pointer',
-                                        background: 'var(--center-channel-color-08, rgba(61,60,64,0.08))',
-                                        border: profilePreview ? '1px solid var(--center-channel-color-16, rgba(61,60,64,0.16))' : '1px dashed var(--center-channel-color-32, rgba(61,60,64,0.32))',
-                                        display: 'flex',
-                                        alignItems: 'center',
-                                        justifyContent: 'center',
-                                        fontSize: 24,
-                                        color: 'var(--center-channel-color-56, rgba(61,60,64,0.56))',
-                                    }}
-                                >
-                                    {profilePreview ? (
-                                        <img
-                                            src={profilePreview}
-                                            alt='Bot profile preview'
-                                            width={64}
-                                            height={64}
-                                            style={{objectFit: 'cover'}}
-                                        />
-                                    ) : '+'}
-                                </button>
-                                <div style={{flex: 1}}>
-                                    <input
-                                        ref={profileInputRef}
-                                        id='bot-profile-image'
-                                        type='file'
-                                        accept='image/png,image/jpeg'
-                                        style={{display: 'none'}}
-                                        disabled={submitting || profileBusy}
-                                        onChange={async (e) => {
-                                            const file = e.target.files?.[0];
-                                            if (!file) {
-                                                return;
-                                            }
-                                            const session = ++profileSessionRef.current;
-                                            setProfileBusy(true);
-                                            setError('');
-                                            try {
-                                                const dataURL = await readBotProfileImage(file);
-                                                if (session !== profileSessionRef.current) {
-                                                    return;
-                                                }
-                                                setProfileImage(dataURL);
-                                                setProfilePreview(dataURL);
-                                            } catch (err) {
-                                                if (session !== profileSessionRef.current) {
-                                                    return;
-                                                }
-                                                setProfileImage('');
-                                                setProfilePreview('');
-                                                if (profileInputRef.current) {
-                                                    profileInputRef.current.value = '';
-                                                }
-                                                setError(err instanceof Error ? err.message : 'Could not use that image.');
-                                            } finally {
-                                                if (session === profileSessionRef.current) {
-                                                    setProfileBusy(false);
-                                                }
-                                            }
-                                        }}
-                                    />
-                                    <button
-                                        type='button'
-                                        className='btn btn-link'
-                                        style={{paddingLeft: 0}}
-                                        disabled={submitting || profileBusy}
-                                        onClick={() => profileInputRef.current?.click()}
-                                    >{profilePreview ? 'Change image' : 'Upload image'}</button>
-                                    {profilePreview ? (
-                                        <button
-                                            type='button'
-                                            className='btn btn-link'
-                                            style={{marginLeft: 8}}
-                                            disabled={submitting || profileBusy}
-                                            onClick={() => {
-                                                setProfileImage('');
-                                                setProfilePreview('');
-                                                if (profileInputRef.current) {
-                                                    profileInputRef.current.value = '';
-                                                }
-                                            }}
-                                        >{'Remove image'}</button>
-                                    ) : null}
-                                    <div>
-                                        <small style={{opacity: 0.6}}>{profileBusy ? 'Preparing image…' : 'PNG or JPEG, resized to fit under 512 KB. Shown on the approval card and applied when the bot is created.'}</small>
-                                    </div>
-                                </div>
-                            </div>
+                            <IntegrationIconField
+                                mode='upload'
+                                id='bot-profile-image'
+                                label='Profile image'
+                                disabled={submitting}
+                                value={profileImage}
+                                onChange={setProfileImage}
+                                onBusyChange={setProfileBusy}
+                                onError={setError}
+                                uploadHelp='PNG or JPEG, resized to fit under 512 KB. Shown on the approval card and applied when the bot is created.'
+                            />
                         </div>
                         <div style={fieldStyle}>
                             <label htmlFor='bot-purpose'>{'Purpose'}</label>

@@ -170,6 +170,44 @@ test.describe('fetchPrefixes', () => {
     });
 });
 
+test.describe('webhook submit payloads', () => {
+    test('incoming includes username and icon', async () => {
+        setCookie('MMCSRF=token123');
+        mockFetch(200, {message: 'ok'});
+        await submitIncomingWebhookRequest({
+            channel_id: 'chan1',
+            display_name: 'Alerts',
+            description: 'ops',
+            username: 'poster',
+            icon: 'data:image/png;base64,abc',
+        });
+        expect(JSON.parse(String(calls[0].init?.body))).toMatchObject({
+            channel_id: 'chan1',
+            display_name: 'Alerts',
+            description: 'ops',
+            username: 'poster',
+            icon: 'data:image/png;base64,abc',
+        });
+    });
+
+    test('outgoing includes username and icon', async () => {
+        setCookie('MMCSRF=token123');
+        mockFetch(200, {message: 'ok'});
+        await submitOutgoingWebhookRequest({
+            channel_id: 'chan1',
+            display_name: 'Relay',
+            callback_url: 'https://example.com/hook',
+            username: 'relay',
+            icon: 'data:image/jpeg;base64,xyz',
+        });
+        expect(JSON.parse(String(calls[0].init?.body))).toMatchObject({
+            username: 'relay',
+            icon: 'data:image/jpeg;base64,xyz',
+            callback_url: 'https://example.com/hook',
+        });
+    });
+});
+
 test.describe('fetchSidebarCategories', () => {
     test('returns the categories for the team', async () => {
         const list = [{id: 'cat1', display_name: 'Favorites', type: 'favorites'}];

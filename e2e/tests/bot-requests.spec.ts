@@ -665,7 +665,14 @@ test.describe('system_admin mode', () => {
 
             const admin = await hub.client(ADMIN);
             const incoming = (await admin.getIncomingWebhooks(hub.teamId, 0, 200) as IncomingWebhook[]).find((h) => h.user_id === botId);
-            expect(incoming).toMatchObject({channel_id: channelId, display_name: 'In Hook', channel_locked: true});
+            expect(incoming).toMatchObject({
+                channel_id: channelId,
+                display_name: 'In Hook',
+                channel_locked: true,
+                username,
+                description: 'Incoming webhook for bot @' + username,
+            });
+            expect(incoming?.icon_url || '').toContain(`/api/v4/users/${botId}/image`);
             const outgoing = (await admin.getOutgoingWebhooks('', hub.teamId, 0, 200)).find((h) => h.creator_id === botId);
             expect(outgoing).toMatchObject({channel_id: channelId, display_name: 'Out Hook', callback_urls: ['https://example.com/hook']});
             await hub.findDM(requester.username, `/hooks/${incoming!.id}`);
