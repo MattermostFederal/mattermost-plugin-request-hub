@@ -77,6 +77,8 @@ test.describe('RequestHubModal', () => {
     });
 
     test('hides the types an admin turned off', async ({mount, page}) => {
+        // Create toggles off; transfer stays on by default so owners can still
+        // hand off or retire existing bots/webhooks.
         await routeConfig(page, {bot: false, webhook: false, team_guest: false, channel: false});
         await mount(<StoreHarness pluginState={open}><RequestHubModal/></StoreHarness>);
         await configLoaded(page);
@@ -85,6 +87,7 @@ test.describe('RequestHubModal', () => {
             'Request a Team',
             'Request Team Admin',
             'Request Team Members',
+            'Transfer or Retire',
         ]);
     });
 

@@ -170,6 +170,7 @@ export const MemberPicker: React.FC<Props> = ({value, disabled, onChange, placeh
             const maxHeight = 320;
             const gap = 2;
             const spaceBelow = window.innerHeight - r.bottom;
+
             // Flip above the input when the list would sit mostly off-screen
             // (backup owner near the bottom of a tall scrollable modal).
             const top = spaceBelow < Math.min(maxHeight, 160) && r.top > spaceBelow ?
