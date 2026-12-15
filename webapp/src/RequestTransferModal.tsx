@@ -2,6 +2,7 @@ import React, {useEffect, useState} from 'react';
 import {useDispatch, useSelector} from 'react-redux';
 
 import {
+    fetchEnabledRequestTypes,
     fetchTransferableAssets,
     submitBotTransferRequest,
     submitWebhookTransferRequest,
@@ -40,6 +41,7 @@ const dialogStyle: React.CSSProperties = {
 };
 const fieldStyle: React.CSSProperties = {marginBottom: 16};
 const labelStyle: React.CSSProperties = {display: 'block', fontWeight: 600, marginBottom: 4, fontSize: 14};
+const radioRowStyle: React.CSSProperties = {display: 'flex', gap: 16, flexWrap: 'wrap', marginBottom: 16};
 
 type Kind = 'bot' | 'webhook';
 
@@ -68,16 +70,23 @@ function assetPlaceholder(loading: boolean, count: number): string {
     return 'Nothing you can transfer or retire';
 }
 
-type Props = {kind: Kind};
+function defaultAction(kind: Kind): string {
+    return kind === 'bot' ? 'transfer' : 'reassign';
+}
 
-// RequestTransferModal collects a transfer/retire request for a bot or a
-// standalone webhook and POSTs it. Both route through security + system
-// approval on the server; secrets only ever reach the new owner after that.
-export const RequestTransferModal: React.FC<Props> = ({kind}) => {
+// TransferModal collects a transfer/retire request for a bot or a standalone
+// webhook. One hub tile opens it; when both bot and webhook product areas (and
+// their transfer toggles) are on, radios pick the kind (bot default).
+export const TransferModal = () => {
     const dispatch = useDispatch();
-    const isBot = kind === 'bot';
-    const isOpen = useSelector(isBot ? isBotTransferModalOpen : isWebhookTransferModalOpen);
+    const botOpen = useSelector(isBotTransferModalOpen);
+    const webhookOpen = useSelector(isWebhookTransferModalOpen);
+    const isOpen = botOpen || webhookOpen;
     const teamId = useSelector((state: GlobalState) => getCurrentTeamId(state));
+
+    const [kind, setKind] = useState<Kind>('bot');
+    const [allowBot, setAllowBot] = useState(false);
+    const [allowWebhook, setAllowWebhook] = useState(false);
 
     const [assets, setAssets] = useState<TransferableAsset[]>([]);
 
@@ -85,7 +94,7 @@ export const RequestTransferModal: React.FC<Props> = ({kind}) => {
     const [assetsLoading, setAssetsLoading] = useState(true);
     const [loadError, setLoadError] = useState('');
     const [assetId, setAssetId] = useState('');
-    const [action, setAction] = useState(isBot ? 'transfer' : 'reassign');
+    const [action, setAction] = useState('transfer');
     const [newOwner, setNewOwner] = useState('');
 
     // The checkbox value is always sent for a bot transfer, so the box the
@@ -97,6 +106,65 @@ export const RequestTransferModal: React.FC<Props> = ({kind}) => {
     const [error, setError] = useState('');
     const [success, setSuccess] = useState('');
 
+    const isBot = kind === 'bot';
+    const showKindPicker = allowBot && allowWebhook;
+
+    const resetForm = (nextKind: Kind) => {
+        setAssets([]);
+        setAssetsLoading(true);
+        setLoadError('');
+        setAssetId('');
+        setAction(defaultAction(nextKind));
+        setNewOwner('');
+        setRotate(false);
+        setNote('');
+        setError('');
+        setSuccess('');
+        setSubmitting(false);
+    };
+
+    useEffect(() => {
+        if (!isOpen) {
+            return undefined;
+        }
+
+        // Prefer the door that opened this modal; otherwise bot when both.
+        // Reset once here so a late /config response does not wipe a load
+        // error (or a successful asset list) unless the kind actually changes.
+        const provisional: Kind = webhookOpen && !botOpen ? 'webhook' : 'bot';
+        setKind(provisional);
+        resetForm(provisional);
+
+        let cancelled = false;
+        fetchEnabledRequestTypes().then((types) => {
+            if (cancelled) {
+                return;
+            }
+            const botOK = types.bot && types.botTransfer;
+            const webhookOK = types.webhook && types.webhookTransfer;
+            setAllowBot(botOK);
+            setAllowWebhook(webhookOK);
+
+            let next = provisional;
+            if (botOpen && botOK) {
+                next = 'bot';
+            } else if (webhookOpen && webhookOK) {
+                next = 'webhook';
+            } else if (botOK) {
+                next = 'bot';
+            } else if (webhookOK) {
+                next = 'webhook';
+            }
+            if (next !== provisional) {
+                setKind(next);
+                resetForm(next);
+            }
+        });
+        return () => {
+            cancelled = true;
+        };
+    }, [isOpen, botOpen, webhookOpen]);
+
     useEffect(() => {
         if (!isOpen) {
             return undefined;
@@ -107,7 +175,7 @@ export const RequestTransferModal: React.FC<Props> = ({kind}) => {
             if (cancelled) {
                 return;
             }
-            const list = isBot ? all.bots : all.webhooks;
+            const list = kind === 'bot' ? all.bots : all.webhooks;
             setAssets(list);
             setLoadError('');
             setAssetsLoading(false);
@@ -123,7 +191,7 @@ export const RequestTransferModal: React.FC<Props> = ({kind}) => {
         return () => {
             cancelled = true;
         };
-    }, [isOpen, isBot]);
+    }, [isOpen, kind]);
 
     const selectedOrphaned = Boolean(
         isBot && assetId && assets.find((a) => a.asset_id === assetId)?.orphaned,
@@ -148,27 +216,22 @@ export const RequestTransferModal: React.FC<Props> = ({kind}) => {
         }
     }, [assetId, assets, action, isBot]);
 
-    const reset = () => {
-        setAssets([]);
-        setAssetsLoading(false);
-        setLoadError('');
-        setAssetId('');
-        setAction(isBot ? 'transfer' : 'reassign');
-        setNewOwner('');
-        setRotate(false);
-        setNote('');
-        setError('');
-        setSuccess('');
-        setSubmitting(false);
-    };
-
     const close = () => {
         // A submit still in flight would land on the next open's state.
         if (submitting) {
             return;
         }
-        reset();
-        dispatch(isBot ? closeBotTransferModal() : closeWebhookTransferModal());
+        resetForm(kind);
+        dispatch(closeBotTransferModal());
+        dispatch(closeWebhookTransferModal());
+    };
+
+    const switchKind = (next: Kind) => {
+        if (next === kind || submitting) {
+            return;
+        }
+        setKind(next);
+        resetForm(next);
     };
 
     const {dialogRef, onKeyDown: onDialogKeyDown} = useDialogFocusTrap(close, isOpen);
@@ -232,7 +295,6 @@ export const RequestTransferModal: React.FC<Props> = ({kind}) => {
         const filtered = base.filter(([value]) => allowed.includes(value));
         return filtered.length ? filtered : base;
     })();
-    const titleId = `transfer-title-${kind}`;
 
     return (
         <div
@@ -244,14 +306,14 @@ export const RequestTransferModal: React.FC<Props> = ({kind}) => {
                 style={dialogStyle}
                 role='dialog'
                 aria-modal={true}
-                aria-labelledby={titleId}
+                aria-labelledby='transfer-title'
                 tabIndex={-1}
                 onKeyDown={onDialogKeyDown}
                 onClick={(e) => e.stopPropagation()}
             >
                 <div style={{display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start'}}>
                     <h3
-                        id={titleId}
+                        id='transfer-title'
                         style={{marginTop: 0, marginBottom: 4}}
                     >{title}</h3>
                     <button
@@ -265,6 +327,31 @@ export const RequestTransferModal: React.FC<Props> = ({kind}) => {
                 <p style={{marginTop: 0, marginBottom: 16, opacity: 0.72, fontSize: 14}}>
                     {'Needs a security approval and a system approval. Secrets only reach the new owner after approval.'}
                 </p>
+
+                {showKindPicker && !success ? (
+                    <div style={radioRowStyle}>
+                        <label style={{display: 'inline-flex', alignItems: 'center', gap: 6, fontWeight: 600, cursor: 'pointer'}}>
+                            <input
+                                type='radio'
+                                name='transfer-kind'
+                                checked={kind === 'bot'}
+                                disabled={submitting}
+                                onChange={() => switchKind('bot')}
+                            />
+                            {'Transfer or Retire a Bot'}
+                        </label>
+                        <label style={{display: 'inline-flex', alignItems: 'center', gap: 6, fontWeight: 600, cursor: 'pointer'}}>
+                            <input
+                                type='radio'
+                                name='transfer-kind'
+                                checked={kind === 'webhook'}
+                                disabled={submitting}
+                                onChange={() => switchKind('webhook')}
+                            />
+                            {'Transfer or Retire a Webhook'}
+                        </label>
+                    </div>
+                ) : null}
 
                 {success ? (
                     <div>
@@ -400,7 +487,7 @@ export const RequestTransferModal: React.FC<Props> = ({kind}) => {
     );
 };
 
-// Named wrappers so each modal registers as its own root component with a
-// stable name (the webapp registry keys root components by function name).
-export const BotTransferModal = () => <RequestTransferModal kind='bot'/>;
-export const WebhookTransferModal = () => <RequestTransferModal kind='webhook'/>;
+// Named wrappers so existing tests and registry names stay stable. Only one
+// TransferModal should be registered as a root component.
+export const BotTransferModal = TransferModal;
+export const WebhookTransferModal = TransferModal;

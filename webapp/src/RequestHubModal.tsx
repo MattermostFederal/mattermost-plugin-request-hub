@@ -253,25 +253,14 @@ export const RequestHubModal = () => {
             requiresPublicChannel: true,
         },
         {
-            icon: '🐞',
-            title: 'Report a Bug or Feedback',
-            description: 'Tell System Admins about a Request Hub problem or suggestion.',
-            action: openBugReportModal,
-            enabled: enabled.bugReport,
-        },
-        {
             icon: '🔁',
-            title: 'Transfer or Retire a Bot',
-            description: 'Hand an RH-managed bot to a new owner, or retire it.',
-            action: openBotTransferModal,
-            enabled: enabled.botTransfer,
-        },
-        {
-            icon: '🔀',
-            title: 'Transfer or Retire a Webhook',
-            description: 'Reassign or retire a Request Hub-managed webhook.',
-            action: openWebhookTransferModal,
-            enabled: enabled.webhookTransfer,
+            title: 'Transfer or Retire',
+            description: 'Hand off or retire an RH-managed bot or webhook.',
+            action: () => (enabled.bot && enabled.botTransfer ? openBotTransferModal() : openWebhookTransferModal()),
+
+            // Follow bot/webhook request toggles, AND the transfer toggles so
+            // admins can freeze handoffs without turning off new requests.
+            enabled: (enabled.bot && enabled.botTransfer) || (enabled.webhook && enabled.webhookTransfer),
         },
     ];
 
@@ -408,6 +397,31 @@ export const RequestHubModal = () => {
                         </span>
                     </span>
                 </a>
+
+                {enabled.bugReport ? (
+                    <button
+                        style={{...cardStyle, marginTop: 16, flexDirection: 'row', alignItems: 'center', gap: 14}}
+                        onClick={() => open(openBugReportModal)}
+                        onMouseEnter={(e) => {
+                            (e.currentTarget as HTMLButtonElement).style.background =
+                                'var(--center-channel-color-08, rgba(61,60,64,0.08))';
+                        }}
+                        onMouseLeave={(e) => {
+                            (e.currentTarget as HTMLButtonElement).style.background = 'transparent';
+                        }}
+                    >
+                        <span
+                            style={iconBoxStyle}
+                            aria-hidden={true}
+                        >{'🐞'}</span>
+                        <span style={{display: 'flex', flexDirection: 'column', gap: 4}}>
+                            <span style={{fontWeight: 600, fontSize: 14}}>{'Report a Bug or Feedback'}</span>
+                            <span style={{fontSize: 13, opacity: 0.7, lineHeight: 1.4}}>
+                                {'Tell System Admins about a Request Hub problem or suggestion.'}
+                            </span>
+                        </span>
+                    </button>
+                ) : null}
             </div>
         </div>
     );

@@ -5,6 +5,7 @@ import manifest from './manifest';
 import {RequestBotModal} from './RequestBotModal';
 import {RequestChannelAdminModal} from './RequestChannelAdminModal';
 import {RequestHubModal} from './RequestHubModal';
+import {TransferModal} from './RequestTransferModal';
 import {StoreHarness} from './StoreHarness';
 
 import {expect, test} from '../playwright/ct-coverage';
@@ -38,6 +39,7 @@ const ALL_TILES = [
     'Bot requests',
     'Request Incoming Webhook',
     'Request Outgoing Webhook',
+    'Transfer or Retire',
 ];
 
 // The tiles left outside a public or private channel.
@@ -47,12 +49,14 @@ const OUTSIDE_TEAM_CHANNEL = [
     'Request Team Admin',
     'Request Team Members',
     'Bot requests',
+    'Transfer or Retire',
 ];
 
 // tiles returns the titles of the request tiles, in order. A tile's
-// accessible name is its title followed by its description.
+// accessible name is its title followed by its description. Footer rows
+// (audit, docs, bug report) are excluded by the name pattern.
 async function tiles(page: Page): Promise<string[]> {
-    const names = await page.getByRole('dialog').getByRole('button', {name: /^(Request |Bot requests)/}).evaluateAll(
+    const names = await page.getByRole('dialog').getByRole('button', {name: /^(Request |Bot requests|Transfer or Retire)/}).evaluateAll(
         (els) => els.map((el) => (el.textContent ?? '').replace(/^[^A-Za-z]+/, '')),
     );
     return names.map((name) => ALL_TILES.filter((t) => name.startsWith(t)).sort((a, b) => b.length - a.length)[0] ?? name);
@@ -192,6 +196,46 @@ test.describe('RequestHubModal', () => {
         const docs = page.getByRole('link', {name: /Documentation/});
         await expect(docs).toHaveAttribute('href', `/plugins/${manifest.id}/public/help/docs.html`);
         await expect(docs).toHaveAttribute('target', '_blank');
+    });
+
+    test('puts bug report under documentation as a full-width row', async ({mount, page}) => {
+        await routeConfig(page);
+        await mount(<StoreHarness pluginState={open}><RequestHubModal/></StoreHarness>);
+        await configLoaded(page);
+        expect(await tiles(page)).not.toContain('Report a Bug or Feedback');
+        const bug = page.getByRole('button', {name: /Report a Bug or Feedback/});
+        await expect(bug).toBeVisible();
+        const docsBox = await page.getByRole('link', {name: /Documentation/}).boundingBox();
+        const bugBox = await bug.boundingBox();
+        expect(docsBox && bugBox && bugBox.y > docsBox.y).toBe(true);
+    });
+
+    test('hides transfer when bots and webhooks are both off', async ({mount, page}) => {
+        await routeConfig(page, {bot: false, webhook: false});
+        await mount(<StoreHarness pluginState={open}><RequestHubModal/></StoreHarness>);
+        await configLoaded(page);
+        expect(await tiles(page)).not.toContain('Transfer or Retire');
+    });
+
+    test('keeps transfer when only webhooks are on', async ({mount, page}) => {
+        await routeConfig(page, {bot: false, bot_transfer: false});
+        await mount(<StoreHarness pluginState={open}><RequestHubModal/></StoreHarness>);
+        await configLoaded(page);
+        expect(await tiles(page)).toContain('Transfer or Retire');
+        expect(await tiles(page)).not.toContain('Bot requests');
+    });
+
+    test('the Transfer or Retire tile opens the transfer form', async ({mount, page}) => {
+        await routeConfig(page, {webhook: false, webhook_transfer: false});
+        await page.route(`${API}/transferable_assets`, (route) => route.fulfill({
+            contentType: 'application/json',
+            body: JSON.stringify({bots: [{asset_id: 'b1', display_name: '@svcbot', orphaned: false}], webhooks: []}),
+        }));
+        await mount(<StoreHarness pluginState={open}><RequestHubModal/><TransferModal/></StoreHarness>);
+        await configLoaded(page);
+        await page.getByRole('button', {name: /^Transfer or Retire/}).click();
+        await expect(page.getByText(TITLE)).toBeHidden();
+        await expect(page.getByText('Transfer or retire a bot')).toBeVisible();
     });
 
     test('the close button, Escape and the overlay close it', async ({mount, page}) => {

@@ -27,7 +27,7 @@ import {RequestTeamAdminModal} from './RequestTeamAdminModal';
 import {RequestTeamGuestModal} from './RequestTeamGuestModal';
 import {RequestTeamMemberModal} from './RequestTeamMemberModal';
 import {RequestTeamModal} from './RequestTeamModal';
-import {BotTransferModal, WebhookTransferModal} from './RequestTransferModal';
+import {TransferModal} from './RequestTransferModal';
 import reducer, {
     getCurrentTeamId,
     getChannelType,
@@ -71,8 +71,7 @@ export default class Plugin {
         registry.registerRootComponent(AuditHistoryModal);
         registry.registerRootComponent(RequestAuditExportModal);
         registry.registerRootComponent(RequestBugReportModal);
-        registry.registerRootComponent(BotTransferModal);
-        registry.registerRootComponent(WebhookTransferModal);
+        registry.registerRootComponent(TransferModal);
 
         // Each feature is installed independently and defensively: a throw in
         // one (e.g. a DOM hack that trips over unexpected markup) must not abort
