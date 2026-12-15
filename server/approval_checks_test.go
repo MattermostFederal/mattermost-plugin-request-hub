@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/json"
 	"net/http"
 	"testing"
 
@@ -550,5 +551,169 @@ func TestBotWebhookCreatorBlocker(t *testing.T) {
 		p := newTestPlugin(api)
 		api.On("GetChannel", "in").Return(nil, testAppErr("db down"))
 		require.Equal(t, approvalCheckRetryText, p.botWebhookCreatorBlocker(&botRequest{IncomingWebhookChannelID: "in"}, "approver"))
+	})
+}
+
+func TestBotApproveRechecksEveryWebhook(t *testing.T) {
+	cases := []recheckCase{
+		{"third webhook channel archived", func(api *plugintest.API) {
+			api.On("GetChannel", "ch3").Return(&model.Channel{Id: "ch3", Name: "later", DeleteAt: 1}, nil)
+		}, "~later has been archived. Deny this request instead."},
+		{"fourth webhook channel made private", func(api *plugintest.API) {
+			api.On("GetChannel", "ch4").Return(&model.Channel{Id: "ch4", Name: "relay", Type: model.ChannelTypePrivate}, nil)
+		}, "Outgoing webhooks need a public channel, and ~relay is no longer public. Deny this request instead."},
+		{"requester left the third webhook channel", func(api *plugintest.API) {
+			api.On("GetChannelMember", "ch3", "u_req").Return(nil, notFoundErr())
+		}, "The requester is no longer a member of the channel. Deny this request instead."},
+	}
+	defaults := func(api *plugintest.API) {
+		api.On("GetUser", "u_req").Return(regularUser(), nil).Maybe()
+		for _, id := range []string{"ch1", "ch2", "ch3", "ch4"} {
+			api.On("GetChannel", id).Return(&model.Channel{Id: id, Name: id, Type: model.ChannelTypeOpen}, nil).Maybe()
+			api.On("GetChannelMember", id, "u_req").Return(&model.ChannelMember{}, nil).Maybe()
+		}
+	}
+	record := pendingBotRequest(twoStepState{})
+	record.Webhooks = []botWebhookSpec{
+		{Type: webhookTypeIncoming, ChannelID: "ch1"},
+		{Type: webhookTypeOutgoing, ChannelID: "ch2", CallbackURL: "https://hooks.example.com/a"},
+		{Type: webhookTypeIncoming, ChannelID: "ch3"},
+		{Type: webhookTypeOutgoing, ChannelID: "ch4", CallbackURL: "https://hooks.example.com/b"},
+	}
+	runRecheckCases(t, cases, botActionHandler, kvBotRequestPrefix+"r1", record, defaults)
+}
+
+// A parked bot request retries only its remaining hooks, and Approve re-checks
+// them like any other approval.
+func TestBotRemainderRetryRechecks(t *testing.T) {
+	cases := append(requesterCases(),
+		recheckCase{"remaining webhook channel archived", func(api *plugintest.API) {
+			api.On("GetChannel", "ch3").Return(&model.Channel{Id: "ch3", Name: "later", DeleteAt: 1}, nil)
+		}, "~later has been archived. Deny this request instead."},
+		recheckCase{"requester left a remaining webhook channel", func(api *plugintest.API) {
+			api.On("GetChannelMember", "ch3", "u_req").Return(nil, notFoundErr())
+		}, "The requester is no longer a member of the channel. Deny this request instead."},
+		recheckCase{"approver can't create the remaining webhooks", func(api *plugintest.API) {
+			api.On("HasPermissionToTeam", "admin1", mock.Anything, model.PermissionManageOthersOutgoingWebhooks).Return(false)
+		}, "You can't give the final approval: it creates an outgoing webhook, which needs permission to manage other people's outgoing webhooks in that team (Team Admins and System Admins have it). Ask someone who has it to approve."},
+	)
+	defaults := func(api *plugintest.API) {
+		api.On("GetUser", "u_req").Return(regularUser(), nil).Maybe()
+		for _, id := range []string{"ch2", "ch3"} {
+			api.On("GetChannel", id).Return(&model.Channel{Id: id, Name: id, TeamId: "team1", Type: model.ChannelTypeOpen}, nil).Maybe()
+			api.On("GetChannelMember", id, "u_req").Return(&model.ChannelMember{}, nil).Maybe()
+		}
+	}
+	record := pendingBotRequest(twoStepState{
+		SecurityApproverID: "sec1", SecurityApprovedAt: 1, SystemApproverID: "sys1", SystemApprovedAt: 2,
+	})
+	record.CreatedBotUserID = "bot1"
+	record.MembershipApplied = true
+	record.WebhooksOriginally = 3
+	record.Webhooks = []botWebhookSpec{
+		{Type: webhookTypeOutgoing, ChannelID: "ch2", CallbackURL: "https://hooks.example.com/a"},
+		{Type: webhookTypeIncoming, ChannelID: "ch3"},
+	}
+	runRecheckCases(t, cases, botActionHandler, kvBotRequestPrefix+"r1", record, defaults)
+}
+
+func TestBotWebhookCreatorBlocker_ChecksEveryWebhook(t *testing.T) {
+	api := &plugintest.API{}
+	p := newTestPlugin(api)
+	for _, id := range []string{"a", "b", "c"} {
+		api.On("GetChannel", id).Return(&model.Channel{Id: id, TeamId: "team-" + id}, nil)
+	}
+	api.On("HasPermissionToTeam", "approver", "team-a", model.PermissionManageOthersIncomingWebhooks).Return(true)
+	api.On("HasPermissionToTeam", "approver", "team-b", model.PermissionManageOthersIncomingWebhooks).Return(true)
+	api.On("HasPermissionToTeam", "approver", "team-c", model.PermissionManageOthersOutgoingWebhooks).Return(false)
+
+	msg := p.botWebhookCreatorBlocker(&botRequest{Webhooks: []botWebhookSpec{
+		{Type: webhookTypeIncoming, ChannelID: "a"},
+		{Type: webhookTypeIncoming, ChannelID: "b"},
+		{Type: webhookTypeOutgoing, ChannelID: "c"},
+	}}, "approver")
+
+	require.Contains(t, msg, "it creates an outgoing webhook")
+}
+
+var botManageActionHandler actionHandler = func(p *Plugin) func(http.ResponseWriter, *http.Request, bool) {
+	return p.handleBotManageAction
+}
+
+const manageTestBotID = "botidbotidbotidbotidbotid1"
+
+func manageIndexStub(entry botIndexEntry) func(api *plugintest.API) {
+	return func(api *plugintest.API) {
+		raw, _ := json.Marshal(entry)
+		api.On("KVGet", kvBotIndexPrefix+entry.BotUserID).Return(raw, nil)
+	}
+}
+
+func TestBotManageApproveRechecks(t *testing.T) {
+	owned := botIndexEntry{BotUserID: manageTestBotID, Username: "svc", OwnerUserID: "u_req"}
+	cases := append(requesterCases(),
+		recheckCase{"ownership transferred", manageIndexStub(botIndexEntry{BotUserID: manageTestBotID, Username: "svc", OwnerUserID: "new-owner"}),
+			"The requester no longer owns this bot. Deny this request instead."},
+		recheckCase{"bot retired", manageIndexStub(botIndexEntry{BotUserID: manageTestBotID, Username: "svc", OwnerUserID: "u_req", RetiredAt: 9}),
+			"The bot has been retired. Deny this request instead."},
+		recheckCase{"bot no longer indexed", func(api *plugintest.API) {
+			api.On("KVGet", kvBotIndexPrefix+manageTestBotID).Return(nil, nil)
+		}, "The bot is no longer managed by Request Hub. Deny this request instead."},
+		recheckCase{"index lookup fails", func(api *plugintest.API) {
+			api.On("KVGet", kvBotIndexPrefix+manageTestBotID).Return(nil, testAppErr("db down"))
+		}, approvalCheckRetryText},
+		recheckCase{"bot deleted", func(api *plugintest.API) {
+			api.On("GetBot", manageTestBotID, true).Return(nil, notFoundErr())
+		}, "The bot no longer exists. Deny this request instead."},
+		recheckCase{"bot lookup fails", func(api *plugintest.API) {
+			api.On("GetBot", manageTestBotID, true).Return(nil, testAppErr("db down"))
+		}, approvalCheckRetryText},
+		recheckCase{"bot disabled", func(api *plugintest.API) {
+			api.On("GetBot", manageTestBotID, true).Return(&model.Bot{UserId: manageTestBotID, DeleteAt: 1}, nil)
+		}, "The bot is disabled. Deny this request instead."},
+		recheckCase{"requester left the first webhook channel", func(api *plugintest.API) {
+			api.On("GetChannelMember", "ch1", "u_req").Return(nil, notFoundErr())
+		}, "The requester is no longer a member of the channel. Deny this request instead."},
+		recheckCase{"second webhook channel archived", func(api *plugintest.API) {
+			api.On("GetChannel", "ch2").Return(&model.Channel{Id: "ch2", Name: "news", DeleteAt: 1}, nil)
+		}, "~news has been archived. Deny this request instead."},
+		recheckCase{"outgoing webhook channel made private", func(api *plugintest.API) {
+			api.On("GetChannel", "ch2").Return(&model.Channel{Id: "ch2", Name: "news", Type: model.ChannelTypePrivate}, nil)
+		}, "Outgoing webhooks need a public channel, and ~news is no longer public. Deny this request instead."},
+	)
+	defaults := func(api *plugintest.API) {
+		manageIndexStub(owned)(api)
+		api.On("GetBot", manageTestBotID, true).Return(&model.Bot{UserId: manageTestBotID, Username: "svc"}, nil).Maybe()
+		api.On("GetUser", "u_req").Return(regularUser(), nil).Maybe()
+		for _, id := range []string{"ch1", "ch2"} {
+			api.On("GetChannel", id).Return(&model.Channel{Id: id, Name: id, Type: model.ChannelTypeOpen}, nil).Maybe()
+			api.On("GetChannelMember", id, "u_req").Return(&model.ChannelMember{}, nil).Maybe()
+		}
+	}
+	newRecord := func(state twoStepState) *botManageRequest {
+		return &botManageRequest{
+			ID: "r1", RequesterID: "u_req", BotUserID: manageTestBotID, BotUsername: "svc", ApprovalPostID: "post1",
+			Webhooks: []botWebhookSpec{
+				{Type: webhookTypeIncoming, ChannelID: "ch1"},
+				{Type: webhookTypeOutgoing, ChannelID: "ch2", CallbackURL: "https://hooks.example.com/a"},
+			},
+			WebhooksOriginally: 2, twoStepState: state,
+		}
+	}
+	for _, step := range []struct {
+		name  string
+		state twoStepState
+	}{
+		{"security step", twoStepState{}},
+		{"system step", securityStepDone()},
+	} {
+		t.Run(step.name, func(t *testing.T) {
+			runRecheckCases(t, cases, botManageActionHandler, kvBotManageRequestPrefix+"r1", newRecord(step.state), defaults)
+		})
+	}
+	t.Run("remainder retry", func(t *testing.T) {
+		parked := newRecord(twoStepState{SecurityApproverID: "sec1", SecurityApprovedAt: 1, SystemApproverID: "sys1", SystemApprovedAt: 2})
+		parked.MembershipApplied = true
+		runRecheckCases(t, cases, botManageActionHandler, kvBotManageRequestPrefix+"r1", parked, defaults)
 	})
 }

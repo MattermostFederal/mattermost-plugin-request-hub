@@ -278,6 +278,9 @@ func (p *Plugin) submitBotManageRequest(requesterID string, in botManageInput) (
 			if _, ok := eligible[w.ChannelID]; !ok {
 				return "", errors.Errorf("Webhook %d: the bot must be a member of that channel (add it on this ticket first if needed).", i+1)
 			}
+			if _, targetErr := p.requireWebhookTargetChannel(requester, w.ChannelID, w.Type); targetErr != nil {
+				return "", errors.Wrapf(targetErr, "webhook %d channel", i+1)
+			}
 		}
 	}
 
@@ -562,7 +565,7 @@ func (p *Plugin) decideBotManageRequest(actingUserID, requestID, clickedPostID s
 	})
 
 	canSec, canSys := p.twoStepPools(actingUser, "bot update")
-	requester, _ := p.API.GetUser(req.RequesterID)
+	requester, requesterErr := p.API.GetUser(req.RequesterID)
 	cards := newDecisionCards(req.ID, clickedPostID, req.ApprovalPostID).
 		withSubject(pendingKindBotManage, req.RequesterID, actingUser, &req, req.Exercise)
 
@@ -592,13 +595,20 @@ func (p *Plugin) decideBotManageRequest(actingUserID, requestID, clickedPostID s
 		})
 	}
 
-	// Remainder retry: membership/token already applied; only webhooks left.
-	if req.MembershipApplied && len(req.Webhooks) > 0 && req.WebhooksOriginally > len(req.Webhooks) {
+	// Remainder retry: both approvals and membership/token are done; only
+	// webhooks are left. Only a parked record has MembershipApplied set.
+	if req.MembershipApplied && len(req.Webhooks) > 0 {
 		if !canSec && !canSys {
 			return decisionResult{Reply: "You don't have permission to approve this request."}
 		}
 		if req.RequesterID != "" && actingUser.Id == req.RequesterID {
 			return decisionResult{Reply: "You created this request — you cannot approve it. Another security or system approver must review this ticket."}
+		}
+		if msg := p.botManageApprovalBlocker(&req, requester, requesterErr); msg != "" {
+			return decisionResult{Reply: msg}
+		}
+		if msg := p.webhookSpecsCreatorBlocker(req.Webhooks, actingUser.Id); msg != "" {
+			return decisionResult{Reply: msg}
 		}
 		if res, ok := p.claimRecord(key, rawReq, cards, "bot manage request"); !ok {
 			return res
@@ -611,6 +621,12 @@ func (p *Plugin) decideBotManageRequest(actingUserID, requestID, clickedPostID s
 		return twoStepBlocked(cards, actingUser.Username, reason, p.botManageProgressHeader(req.Exercise), func(title, notice string) *model.MessageAttachment {
 			return p.botManageApprovalAttachmentWithNotice(&req, requester, notice)
 		})
+	}
+
+	// Re-check what submit checked, before either step, so neither step is
+	// filled on a ticket that can no longer be carried out.
+	if msg := p.botManageApprovalBlocker(&req, requester, requesterErr); msg != "" {
+		return decisionResult{Reply: msg}
 	}
 
 	newState := p.applyTwoStepApproval(req.twoStepState, step, actingUser, model.GetMillis())
@@ -626,6 +642,9 @@ func (p *Plugin) decideBotManageRequest(actingUserID, requestID, clickedPostID s
 		})
 	}
 
+	if msg := p.webhookSpecsCreatorBlocker(req.Webhooks, actingUser.Id); msg != "" {
+		return decisionResult{Reply: msg}
+	}
 	if res, ok := p.claimRecord(key, rawReq, cards, "bot manage request"); !ok {
 		return res
 	}
