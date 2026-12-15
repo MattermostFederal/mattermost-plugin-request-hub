@@ -24,6 +24,7 @@ export type ComplianceSectionRow = {
 };
 
 type DraftRow = ComplianceSectionRow & {
+
     /** Stable React key; never derived from editable title/id. */
     draftKey: string;
 };
@@ -250,6 +251,7 @@ export const ComplianceSectionsEditor: React.FC<Props> = (props) => {
                 return r;
             }
             const merged = {...r, ...patch};
+
             // Keep section id stable while editing title (avoids focus loss + hash churn).
             if (patch.title !== undefined && (!merged.id || merged.id.startsWith('section_'))) {
                 merged.id = slugSectionID(patch.title, idx);
