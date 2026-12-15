@@ -143,7 +143,7 @@ test.describe('plugin entry point', () => {
         const r = await recorded(page);
         expect(r.errors).toEqual(['[channel-requests] channel-header button failed to initialize']);
         expect(r.menus).toHaveLength(9);
-        expect(r.adminSettings).toHaveLength(7);
+        expect(r.adminSettings).toHaveLength(8);
     });
 
     test('skips the admin console settings on servers without them', async ({mount, page}) => {
