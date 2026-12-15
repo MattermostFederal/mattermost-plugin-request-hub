@@ -3,6 +3,7 @@
 // approve and deny by request ID. API only, no browser.
 import type {Post} from '@mattermost/types/posts';
 
+import {DECLARE} from '../helpers/bots';
 import {expect, test} from '../helpers/fixtures';
 import {ADMIN, cardRequestId, HUB_BOT, PLUGIN_ID, REQUEST_CHANNELS, uid, type RequestHub, type TestUser} from '../helpers/requesthub';
 import {expectNoRequest, helpSubcommands, listedIds, listRows, outsideCode} from '../helpers/slash';
@@ -294,8 +295,15 @@ test.describe('inline request forms refuse what they cannot submit', () => {
             ['bot goodbot Some Bot --description made by hand', usage('unknown option `--description`', 'bot')],
             ['bot goodbot Some Bot --token', usage('unknown option `--token`', 'bot')],
             ['bot goodbot Some Bot --accept-compliance yes', usage('`--accept-compliance` takes no value', 'bot')],
-            ['bot goodbot Some Bot', /^Bot requests need you to accept this statement:\n\n> MATTERMOST REQUEST HUB .+\n\nTo accept it, run the command again with `--accept-compliance`\.$/s],
+            ['bot goodbot Some Bot', "A purpose is required: describe what the bot does and why. This becomes the bot's profile description."],
         ]);
+        await expectNoRequest(hub, user);
+
+        await hub.withPluginConfig({botcomplianceenabled: true}, async () => {
+            await expectReplies(hub, user, [
+                [`bot goodbot Some Bot ${DECLARE}`, /^Bot requests need you to accept this statement:\n\n> Authorized use only\n.+\n\nTo accept it, run the command again with `--accept-compliance`\.$/s],
+            ]);
+        });
         await expectNoRequest(hub, user);
     });
 
