@@ -776,6 +776,9 @@ test.describe('team menu', () => {
         await expect(adminForm).toBeVisible();
         await expect(page.locator('#backdropForMenuComponent')).toHaveCount(0);
         await adminForm.locator('button', {hasText: 'Submit request'}).click();
+        // Wait for the submit response: ending the test before it is back
+        // aborts the request while the plugin is still answering.
+        await expect(adminForm.locator('.alert-success')).toBeVisible();
         const [card, id] = await cardFor(hub, requester);
         expect(await hub.kv(`team_admin_request_${id}`)).toMatchObject({team_id: hub.teamId, nominee_ids: [requester.id]});
         expect(actionIds(card)).toEqual(['approve', 'deny']);

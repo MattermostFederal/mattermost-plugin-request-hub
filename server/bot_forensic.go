@@ -6,6 +6,7 @@ import (
 	"encoding/csv"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -218,8 +219,9 @@ func (p *Plugin) buildForensicExport(f auditExportFilter, filename string) (*aud
 }
 
 // scrubForensicExportURLs returns a shallow copy of fx with declared
-// integration and architecture URLs scrubbed (no userinfo, query, or
-// fragment) so JSON and forensic.json match CSV/PDF inventory hygiene.
+// integration and architecture URLs, and the questionnaire's link answers,
+// scrubbed (no userinfo, query, or fragment) so JSON and forensic.json
+// match CSV/PDF inventory hygiene.
 func scrubForensicExportURLs(fx *forensicExport) *forensicExport {
 	if fx == nil {
 		return nil
@@ -229,6 +231,7 @@ func scrubForensicExportURLs(fx *forensicExport) *forensicExport {
 		idx := *fx.Index
 		idx.IntegrationURL = inventoryEndpointCell(idx.IntegrationURL)
 		idx.ArchitectureURL = inventoryEndpointCell(idx.ArchitectureURL)
+		idx.Questionnaire = inventoryQuestionnaire(idx.Questionnaire)
 		out.Index = &idx
 	}
 	if fx.History != nil {
@@ -240,7 +243,8 @@ func scrubForensicExportURLs(fx *forensicExport) *forensicExport {
 }
 
 // scrubExportURLFieldsInJSON rewrites integration_endpoint and
-// architecture_url string fields inside a request snapshot blob.
+// architecture_url string fields inside a request snapshot blob, and the
+// link answers of its questionnaire.
 func scrubExportURLFieldsInJSON(raw json.RawMessage) json.RawMessage {
 	if len(raw) == 0 {
 		return raw
@@ -261,6 +265,9 @@ func scrubExportURLFieldsInJSON(raw json.RawMessage) json.RawMessage {
 			changed = true
 		}
 	}
+	if scrubQuestionnaireURLAnswers(obj["questionnaire"]) {
+		changed = true
+	}
 	if !changed {
 		return raw
 	}
@@ -269,6 +276,37 @@ func scrubExportURLFieldsInJSON(raw json.RawMessage) json.RawMessage {
 		return raw
 	}
 	return out
+}
+
+// scrubQuestionnaireURLAnswers scrubs, in place, the value of each
+// questionnaireURLFields answer in a decoded questionnaire object. It
+// reports whether anything changed.
+func scrubQuestionnaireURLAnswers(q any) bool {
+	qm, ok := q.(map[string]any)
+	if !ok {
+		return false
+	}
+	answers, ok := qm["answers"].([]any)
+	if !ok {
+		return false
+	}
+	changed := false
+	for _, a := range answers {
+		am, ok := a.(map[string]any)
+		if !ok {
+			continue
+		}
+		field, _ := am["field"].(string)
+		value, ok := am["value"].(string)
+		if !ok || !slices.Contains(questionnaireURLFields, field) {
+			continue
+		}
+		if scrubbed := inventoryEndpointCell(value); scrubbed != value {
+			am["value"] = scrubbed
+			changed = true
+		}
+	}
+	return changed
 }
 
 // encodeForensicZip writes the dense CSV pack Security opens in a spreadsheet,

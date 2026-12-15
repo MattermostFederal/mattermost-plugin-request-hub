@@ -85,6 +85,27 @@
                 "help_text": "The statement bot requesters accept. Leave blank for the built-in statement: the requester won't misuse the bot and is responsible for everything done with it, its tokens and its webhooks. Changing it doesn't change what earlier requesters accepted."
             },
             {
+                "key": "BotQuestionnaireRequired",
+                "display_name": "Require bot questionnaire",
+                "type": "bool",
+                "default": false,
+                "help_text": "When enabled, a bot request must attach the completed bot questionnaire (a fillable PDF the bot form prefills). Its answers are read from the PDF, shown on the approval card and in the approval thread, and kept with the request. The slash command and Agents (MCP) can't submit bot requests while this is on. When disabled, attaching it is optional."
+            },
+            {
+                "key": "BotQuestionnaireTemplate",
+                "display_name": "Bot questionnaire template",
+                "type": "custom",
+                "default": "",
+                "help_text": "The fillable PDF bot requesters download and attach. Upload your own to ask your own questions: each field's tooltip is the question, and its Required checkbox says whether it must be answered. See the admin guide for the field names that are prefilled from the bot form."
+            },
+            {
+                "key": "BotQuestionnaireCardFields",
+                "display_name": "Bot questionnaire card fields",
+                "type": "text",
+                "default": "data",
+                "help_text": "Field names from the questionnaire template whose answers are shown on the approval card and in the security spreadsheet export, separated by commas (at most 6). Every answer is always posted in the approval thread."
+            },
+            {
                 "key": "AllowWebhookRequests",
                 "display_name": "Allow webhook requests",
                 "type": "bool",

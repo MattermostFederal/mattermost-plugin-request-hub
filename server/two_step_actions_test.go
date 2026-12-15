@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/mattermost/mattermost/server/public/model"
 	"github.com/mattermost/mattermost/server/public/plugin/plugintest"
@@ -756,4 +757,47 @@ func TestHandleWebhookAction_UndeliverableURLRemovalFailureAsksAdmin(t *testing.
 	api.AssertCalled(t, "KVDelete", kvApprovalCardsPrefix+"r1")
 	require.Equal(t, []string{eventUndelivered}, eventNames(*events))
 	require.Equal(t, false, (*events)[0].Detail["removed"])
+}
+
+// A final approval waits while a fresh submit may still be attaching its
+// questionnaire, but not once the attach has had time to finish: a copy
+// still held then means the attach failed, and the approval goes ahead.
+func TestHandleBotAction_QuestionnaireAttachWait(t *testing.T) {
+	for name, tc := range map[string]struct {
+		age      time.Duration
+		wantWait bool
+	}{
+		"just submitted":     {age: 0, wantWait: true},
+		"attach long failed": {age: questionnaireAttachWait + time.Minute, wantWait: false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			api := &plugintest.API{}
+			stubLogs(api)
+			p := newTestPlugin(api)
+			req := pendingBotRequest(securityStepDone())
+			req.Questionnaire = &questionnaireAnswers{Template: "Bot Request Questionnaire"}
+			req.CreatedAt = model.GetMillis() - tc.age.Milliseconds()
+			raw := mustMarshal(t, req)
+			stubSystemAdmin(api)
+			stubRequester(api)
+			api.On("GetUser", "sec1").Return(&model.User{Id: "sec1", Username: "sec"}, nil)
+			api.On("KVGet", kvBotRequestPrefix+"r1").Return(raw, nil)
+			api.On("KVGet", kvQuestionnaireUnpostedPrefix+"r1").Return([]byte("%PDF-1.7"), nil).Maybe()
+			// Past the wait it goes on to claim the request (refused here,
+			// which is enough to show it didn't wait).
+			api.On("KVCompareAndDelete", kvBotRequestPrefix+"r1", raw).Return(false, nil).Maybe()
+			api.On("GetPost", "post1").Return(requestCardPost(), nil).Maybe()
+			api.On("KVGet", kvApprovalCardsPrefix+"r1").Return(nil, nil).Maybe()
+
+			resp := runAsAdmin(t, p, botActionHandler, true)
+
+			if tc.wantWait {
+				require.Contains(t, resp.EphemeralText, "still being attached")
+				api.AssertNotCalled(t, "KVCompareAndDelete", kvBotRequestPrefix+"r1", raw)
+				return
+			}
+			require.NotContains(t, resp.EphemeralText, "still being attached")
+			api.AssertCalled(t, "KVCompareAndDelete", kvBotRequestPrefix+"r1", raw)
+		})
+	}
 }

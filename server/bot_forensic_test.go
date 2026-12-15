@@ -678,25 +678,51 @@ func TestSubmitAuditExportWebapp_Forensic(t *testing.T) {
 
 func TestScrubForensicExportURLs(t *testing.T) {
 	rawURL := "https://" + "user:secret@" + "ci.example/hooks/mm?token=x"
-	req, err := json.Marshal(map[string]string{
+	archAnswer := "https://docs.example/doc?token=" + "secret#frag"
+	questionnaire := func() *questionnaireAnswers {
+		return &questionnaireAnswers{Template: "Acme", Answers: []questionnaireAnswer{
+			{Field: qfIntegrationEndpoint, Label: "Endpoint", Value: rawURL},
+			{Field: qfArchitectureLink, Label: "Architecture", Value: archAnswer},
+			{Field: "data", Label: "Data", Value: "builds?token=kept"},
+		}}
+	}
+	req, err := json.Marshal(map[string]any{
 		"integration_endpoint": rawURL,
 		"architecture_url":     "https://" + "tok:pass@" + "docs.example/arch?sig=1",
 		"purpose":              "keeps other fields",
+		"questionnaire":        questionnaire(),
 	})
 	require.NoError(t, err)
 	fx := &forensicExport{
-		BotID:   "b1",
-		Index:   &botIndexEntry{IntegrationURL: rawURL, ArchitectureURL: "https://" + "a:b@" + "docs.example/a?q=1"},
+		BotID: "b1",
+		Index: &botIndexEntry{
+			IntegrationURL: rawURL, ArchitectureURL: "https://" + "a:b@" + "docs.example/a?q=1",
+			Questionnaire: questionnaire(),
+		},
 		History: &requestHistory{RequestID: "r1", Request: req},
 	}
 	out := scrubForensicExportURLs(fx)
 	require.Equal(t, "https://ci.example/hooks/mm", out.Index.IntegrationURL)
 	require.Equal(t, "https://docs.example/a", out.Index.ArchitectureURL)
 	require.Equal(t, rawURL, fx.Index.IntegrationURL, "original is not mutated")
+	require.Equal(t, "https://ci.example/hooks/mm", out.Index.Questionnaire.Answers[0].Value)
+	require.Equal(t, "https://docs.example/doc", out.Index.Questionnaire.Answers[1].Value)
+	require.Equal(t, "builds?token=kept", out.Index.Questionnaire.Answers[2].Value)
+	require.Equal(t, archAnswer, fx.Index.Questionnaire.Answers[1].Value, "original answers are not mutated")
 
-	var snap map[string]string
+	var snap struct {
+		IntegrationEndpoint string                `json:"integration_endpoint"`
+		ArchitectureURL     string                `json:"architecture_url"`
+		Purpose             string                `json:"purpose"`
+		Questionnaire       *questionnaireAnswers `json:"questionnaire"`
+	}
 	require.NoError(t, json.Unmarshal(out.History.Request, &snap))
-	require.Equal(t, "https://ci.example/hooks/mm", snap["integration_endpoint"])
-	require.Equal(t, "https://docs.example/arch", snap["architecture_url"])
-	require.Equal(t, "keeps other fields", snap["purpose"])
+	require.Equal(t, "https://ci.example/hooks/mm", snap.IntegrationEndpoint)
+	require.Equal(t, "https://docs.example/arch", snap.ArchitectureURL)
+	require.Equal(t, "keeps other fields", snap.Purpose)
+	require.Equal(t, "https://ci.example/hooks/mm", snap.Questionnaire.Answers[0].Value)
+	require.Equal(t, "https://docs.example/doc", snap.Questionnaire.Answers[1].Value)
+	require.Equal(t, "builds?token=kept", snap.Questionnaire.Answers[2].Value)
+	require.Equal(t, "Acme", snap.Questionnaire.Template)
+	require.NotContains(t, string(out.History.Request), "secret")
 }
