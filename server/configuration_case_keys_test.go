@@ -11,10 +11,10 @@ func TestNormalizePluginSettingsMap_LowercaseWinsOverPascalCase(t *testing.T) {
 	require.NoError(t, err)
 
 	raw := map[string]any{
-		"AllowChannelRequests": true,  // stale PascalCase
-		"allowchannelrequests": false, // System Console / e2e last write
-		"ApprovalTeam":         "old",
-		"approvalteam":         "new",
+		"AllowChannelRequests":   true,  // stale PascalCase
+		"allowchannelrequests":   false, // System Console / e2e last write
+		"ApprovalTeam":           "old",
+		"approvalteam":           "new",
 		"BotComplianceStatement": "legacy", // non-setting, keep
 	}
 	cleaned, changed := normalizePluginSettingsMap(raw, canonical)
@@ -42,8 +42,8 @@ func TestMisCasedPluginSettingKeys(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, []string{"AllowChannelRequests", "TwoStepApproverMode"},
 		misCasedPluginSettingKeys(map[string]any{
-			"AllowChannelRequests": true,
+			"AllowChannelRequests":  true,
 			"allowbottokenrequests": true,
-			"TwoStepApproverMode":  "system_admin",
+			"TwoStepApproverMode":   "system_admin",
 		}, canonical))
 }
