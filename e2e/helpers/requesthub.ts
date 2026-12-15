@@ -38,6 +38,9 @@ export const USERS = ['alice', 'bob', 'carol', 'tadmin'] as const;
 export type PluginConfig = Record<string, unknown>;
 export const DEFAULT_PLUGIN_CONFIG: PluginConfig = {
     approvalteam: TEAM,
+    // Persist explicitly so the Terms opt-in preserve migration does not treat
+    // this seeded config as a pre-opt-in upgrade and force Terms on.
+    botcomplianceenabled: false,
     // Specs submit bots over REST; the questionnaire spec turns it on.
     botquestionnairerequired: false,
     botquestionnairecardfields: 'data',
