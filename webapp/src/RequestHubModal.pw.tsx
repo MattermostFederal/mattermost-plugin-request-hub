@@ -154,16 +154,56 @@ test.describe('RequestHubModal', () => {
         expect(await tiles(page)).not.toContain('Request a Webhook');
     });
 
-    test('hides Request Team Admin and Team Members from a Team Admin', async ({mount, page}) => {
+    test('hides Team Admin, Team Members, and Channel from a Team Admin who can create channels', async ({mount, page}) => {
         await routeConfig(page);
         await mount(
             <StoreHarness
                 pluginState={open}
                 entities={{
+                    users: {currentUserId: 'me', profiles: {me: {roles: 'system_user'}}},
                     teams: {
                         currentTeamId: 'team1',
                         teams: {team1: {id: 'team1', display_name: 'Team One', name: 'team-one'}},
                         myMembers: {team1: {roles: 'team_user team_admin', scheme_admin: false}},
+                    },
+                    roles: {
+                        roles: {
+                            team_admin: {permissions: ['create_public_channel']},
+                            team_user: {permissions: []},
+                            system_user: {permissions: []},
+                        },
+                    },
+                }}
+            ><RequestHubModal/></StoreHarness>,
+        );
+        await configLoaded(page);
+        await expect(page.getByText('Request Guest Invite')).toBeVisible();
+        const shown = await tiles(page);
+        expect(shown).not.toContain('Request Team Admin');
+        expect(shown).not.toContain('Request Team Members');
+        expect(shown).not.toContain('Request a Channel');
+        expect(shown).toContain('Request a Team');
+        expect(shown).toContain('Request Channel Admin');
+    });
+
+    test('keeps Request a Channel for a Team Admin whose scheme has no create permission', async ({mount, page}) => {
+        await routeConfig(page);
+        await mount(
+            <StoreHarness
+                pluginState={open}
+                entities={{
+                    users: {currentUserId: 'me', profiles: {me: {roles: 'system_user'}}},
+                    teams: {
+                        currentTeamId: 'team1',
+                        teams: {team1: {id: 'team1', display_name: 'Team One', name: 'team-one'}},
+                        myMembers: {team1: {roles: 'team_user team_admin', scheme_admin: false}},
+                    },
+                    roles: {
+                        roles: {
+                            team_admin: {permissions: []},
+                            team_user: {permissions: []},
+                            system_user: {permissions: []},
+                        },
                     },
                 }}
             ><RequestHubModal/></StoreHarness>,
@@ -174,7 +214,6 @@ test.describe('RequestHubModal', () => {
         expect(shown).not.toContain('Request Team Admin');
         expect(shown).not.toContain('Request Team Members');
         expect(shown).toContain('Request a Channel');
-        expect(shown).toContain('Request a Team');
     });
 
     test('hides channel, channel admin, team, and team member tiles from a System Admin', async ({mount, page}) => {
