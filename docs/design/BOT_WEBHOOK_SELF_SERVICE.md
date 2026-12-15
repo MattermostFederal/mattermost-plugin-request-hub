@@ -1,24 +1,24 @@
 # Design: Bot + webhook self-service
 
-**Status:** decisions locked (P0)  
+**Status:** decisions locked (P0), revised 2026-12-14 evening  
 **Stacked on:** #126 (`fix/respect-channel-create-permissions`) → #120 → `main`  
-**Goal:** Make Request Hub a self-service path for **bot owners** to create bots, attach webhooks (one per ticket), and later change an existing bot (token, webhooks, channel membership) under the same governance model.
+**Goal:** Make Request Hub a self-service path for **bot owners** to create bots, attach one or more webhooks, and later change an existing bot (token, webhooks, channel membership) under the same governance model, reusing the existing **Bot token lifetime** + reminder workflow.
 
 This document is the product and engineering contract for follow-up implementation PRs. It does not ship behavior by itself.
 
 ---
 
-## Decisions locked (2026-12-14)
+## Decisions locked
 
 | # | Topic | Decision |
 |---|--------|----------|
-| 1 | Who can **manage** | **Owner only** (not backup owner). Backup owner stays for continuity / inventory, not manage requests. |
-| 2 | Max hooks per ticket | **1** (incoming **or** outgoing). Need hooks in two channels → two tickets (create + manage, or two manage). Secret DM must name the **webhook display name** and **channel**. |
-| 3 | Webhook channel rule | Hook target channel must be one the **bot is already a member of** (on create: home / membership list for that ticket; on manage: current membership). No “pick any channel and auto-join for the hook.” |
-| 4 | Token rotate | **Leave previous token valid.** Issue/DM the new one; owner revokes the old one in System Console (or a later RH “revoke” op) if they want. Greenfield: no RH bots live in customer envs yet, so no migration of existing tokens. |
-| 5 | Bots outside RH index | **Out of scope** for manage. See [Non-RH bots and declaration deadlines](#non-rh-bots-and-declaration-deadlines-later) for a later adopt + Terms/use-case refresh policy. |
-| 6 | Partial failure | With max 1 hook, multi-hook partial apply is moot. Still: if bot create succeeds and the single hook create fails, keep today’s pattern (card pending, retry hook; do not roll back the bot). See [Why a hook create can fail](#why-a-hook-create-can-fail). |
-| 7 | UI naming / entry | **One Hub entry**, toggle inside the modal. Prefer Hub tile / menu label **Bot requests** (covers create + update). Modal title follows mode: **Request a new bot** vs **Update a bot I own**. Avoid “Bot Management” (sounds like instant admin, not a request). |
+| 1 | Who can **manage** | **Owner only** (not backup owner). |
+| 2 | Hooks per ticket | **Multi-hook allowed** (0..N incoming and/or outgoing in one ticket). Soft cap **5 total hooks per ticket** (protect approvers/API; raise later if needed). Secret DM lists **each** webhook’s **display name** and **channel**. |
+| 3 | Webhook channel rule | Each hook’s channel must be one the **bot is (or will be) a member of** for that ticket. Membership changes are separate ops; no “hook into a channel the bot is not in.” |
+| 4 | Token lifetime / rotate | Use existing System Console **Bot token lifetime** (1–12 months, **default 12**). Every RH-issued token (create or rotate) gets that expiry, the expiry DM text, KV tracking, and the **existing reminder workflow** (weekly from ~1 month out, daily in the last week, final on expiry). Manage “rotate/issue token” is how owners renew when reminders fire (replacing “ask a System Admin / request a new bot” in the reminder copy over time). **Previous token:** leave valid unless/until owner revokes it (Mattermost allows multiple tokens); new token starts a **new** lifetime clock from issue time. |
+| 5 | Bots outside RH index | **Out of scope** for owner manage (including most plugin-created bots). See note after implementation sketch. |
+| 6 | Failed hook in a multi-hook ticket | **Simple sequential best-effort:** create hooks in order; on failure **stop**, keep hooks already created, leave card **pending** with “created K of N; failed on \<name\>/\<channel\>: \<reason\>”; retry creates **only the remainder**. Do **not** roll back the bot or earlier hooks. DM secrets only for hooks that succeeded (name + channel each). |
+| 7 | UI naming / entry | Hub entry: **Bot requests**. Modal modes: **Request a new bot** \| **Update a bot I own**. |
 
 ---
 
@@ -26,162 +26,120 @@ This document is the product and engineering contract for follow-up implementati
 
 | Gap | Today |
 |-----|--------|
-| New bot + webhooks | One bot ticket can ask for token + at most one incoming and one outgoing webhook (home/channel-centric). |
-| Another channel’s webhook | No owner “add another hook” path short of a standalone webhook request that is not tied to bot ownership. |
-| Existing bot | Transfer exists; no owner-facing update flow for rotate token, add webhook, join/leave channel. |
-| Standalone webhooks | Separate form/approval path; little shared UI/validation with bot-attached webhooks. |
-| Ownership | Final approver’s session often creates hooks; requester ownership of hooks vs bot is easy to confuse. |
-
-Users expect: “I own this bot → I can request the integrations that hang off it, including later changes.”
+| New bot + webhooks | Token + at most one incoming and one outgoing; not a clear multi-channel list. |
+| Existing bot | Transfer exists; no owner update for rotate token / add hooks / membership. |
+| Token renew | Reminders exist; path is System Admin or “request a new bot,” not owner update. |
+| Standalone webhooks | Separate path; little shared validation with bot-attached hooks. |
 
 ---
 
-## Mattermost constraints (important)
+## Mattermost constraints
 
-1. **One incoming webhook ≈ one target channel.** Multiple channels ⇒ multiple webhook objects ⇒ **multiple tickets** under the max-1 rule.
-2. **Outgoing webhooks** are channel-scoped and **public channels only**.
-3. **Bot channel membership** is separate from webhooks. Product rule (decision 3): requester may only target a channel the bot is already in; membership changes are their own manage ops.
-4. **API creator** of the hook is still the final approver’s session; secrets DM to the **owner/requester**. DM text must include webhook **name** and **channel**.
+1. **One incoming webhook ≈ one target channel.** Multi-channel ⇒ multiple webhook objects in one ticket (under the soft cap).
+2. **Outgoing webhooks:** public channels only.
+3. **Membership ≠ webhook.** Product rule: hook channel ∈ bot membership for that ticket.
+4. Hook API create still uses the **final approver session**; secrets DM to the owner/requester with **name + channel** per hook.
+
+---
+
+## Token lifetime and reminders (existing design — do not reinvent)
+
+Already shipped:
+
+- Setting: **Bot token lifetime** (`BotTokenLifetimeMonths`), 1–12, default **12**.
+- On issue: token expires after that many months (MM 11.9+); DM includes expiry date.
+- Index: bot + requester + expiry (never the token value).
+- Reminders: weekly from a month before expiry → daily in the last week → one message when expired. If requester is gone, System Admins get reminders. Stops if bot deleted/disabled.
+- Older MM: no server-side expiry; setting/reminders no-op.
+
+**Self-service update** plugs in as the renew path:
+
+1. Reminder tells the owner to open **Bot requests → Update a bot I own → issue/rotate token** (copy change in a later PR).
+2. Approved rotate creates a **new** token with **current** System Console lifetime (not “extend the old one”).
+3. New token is tracked for reminders like any RH-issued token.
+4. Old token stays valid until revoked (owner/System Console). Owner can hold two tokens briefly during cutover.
+
+Greenfield: no RH bots in customer envs yet; index and reminder registration stay clean.
 
 ---
 
 ## Product vision
 
-### Entry and mode switch
+### Entry and modes
 
-- Hub / More actions / Integrations override label: **Bot requests** (or keep current short label but modal clarifies).
-- Modal top toggle:
-  - **Request a new bot**
-  - **Update a bot I own**
+- **Bot requests** → modal toggle **Request a new bot** / **Update a bot I own**.
 
 ### Request a new bot
 
-Keep declaration + Terms + questionnaire as today, then:
+Declaration + Terms + questionnaire as today, then:
 
-- Optional access token.
-- **At most one** webhook (incoming **or** outgoing) via shared builder.
-- Channel for that webhook ⊆ channels the bot will join on this ticket (home required; optional extra membership channels are separate fields, still no hook outside membership).
-- On approve: create bot → memberships → optional token → optional single hook; DM secrets with clear **name + channel** for the hook.
-
-To get a second channel’s webhook: after the bot exists, file **Update a bot I own** (or a second new-bot is wrong).
+- Optional access token (lifetime from System Console).
+- **Webhook list (shared builder):** add rows up to soft cap; each row type, name, description, channel ∈ planned membership; outgoing ⇒ public only.
+- Planned membership: home required; optional extra channels (membership ops), which unlock those channels as hook targets on the same ticket.
+- On approve: bot → memberships → optional token → hooks **in order** with failure rule in decision 6.
+- Token/hook DMs: token with expiry; each successful hook with **name + channel**.
 
 ### Update a bot I own
 
-Picker: RH-indexed bots where `owner_id == me` only.
-
-Snapshot (no secrets): username, home, membership, RH-tracked hook metadata (name, channel, type, ids).
-
-One change-set per ticket (still two-step approval), with **at most one new hook** if a hook is part of the change-set:
+Picker: RH index where `owner_id == me` only.
 
 | Action | Notes |
 |--------|--------|
-| Rotate / issue access token | New token DM; **previous token left valid** (decision 4). |
-| Add one incoming **or** one outgoing webhook | Channel ∈ bot membership; public-only for outgoing. |
-| Add bot to channel(s) | Membership only (enables a later hook ticket for that channel). |
-| Remove bot from channel(s) | Prefer change-home before removing home. |
-| Change home channel / team | Two-step; update inventory. |
-| Update display name / description / purpose | Optional. |
-| Disable / delete bot | Dangerous; System Admin–heavy. |
-| Transfer ownership | Fold existing transfer into this UI over time. |
+| Issue / rotate access token | New token + lifetime setting + reminder index; old left valid. |
+| Add webhook(s) | Up to soft cap per ticket; channel ∈ current membership. |
+| Add / remove channel membership | Enables or retires hook eligibility. |
+| Change home | Two-step; update inventory. |
+| Transfer / disable / delete | Fold or gate carefully (later phases). |
 
-### Standalone webhook requests (composition)
-
-Shared module (composition, not inheritance theater):
+### Shared webhook composition
 
 ```text
 WebhookSpec { type, channelID, displayName, description, callbackURL? }
-WebhookBuilder UI  → Bot new, Bot update, Webhook standalone
-WebhookValidator   → bot membership rule when bot-scoped; public-only outgoing; name limits
-WebhookProvisioner → approver session create; DM with name + channel; audit (never URL in audit)
+WebhookBuilder UI  → new bot, update bot, standalone webhook
+WebhookValidator   → membership rule when bot-scoped; outgoing public-only; cap
+WebhookProvisioner → sequential create; stop on error; DM name+channel; audit ids only
 ```
 
-Standalone path stays for companies that want webhooks without a bot. Optional later: “for bot I own” checkbox that applies the membership rule and RH indexing.
-
 ---
 
-## Why a hook create can fail
+## Why a hook create can fail (and what we do)
 
-Not “hook #2” anymore (max 1). A **single** hook create can still fail after the bot already exists, for example:
+Examples: approver lacks webhook permission in that team; channel archived or no longer public (outgoing); name conflict; transient API error.
 
-- Final approver lacks permission to manage webhooks in that team.
-- Channel was archived or made private (outgoing) between submit and approve.
-- Display name collision / Mattermost API error / transient network.
+**Simple rule (decision 6):**
 
-Today’s bot flow already handles “bot created, extras failed → card stays pending for retry.” Keep that. We are **not** deleting a successfully created bot because the hook failed.
+```text
+for each hook in order:
+  try create
+  on success → record id, queue DM (name + channel)
+  on failure → stop; card pending with K of N + error; retry = remaining only
+```
 
----
-
-## Non-RH bots and declaration deadlines (later)
-
-**v1:** manage is RH-index only. Bots created outside Request Hub do not appear in “Update a bot I own.”
-
-**Later (not P1):** a possible **adopt / claim** flow:
-
-1. Owner (or System Admin) points at an existing Mattermost bot.
-2. Files an adopt request: purpose, backup owner, Terms, questionnaire as required by policy.
-3. On approval, RH writes the bot into the index and treats it like an RH bot afterward.
-
-**Declaration / Terms freshness (separate policy epic):**
-
-- Track whether purpose / Terms / questionnaire meet current policy.
-- If incomplete or Terms version changed: notify owner; start a **grace window** (default 7 days, admin-configurable).
-- If not re-approved in time: **disable RH-issued token and RH-tracked webhooks** (and optionally deactivate the bot), with audit + owner DM.
-- This is independent of adopt; it can also apply to RH-native bots when policy tightens.
-
-No customer RH bots exist yet, so we can design index + token tracking cleanly without migration.
-
----
-
-## Additional use cases
-
-1. **Second channel webhook** — membership manage ticket (if needed) → hook manage ticket (max 1).
-2. **Replace leaked incoming URL** — new hook ticket + later retire-old op (P5).
-3. **Orphan hook** — bot left channel, hook remains; UI offers re-add bot or retire hook.
-4. **Agents/MCP** — after UI: manage + single-hook tools.
-5. **Exercise mode** — seed update tickets.
-6. **Audit / inventory** — N hooks over time per bot; each secret DM names channel + webhook name.
-7. **Terms on secret ops** — short re-assert on update tickets that issue token/webhook.
-8. **Pending quota** — one bot-request ticket (new or update) = one pending slot.
-
-Backup owner **cannot** file manage tickets (decision 1). They remain visible on inventory/cards for human continuity only.
-
----
-
-## Approval model
-
-Every new-bot and update ticket that creates secrets or changes membership uses **existing two-step** approval (security then system).
-
-- New bot / update → `mattermost-bot-requests`.
-- Pure standalone webhook → `mattermost-webhook-requests`.
-
-Card lists the change-set (token yes/no, one hook name+channel, membership deltas).
+Bot and earlier hooks stay. No compensating delete of successful hooks in v1 (simple). Approver retries when the environment is fixed.
 
 ---
 
 ## Phased delivery
 
-| Phase | Scope | Outcome |
-|-------|--------|---------|
-| **P0** | This RFC + decisions locked | Done (this revision) |
-| **P1** | Shared `WebhookSpec` + single-hook UI on **new bot**; membership-gated channel; DM includes name+channel; docs | Create path aligned |
-| **P2** | **Update a bot I own**: owner picker, add one hook, token rotate (leave old valid) | Core self-service |
-| **P3** | Channel add/remove + change home on update | Membership self-service |
-| **P4** | Standalone webhook uses shared builder | DRY |
-| **P5** | Retire/rotate hooks, disable bot, Agents, exercise; optional adopt + Terms grace epic | Hardening / policy |
-
-Each phase is its own PR stacked toward `main` after #120/#126.
+| Phase | Scope |
+|-------|--------|
+| **P0** | This RFC |
+| **P1** | Shared builder + **multi-hook** on new bot; membership-gated channels; sequential provision + pending remainder; DMs with name+channel; token still uses lifetime setting |
+| **P2** | **Update a bot I own**: picker, multi-hook add, token rotate wired to lifetime + reminder index; reminder copy points here |
+| **P3** | Membership add/remove + change home |
+| **P4** | Standalone webhook uses shared builder |
+| **P5** | Retire hooks, disable bot, Agents, exercise; optional adopt / Terms-grace |
 
 ---
 
 ## Non-goals (v1)
 
 - Instant mutate without approval.
-- More than one webhook per ticket.
 - Backup owner manage.
+- Owner manage of non-RH / plugin-owned bots (see below).
+- Auto-revoke previous token on rotate.
+- Roll back bot or successful hooks when a later hook fails.
 - One webhook URL targeting many channels.
-- Manage for bots not in the RH index.
-- Auto-revoke on token rotate.
-- Full Integrations-page replacement for System Admins.
 
 ---
 
@@ -189,29 +147,45 @@ Each phase is its own PR stacked toward `main` after #120/#126.
 
 **Server**
 
-- Bot create payload: optional single `WebhookSpec` (not a list).
-- `bot_manage` (or bot subtype) with `bot_user_id` + ops; owner-only authorization against index.
-- Index list for picker: `owner_id == requester`.
-- Provisioner: create at most one hook; DM body includes display name + channel display/name; audit ids only.
-- Token rotate: create new token, DM it, **do not** revoke previous.
+- Payload: `webhooks: []WebhookSpec` (cap 5).
+- `bot_manage` owner-only against index.
+- Provisioner loop with remainder-on-retry state on the request record.
+- Token issue/rotate: `BotTokenLifetimeMonths`, expiry index, reminder job unchanged.
 
 **Webapp**
 
-- Shared `WebhookBuilder` (single row).
-- Modal modes + copy: **Bot requests** entry; **Request a new bot** / **Update a bot I own**.
-- Channel picker filtered to bot membership (planned membership on create).
+- Multi-row `WebhookBuilder`; membership-filtered channel pickers.
+- Modes + **Bot requests** labeling.
 
 **Docs**
 
-- `BOT_REQUEST_GUIDE.md`, `WEBHOOK_REQUEST_GUIDE.md`, admin guide.
+- Bot / webhook / admin guides; reminder text → update path.
 
 ---
 
 ## Success criteria
 
-- Owner requests a new bot with **one** webhook; DM states webhook **name** and **channel**.
-- Owner updates that bot to add a webhook in a **second** channel only after the bot is a member there (separate membership update if needed), one hook per ticket.
-- Owner rotates token; old token still works until manually revoked.
-- Backup owner does not see bots in the update picker as manageable.
-- Non-RH bots do not appear in update picker.
-- Approvers see the change-set; secrets only in auto-delete DMs.
+- Owner creates a bot with **two** hooks in **two** member channels in one ticket; DM lists each name + channel.
+- If the second hook fails, first hook and bot remain; card pending; retry creates only the second.
+- Token issue/rotate respects **Bot token lifetime** and existing reminders.
+- Owner-only update picker; backup owner cannot manage.
+- Non-RH bots absent from picker.
+
+---
+
+## Plugin-owned and other non-RH bots (answer after P0 doc work)
+
+Mattermost bots created by **other plugins** (or System Console outside RH) are not in the RH bot index. Same as decision 5 for v1: **they do not appear under “Update a bot I own.”**
+
+Why:
+
+- RH does not know owner/backup, declaration, Terms, or which tokens/hooks it issued.
+- The **plugin** that created the bot usually owns its lifecycle (create/disable/token). Fighting that with RH manage invites split-brain.
+
+Later options (not v1):
+
+1. **Stay out of scope** — plugin bots stay plugin-managed; RH only manages RH-created bots.
+2. **System Admin adopt** — explicit claim into RH index after Terms/questionnaire; then owner manage applies. High trust; audit “adopted from plugin/external.”
+3. **Never adopt plugin bots** — detect plugin/bot-account metadata and refuse adopt so RH cannot steal another plugin’s bot.
+
+Recommendation: **(1) for v1**, design adopt as **(2) System Admin–only** if a customer ever needs RH governance over a pre-existing bot, and **refuse silent adopt of bots still owned by an active plugin** unless that plugin is gone or an admin force-adopts with acknowledgment.
