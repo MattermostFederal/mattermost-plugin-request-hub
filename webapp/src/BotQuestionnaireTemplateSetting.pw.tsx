@@ -93,6 +93,7 @@ test.describe('BotQuestionnaireTemplateSetting', () => {
         const button = page.getByRole('button', {name: 'Upload template (PDF)'});
         await button.focus();
         await expect(button).toBeFocused();
+
         // Space activates the focused button (same as a click). Prefer the
         // labeled input over waiting on filechooser — CT headless is flaky
         // when a button programmatically clicks a hidden file input.
