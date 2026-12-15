@@ -447,7 +447,7 @@ func (p *Plugin) OnConfigurationChange() error {
 
 	if raw := strings.TrimSpace(configuration.BotComplianceSections); raw != "" {
 		if _, ok := parseBotComplianceSections(raw); !ok {
-			p.API.LogError("channel-requests: BotComplianceSections is invalid; using built-in Terms until an admin fixes Custom Terms",
+			p.API.LogError("channel-requests: BotComplianceSections is invalid; bot submissions that require Terms are blocked until an admin fixes Custom Terms",
 				"length", len(raw))
 		}
 	}

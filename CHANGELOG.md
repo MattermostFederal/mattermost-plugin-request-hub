@@ -5,6 +5,12 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Changed
+
+* **Require bot Terms acceptance** defaults to **off** (opt-in). Fresh installs and configs that never stored the setting no longer require Terms before a bot request. If you relied on the previous default-on behavior, turn **Require bot Terms acceptance** back on after upgrade. Installs that already saved `true` keep requiring Terms. Terms can now be a multi-section pack (built-in or custom); invalid custom JSON blocks new bot submissions until fixed instead of silently using the built-in pack.
+
 ## [0.7.1](https://github.com/MattermostFederal/mattermost-plugin-request-hub/compare/v0.7.0...v0.7.1) (2026-12-01)
 
 
