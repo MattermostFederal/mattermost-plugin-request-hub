@@ -289,7 +289,8 @@ test.describe('inline request forms refuse what they cannot submit', () => {
             ['bot goodbot Some Bot --owner @nosuchuser', 'unknown user: `nosuchuser`'],
             ['bot goodbot Some Bot --owner @carol @bob', usage('`--owner` takes exactly one value', 'bot')],
             ['bot goodbot Some Bot --purpose', usage('`--purpose` needs some text', 'bot')],
-            ['bot goodbot Some Bot --integration', usage('`--integration` needs an https URL', 'bot')],
+            ['bot goodbot Some Bot --backup-owner @', usage('name the backup owner as `@user`', 'bot')],
+            ['bot goodbot Some Bot --integration https://ci.example/hook', usage('unknown option `--integration`', 'bot')],
             ['bot goodbot Some Bot --description made by hand', usage('unknown option `--description`', 'bot')],
             ['bot goodbot Some Bot --token', usage('unknown option `--token`', 'bot')],
             ['bot goodbot Some Bot --accept-compliance yes', usage('`--accept-compliance` takes no value', 'bot')],
@@ -568,7 +569,7 @@ test.describe('approve and deny by ID', () => {
         const requester = await hub.createUser();
         const botName = uid('bot'); // bot usernames are 3-22 characters
         await hub.withPluginConfig({twostepapprovermode: 'system_admin'}, async () => {
-            expect(await hub.slash(requester.username, `bot ${botName} Slash Bot --purpose E2E test bot --integration https://ci.example/hooks/e2e --architecture https://docs.example/arch --env ci_cd --accept-compliance`)).toBe(
+            expect(await hub.slash(requester.username, `bot ${botName} Slash Bot --purpose E2E test bot --backup-owner @${ADMIN} --accept-compliance`)).toBe(
                 "Your bot account request has been submitted for approval. It needs a security approval and a system approval. You'll be notified as each step completes.");
             const card = await hub.findCardIn(REQUEST_CHANNELS.bot, botName);
             const id = cardRequestId(card);

@@ -38,6 +38,9 @@ export const USERS = ['alice', 'bob', 'carol', 'tadmin'] as const;
 export type PluginConfig = Record<string, unknown>;
 export const DEFAULT_PLUGIN_CONFIG: PluginConfig = {
     approvalteam: TEAM,
+    // Specs submit bots over REST; the questionnaire spec turns it on.
+    botquestionnairerequired: false,
+    botquestionnairecardfields: 'data',
     channelnameprefixes: 'team-|Team channels|32\nproj-|Project channels|32',
 };
 
