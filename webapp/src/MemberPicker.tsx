@@ -167,7 +167,15 @@ export const MemberPicker: React.FC<Props> = ({value, disabled, onChange, placeh
                 return;
             }
             const r = el.getBoundingClientRect();
-            setDropdownRect({top: r.bottom + 2, left: r.left, width: r.width});
+            const maxHeight = 320;
+            const gap = 2;
+            const spaceBelow = window.innerHeight - r.bottom;
+            // Flip above the input when the list would sit mostly off-screen
+            // (backup owner near the bottom of a tall scrollable modal).
+            const top = spaceBelow < Math.min(maxHeight, 160) && r.top > spaceBelow ?
+                Math.max(gap, r.top - maxHeight - gap) :
+                r.bottom + gap;
+            setDropdownRect({top, left: r.left, width: r.width});
         };
         updateRect();
         window.addEventListener('scroll', updateRect, true);

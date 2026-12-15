@@ -357,7 +357,8 @@ func (p *Plugin) botWebhookCreatorBlocker(req *botRequest, actingUserID string) 
 
 // botManageApprovalBlocker re-checks a bot update ticket on every approve,
 // including a remainder retry: the requester is still active and still the
-// bot's owner, the bot is neither retired nor disabled, and the requester can
+// bot's owner, the bot is neither retired nor disabled, join/home membership
+// still holds when membership has not been applied yet, and the requester can
 // still use the channel of each webhook left to create.
 func (p *Plugin) botManageApprovalBlocker(req *botManageRequest, requester *model.User, requesterErr *model.AppError) string {
 	if msg := p.requesterBlocker(req.RequesterID, requester, requesterErr); msg != "" {
@@ -393,7 +394,77 @@ func (p *Plugin) botManageApprovalBlocker(req *botManageRequest, requester *mode
 	if owner := strings.TrimSpace(bot.OwnerId); owner != "" && owner != req.RequesterID {
 		return "The requester no longer owns this bot. Deny this request instead."
 	}
+	if msg := p.botManageMembershipBlocker(req, index, requester); msg != "" {
+		return msg
+	}
 	return p.webhookSpecsChannelBlocker(req.Webhooks, requester)
+}
+
+// botManageMembershipBlocker re-checks join teams/channels and a new home
+// before membership is applied. Mirrors botHomeBlocker on create so a
+// requester who left a private channel after submit cannot keep the bot in
+// after approval. Skipped once MembershipApplied (remainder is webhooks only)
+// or when the ticket only disables the bot.
+func (p *Plugin) botManageMembershipBlocker(req *botManageRequest, index *botIndexEntry, requester *model.User) string {
+	if req.MembershipApplied || req.DisableBot {
+		return ""
+	}
+	allowedTeams := map[string]bool{}
+	if index != nil {
+		if teamID := strings.TrimSpace(index.HomeTeamID); teamID != "" {
+			allowedTeams[teamID] = true
+		}
+	}
+	if teamID := strings.TrimSpace(req.HomeTeamID); teamID != "" {
+		team, teamErr := p.API.GetTeam(teamID)
+		if msg := p.teamBlocker(teamID, team, teamErr); msg != "" {
+			return msg
+		}
+		if msg := p.requesterTeamBlocker(teamID, requester); msg != "" {
+			return msg
+		}
+		allowedTeams[teamID] = true
+	}
+	for _, teamID := range req.JoinTeamIDs {
+		teamID = strings.TrimSpace(teamID)
+		if teamID == "" {
+			continue
+		}
+		team, teamErr := p.API.GetTeam(teamID)
+		if msg := p.teamBlocker(teamID, team, teamErr); msg != "" {
+			return msg
+		}
+		if msg := p.requesterTeamBlocker(teamID, requester); msg != "" {
+			return msg
+		}
+		allowedTeams[teamID] = true
+	}
+	if channelID := strings.TrimSpace(req.HomeChannelID); channelID != "" {
+		homeTeamID := strings.TrimSpace(req.HomeTeamID)
+		if homeTeamID == "" {
+			return "The new home team is missing. Deny this request instead."
+		}
+		if msg := p.botChannelStillValid(homeTeamID, channelID, requester); msg != "" {
+			return msg
+		}
+	}
+	for _, channelID := range req.JoinChannelIDs {
+		channelID = strings.TrimSpace(channelID)
+		if channelID == "" || channelID == strings.TrimSpace(req.HomeChannelID) {
+			continue
+		}
+		ch, appErr := p.API.GetChannel(channelID)
+		if appErr != nil || ch == nil {
+			return "A channel the bot was asked to join is no longer available."
+		}
+		if !allowedTeams[ch.TeamId] {
+			return "A channel the bot was asked to join is not on one of the selected teams."
+		}
+		if msg := p.botChannelStillValid(ch.TeamId, channelID, requester); msg != "" {
+			return msg
+		}
+	}
+	return ""
 }
 
 // webhookApprovalBlocker re-checks a webhook request before either step.

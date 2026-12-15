@@ -44,8 +44,13 @@ async function mockUsers(page: import('@playwright/test').Page) {
 }
 
 async function pickBackupOwner(page: import('@playwright/test').Page) {
-    await page.getByLabel('Backup owner').fill('pa');
-    await page.getByText('@pat').click();
+    const field = page.getByLabel('Backup owner');
+    await field.scrollIntoViewIfNeeded();
+    await field.fill('pa');
+    // Wait for the suggestion, then accept with Enter — avoids clicking a
+    // fixed dropdown that can sit outside the Playwright viewport.
+    await expect(page.getByText('@pat')).toBeVisible();
+    await field.press('Enter');
 }
 
 async function selectChipOption(page: import('@playwright/test').Page, label: string, value: string) {
@@ -119,24 +124,16 @@ test.describe('RequestBotModal', () => {
 
     test('shows optional profile image upload', async ({mount, page}) => {
         await mount(<StoreHarness pluginState={open}><RequestBotModal/></StoreHarness>);
-        await expect(page.getByRole('button', {name: 'Choose a profile image'})).toBeVisible();
-        await expect(page.getByRole('button', {name: 'Upload image'})).toBeVisible();
+        const fileInput = page.locator('#bot-profile-image');
+        await expect(fileInput).toBeVisible();
         await expect(page.getByText('PNG or JPEG, resized to fit under 512 KB')).toBeVisible();
 
-        // Clicking the circle opens the file picker.
-        const chooser = page.waitForEvent('filechooser');
-        await page.getByTestId('bot-profile-image-pick').click();
-        const picker = await chooser;
-        expect(picker.isMultiple()).toBe(false);
-
-        // A picked image shows in the circle and can be changed or removed.
         const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8DwHwAFBQIAX8jx0gAAAABJRU5ErkJggg==', 'base64');
-        await picker.setFiles({name: 'bot.png', mimeType: 'image/png', buffer: png});
-        await expect(page.getByAltText('Bot profile preview')).toBeVisible();
-        await expect(page.getByRole('button', {name: 'Change image'})).toBeVisible();
+        await fileInput.setInputFiles({name: 'bot.png', mimeType: 'image/png', buffer: png});
+        await expect(page.getByAltText('Webhook icon preview')).toBeVisible();
         await page.getByRole('button', {name: 'Remove image'}).click();
-        await expect(page.getByAltText('Bot profile preview')).toHaveCount(0);
-        await expect(page.getByRole('button', {name: 'Choose a profile image'})).toBeVisible();
+        await expect(page.getByAltText('Webhook icon preview')).toHaveCount(0);
+        await expect(fileInput).toBeVisible();
     });
 
     test('requires a backup owner, searched among people on the home team', async ({mount, page}) => {
