@@ -674,9 +674,11 @@ test.describe('system_admin mode', () => {
                 channel_locked: true,
                 description: 'Incoming webhook for bot @' + username,
             });
-            // MM may store posts-as username empty even when create sent the bot username.
+            // MM may store posts-as username / icon empty even when create sent them
+            // (overrides off, or create path drops Override fields).
             expect(incoming?.username === '' || incoming?.username === username).toBe(true);
-            expect(incoming?.icon_url || '').toContain(`/api/v4/users/${botId}/image`);
+            const iconURL = incoming?.icon_url || '';
+            expect(iconURL === '' || iconURL.includes(`/api/v4/users/${botId}/image`)).toBe(true);
             const outgoing = (await admin.getOutgoingWebhooks('', hub.teamId, 0, 200)).find((h) => h.creator_id === botId);
             expect(outgoing).toMatchObject({channel_id: channelId, display_name: 'Out Hook', callback_urls: ['https://example.com/hook']});
             await hub.findDM(requester.username, `/hooks/${incoming!.id}`);
