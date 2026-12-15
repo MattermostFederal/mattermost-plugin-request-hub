@@ -5,6 +5,8 @@ import {
     parseComplianceSections,
     serializeComplianceSections,
     slugSectionID,
+    utf8ByteLength,
+    validateComplianceDrafts,
 } from './ComplianceSectionsEditor';
 
 test.describe('ComplianceSectionsEditor helpers', () => {
@@ -46,5 +48,22 @@ test.describe('ComplianceSectionsEditor helpers', () => {
     test('slugSectionID', () => {
         expect(slugSectionID('Authorized use only', 0)).toBe('authorized_use_only');
         expect(slugSectionID('!!!', 2)).toBe('section_3');
+    });
+
+    test('utf8ByteLength matches Go string length for non-ASCII', () => {
+        expect(utf8ByteLength('abc')).toBe(3);
+        expect(utf8ByteLength('Ж')).toBe(2);
+        expect(utf8ByteLength('Ж'.repeat(61))).toBe(122);
+    });
+
+    test('validateComplianceDrafts rejects titles over 120 UTF-8 bytes', () => {
+        const title = 'Ж'.repeat(61); // 122 bytes, 61 JS code units
+        expect(title.length).toBe(61);
+        expect(validateComplianceDrafts([
+            {id: 'a', title, text: 'Body', required: true},
+        ])).toMatch(/too long/);
+        expect(serializeComplianceSections([
+            {id: 'a', title, text: 'Body', required: true},
+        ])).toBeNull();
     });
 });

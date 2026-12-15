@@ -5,6 +5,9 @@ import React, {useEffect, useMemo, useRef, useState} from 'react';
 // (editable title/body sections). Editing is always available so Terms
 // can be prepared before Require bot Terms is turned on.
 
+type SaveActionResult = {error?: {message?: string}};
+type SaveAction = () => Promise<SaveActionResult>;
+
 type Props = {
     id: string;
     label?: string;
@@ -12,6 +15,8 @@ type Props = {
     disabled?: boolean;
     onChange: (id: string, value: string) => void;
     setSaveNeeded?: () => void;
+    registerSaveAction?: (saveAction: SaveAction) => void;
+    unRegisterSaveAction?: (saveAction: SaveAction) => void;
     config?: Record<string, unknown>;
     currentState?: Record<string, unknown>;
 };
@@ -32,6 +37,11 @@ type DraftRow = ComplianceSectionRow & {
 const MAX_SECTIONS = 15;
 const MAX_TITLE = 120;
 const MAX_TEXT = 8000;
+
+// Match server len([]byte(s)) / Go string length (UTF-8 bytes), not JS .length.
+export function utf8ByteLength(s: string): number {
+    return new TextEncoder().encode(s).length;
+}
 
 /** Built-in pack — keep in sync with server defaultBotComplianceSections(). */
 export const DEFAULT_COMPLIANCE_SECTIONS: ComplianceSectionRow[] = [
@@ -134,7 +144,7 @@ export function serializeComplianceSections(rows: ComplianceSectionRow[]): strin
         if (!r.title || !r.text) {
             return null;
         }
-        if (r.title.length > MAX_TITLE || r.text.length > MAX_TEXT) {
+        if (utf8ByteLength(r.title) > MAX_TITLE || utf8ByteLength(r.text) > MAX_TEXT) {
             return null;
         }
     }
@@ -163,11 +173,11 @@ export function validateComplianceDrafts(rows: ComplianceSectionRow[]): string |
         if (!text) {
             return `Section ${i + 1} needs a body.`;
         }
-        if (title.length > MAX_TITLE) {
-            return `Section ${i + 1} title is too long (max ${MAX_TITLE}).`;
+        if (utf8ByteLength(title) > MAX_TITLE) {
+            return `Section ${i + 1} title is too long (max ${MAX_TITLE} bytes).`;
         }
-        if (text.length > MAX_TEXT) {
-            return `Section ${i + 1} body is too long (max ${MAX_TEXT}).`;
+        if (utf8ByteLength(text) > MAX_TEXT) {
+            return `Section ${i + 1} body is too long (max ${MAX_TEXT} bytes).`;
         }
     }
     return null;
@@ -196,6 +206,16 @@ export const ComplianceSectionsEditor: React.FC<Props> = (props) => {
 
     // Last value we pushed via onChange. Host echoes must not wipe local drafts.
     const lastCommittedRef = useRef(props.value || '');
+    const validationErrorRef = useRef<string | null>(null);
+    const modeRef = useRef<TermsMode>(mode);
+
+    useEffect(() => {
+        validationErrorRef.current = validationError;
+    }, [validationError]);
+
+    useEffect(() => {
+        modeRef.current = mode;
+    }, [mode]);
 
     useEffect(() => {
         const incoming = props.value || '';
@@ -207,6 +227,26 @@ export const ComplianceSectionsEditor: React.FC<Props> = (props) => {
         setRows(toDraftRows(parsed.length > 0 ? parsed : DEFAULT_COMPLIANCE_SECTIONS.map((r) => ({...r}))));
         setValidationError(null);
     }, [props.value]);
+
+    // Block System Console Save while a custom draft is invalid so the host
+    // cannot persist the previous valid pack while the admin still sees edits.
+    useEffect(() => {
+        const register = props.registerSaveAction;
+        const unregister = props.unRegisterSaveAction;
+        if (!register) {
+            return undefined;
+        }
+        const saveAction: SaveAction = async () => {
+            if (modeRef.current === 'custom' && validationErrorRef.current) {
+                return {error: {message: validationErrorRef.current}};
+            }
+            return {};
+        };
+        register(saveAction);
+        return () => {
+            unregister?.(saveAction);
+        };
+    }, [props.registerSaveAction, props.unRegisterSaveAction]);
 
     const commitIfValid = (next: DraftRow[], forceEmptyBuiltin = false) => {
         setRows(next);
@@ -220,13 +260,15 @@ export const ComplianceSectionsEditor: React.FC<Props> = (props) => {
         const err = validateComplianceDrafts(next);
         setValidationError(err);
         if (err) {
-            // Keep drafts local; do not push incomplete JSON that the server
-            // would reject and silently replace with built-in Terms.
+            // Keep drafts local; do not push incomplete JSON. Save is blocked
+            // via registerSaveAction until the draft validates.
+            props.setSaveNeeded?.();
             return;
         }
         const serialized = serializeComplianceSections(next);
         if (serialized === null) {
             setValidationError('Custom Terms are incomplete.');
+            props.setSaveNeeded?.();
             return;
         }
         lastCommittedRef.current = serialized;
@@ -367,7 +409,7 @@ export const ComplianceSectionsEditor: React.FC<Props> = (props) => {
                             }}
                         >
                             {validationError}
-                            {' Save is blocked until every section has a title and body.'}
+                            {' System Console Save is blocked until the draft is valid.'}
                         </div>
                     ) : null}
                     {rows.map((row, idx) => (

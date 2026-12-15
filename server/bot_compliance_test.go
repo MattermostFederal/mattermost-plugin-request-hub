@@ -278,13 +278,14 @@ func TestOnConfigurationChange_MigratesLegacyBotComplianceStatement(t *testing.T
 	api.On("KVGet", kvBotComplianceStatementMigrated).Return(nil, nil).Once()
 	api.On("GetPluginConfig").Return(map[string]any{
 		"BotComplianceStatement": "Legacy wording only.",
-	}).Once()
+	}).Maybe()
 	api.On("KVSet", kvBotComplianceStatementMigrated, []byte("1")).Return(nil).Once()
 	api.On("SavePluginConfig", mock.MatchedBy(func(m map[string]any) bool {
 		raw, _ := m["BotComplianceSections"].(string)
 		sections, ok := parseBotComplianceSections(raw)
 		return ok && len(sections) == 1 && sections[0].Text == "Legacy wording only."
 	})).Return(nil).Once()
+	api.On("KVGet", kvBotComplianceEnabledPreserveV1).Return([]byte("1"), nil).Maybe()
 	stubLogLevels(api)
 
 	require.NoError(t, p.OnConfigurationChange())
@@ -292,4 +293,71 @@ func TestOnConfigurationChange_MigratesLegacyBotComplianceStatement(t *testing.T
 	sections, err := cfg.resolvedBotComplianceSections()
 	require.NoError(t, err)
 	require.Equal(t, "Legacy wording only.", sections[0].Text)
+}
+
+func TestOnConfigurationChange_PreservesBotComplianceEnabledOnUpgrade(t *testing.T) {
+	api := &plugintest.API{}
+	p := &Plugin{}
+	p.SetAPI(api)
+	defer api.AssertExpectations(t)
+
+	api.On("LoadPluginConfiguration", mock.Anything).Run(func(args mock.Arguments) {
+		cfg := args.Get(0).(*configuration)
+		cfg.ChannelNamePrefixes = "ops-|Ops|32"
+		cfg.ApprovalTeam = "appteam"
+		cfg.BotComplianceEnabled = false // schema default after upgrade
+	}).Return(nil)
+	api.On("KVGet", kvPrefixMaxLenV48).Return([]byte("1"), nil)
+	api.On("KVGet", kvBotComplianceStatementMigrated).Return([]byte("1"), nil)
+	api.On("KVGet", kvBotComplianceEnabledPreserveV1).Return(nil, nil).Once()
+	api.On("GetPluginConfig").Return(map[string]any{
+		"ApprovalTeam":         "appteam",
+		"ChannelNamePrefixes":  "ops-|Ops|32",
+		"AllowChannelRequests": true,
+		// BotComplianceEnabled intentionally absent
+	}).Once()
+	api.On("KVSet", kvBotComplianceEnabledPreserveV1, []byte("1")).Return(nil).Once()
+	api.On("SavePluginConfig", mock.MatchedBy(func(m map[string]any) bool {
+		enabled, _ := m["BotComplianceEnabled"].(bool)
+		return enabled
+	})).Return(nil).Once()
+	stubLogLevels(api)
+
+	require.NoError(t, p.OnConfigurationChange())
+	require.True(t, p.getConfiguration().BotComplianceEnabled)
+}
+
+func TestOnConfigurationChange_FreshInstallKeepsBotComplianceDisabled(t *testing.T) {
+	api := &plugintest.API{}
+	p := &Plugin{}
+	p.SetAPI(api)
+	defer api.AssertExpectations(t)
+
+	api.On("LoadPluginConfiguration", mock.Anything).Run(func(args mock.Arguments) {
+		args.Get(0).(*configuration).BotComplianceEnabled = false
+	}).Return(nil)
+	api.On("KVGet", kvPrefixMaxLenV48).Return([]byte("1"), nil)
+	api.On("KVGet", kvBotComplianceStatementMigrated).Return([]byte("1"), nil)
+	api.On("KVGet", kvBotComplianceEnabledPreserveV1).Return(nil, nil).Once()
+	api.On("GetPluginConfig").Return(map[string]any{}).Once()
+	api.On("KVSet", kvBotComplianceEnabledPreserveV1, []byte("1")).Return(nil).Once()
+	stubLogLevels(api)
+
+	require.NoError(t, p.OnConfigurationChange())
+	require.False(t, p.getConfiguration().BotComplianceEnabled)
+}
+
+func TestHasPersistedBotComplianceEnabled(t *testing.T) {
+	require.False(t, hasPersistedBotComplianceEnabled(nil))
+	require.False(t, hasPersistedBotComplianceEnabled(map[string]any{"ApprovalTeam": "t"}))
+	require.True(t, hasPersistedBotComplianceEnabled(map[string]any{"BotComplianceEnabled": false}))
+	require.True(t, hasPersistedBotComplianceEnabled(map[string]any{"botcomplianceenabled": true}))
+}
+
+func TestLooksLikePriorPluginInstall(t *testing.T) {
+	require.False(t, looksLikePriorPluginInstall(nil))
+	require.False(t, looksLikePriorPluginInstall(map[string]any{}))
+	require.True(t, looksLikePriorPluginInstall(map[string]any{"ApprovalTeam": "appteam"}))
+	require.True(t, looksLikePriorPluginInstall(map[string]any{"allowchannelrequests": true}))
+	require.False(t, looksLikePriorPluginInstall(map[string]any{"ApprovalTeam": ""}))
 }

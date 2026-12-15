@@ -20,6 +20,10 @@ const kvPrefixMaxLenV48 = "migration_prefix_maxlen_v48"
 // string was considered for one-shot conversion into BotComplianceSections.
 const kvBotComplianceStatementMigrated = "migration_bot_compliance_statement_v1"
 
+// kvBotComplianceEnabledPreserveV1 marks that upgrades which never persisted
+// BotComplianceEnabled were considered for keeping the old default-on value.
+const kvBotComplianceEnabledPreserveV1 = "migration_bot_compliance_enabled_preserve_v1"
+
 // Previous / current shipped defaults for the numeric third field in
 // ChannelNamePrefixes. Uploading a new bundle does not rewrite persisted
 // config, so entries still carrying the old default need a one-shot bump.
@@ -445,6 +449,31 @@ func (p *Plugin) OnConfigurationChange() error {
 		}
 	}
 
+	// One-shot: older builds defaulted Require bot Terms to on. Schema default
+	// is now off (opt-in). Upgrades that never persisted BotComplianceEnabled
+	// would silently stop requiring Terms; write true when other plugin
+	// settings already show a prior install. Fresh installs stay off.
+	if preserved, _ := p.API.KVGet(kvBotComplianceEnabledPreserveV1); preserved == nil {
+		rawCfg := p.API.GetPluginConfig()
+		if !hasPersistedBotComplianceEnabled(rawCfg) && looksLikePriorPluginInstall(rawCfg) {
+			configuration.BotComplianceEnabled = true
+			_ = p.API.KVSet(kvBotComplianceEnabledPreserveV1, []byte("1"))
+			if cfgMap, mapErr := configurationToMap(configuration); mapErr != nil {
+				_ = p.API.KVDelete(kvBotComplianceEnabledPreserveV1)
+				p.API.LogWarn("channel-requests: failed to serialize config for BotComplianceEnabled preserve",
+					"error", mapErr.Error())
+			} else if appErr := p.API.SavePluginConfig(cfgMap); appErr != nil {
+				_ = p.API.KVDelete(kvBotComplianceEnabledPreserveV1)
+				p.API.LogWarn("channel-requests: failed to persist BotComplianceEnabled preserve",
+					"error", appErr.Error())
+			} else {
+				p.API.LogInfo("channel-requests: preserved Require bot Terms acceptance=true for upgrade that never stored the setting")
+			}
+		} else {
+			_ = p.API.KVSet(kvBotComplianceEnabledPreserveV1, []byte("1"))
+		}
+	}
+
 	if raw := strings.TrimSpace(configuration.BotComplianceSections); raw != "" {
 		if _, ok := parseBotComplianceSections(raw); !ok {
 			p.API.LogError("channel-requests: BotComplianceSections is invalid; bot submissions that require Terms are blocked until an admin fixes Custom Terms",
@@ -667,6 +696,58 @@ func legacyBotComplianceStatement(cfg map[string]any) string {
 		}
 	}
 	return ""
+}
+
+// hasPersistedBotComplianceEnabled reports whether the admin (or a prior
+// save) wrote BotComplianceEnabled explicitly. Mattermost map keys may be
+// either schema casing.
+func hasPersistedBotComplianceEnabled(cfg map[string]any) bool {
+	if cfg == nil {
+		return false
+	}
+	for _, key := range []string{"BotComplianceEnabled", "botcomplianceenabled"} {
+		if _, ok := cfg[key]; ok {
+			return true
+		}
+	}
+	return false
+}
+
+// looksLikePriorPluginInstall is true when persisted settings show this is
+// not a blank first enable (so an absent BotComplianceEnabled key means
+// "used the old schema default of on", not "fresh opt-in install").
+func looksLikePriorPluginInstall(cfg map[string]any) bool {
+	if len(cfg) == 0 {
+		return false
+	}
+	if legacyBotComplianceStatement(cfg) != "" {
+		return true
+	}
+	for _, key := range []string{
+		"ApprovalTeam", "approvalteam",
+		"ChannelNamePrefixes", "channelnameprefixes",
+		"BotComplianceSections", "botcompliancesections",
+		"AllowChannelRequests", "allowchannelrequests",
+		"AllowBotTokenRequests", "allowbottokenrequests",
+	} {
+		if v, ok := cfg[key]; ok && !isEmptyPluginSetting(v) {
+			return true
+		}
+	}
+	return false
+}
+
+func isEmptyPluginSetting(v any) bool {
+	switch t := v.(type) {
+	case nil:
+		return true
+	case string:
+		return strings.TrimSpace(t) == ""
+	case bool:
+		return false
+	default:
+		return false
+	}
 }
 
 // configurationToMap JSON-round-trips exported settings into the map shape
