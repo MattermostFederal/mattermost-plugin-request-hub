@@ -199,6 +199,9 @@ func stubBotExtras(api *plugintest.API) {
 			Return(func(tok *model.UserAccessToken) (*model.UserAccessToken, *model.AppError) {
 				return &model.UserAccessToken{Id: "tok-id", Token: "secret-token", UserId: tok.UserId, ExpiresAt: tok.ExpiresAt}, nil
 			}).Maybe(),
+		// DM extras list name → channel; channelDisplayRef may look up the team.
+		api.On("GetTeam", mock.MatchedBy(unclaimed[string](api, &ours, "GetTeam", 0))).
+			Return(&model.Team{Id: "team1", DisplayName: "Ops"}, nil).Maybe(),
 	)
 	stubBotIndexWrite(api)
 }

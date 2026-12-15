@@ -9,7 +9,7 @@ import {
     submitBotRequest,
     uploadBotQuestionnaire,
 } from './client';
-import type {BotForm, BotHomeChannel, BotHomeTeam} from './client';
+import type {BotForm, BotHomeChannel, BotHomeTeam, BotRequestPayload, BotWebhookSpec} from './client';
 import {useDialogFocusTrap} from './dialogA11y';
 import {MemberPicker} from './MemberPicker';
 import {
@@ -27,6 +27,16 @@ const MAX_BOT_PROFILE_FILE_BYTES = 20 * 1024 * 1024;
 /** Matches server maxBotJoinTeams / maxBotJoinChannels (extras beyond home). */
 const MAX_BOT_JOIN_TEAMS = 20;
 const MAX_BOT_JOIN_CHANNELS = 20;
+
+/** Matches server maxBotWebhooksPerTicket. */
+const MAX_BOT_WEBHOOKS = 5;
+
+type WebhookDraft = {
+    type: 'incoming' | 'outgoing';
+    channelId: string;
+    displayName: string;
+    callbackURL: string;
+};
 
 const overlayStyle: React.CSSProperties = {
     position: 'fixed',
@@ -373,13 +383,7 @@ export const RequestBotModal = () => {
     const [homeLoadError, setHomeLoadError] = useState('');
 
     const [requestToken, setRequestToken] = useState(true);
-
-    const [requestIncomingWebhook, setRequestIncomingWebhook] = useState(false);
-    const [incomingWebhookName, setIncomingWebhookName] = useState('');
-
-    const [requestOutgoingWebhook, setRequestOutgoingWebhook] = useState(false);
-    const [outgoingWebhookName, setOutgoingWebhookName] = useState('');
-    const [outgoingCallbackURL, setOutgoingCallbackURL] = useState('');
+    const [webhooks, setWebhooks] = useState<WebhookDraft[]>([]);
 
     const [botForm, setBotForm] = useState<BotForm | null | typeof botFormLoading>(botFormLoading);
     const [termsOpen, setTermsOpen] = useState(false);
@@ -421,11 +425,7 @@ export const RequestBotModal = () => {
         }
         setHomeLoadError('');
         setRequestToken(true);
-        setRequestIncomingWebhook(false);
-        setIncomingWebhookName('');
-        setRequestOutgoingWebhook(false);
-        setOutgoingWebhookName('');
-        setOutgoingCallbackURL('');
+        setWebhooks([]);
         setTermsOpen(false);
         setAcceptedSectionIds([]);
         setQuestionnaireFor('');
@@ -594,8 +594,9 @@ export const RequestBotModal = () => {
         return null;
     }
 
-    const primaryChannel = channels.find((c) => c.id === channelIds[0]);
-    const primaryChannelLabel = primaryChannel ? channelLabel(primaryChannel) : (channelIds[0] || 'Pick a channel above');
+    const membershipChannels = channelIds.
+        map((id) => channels.find((c) => c.id === id)).
+        filter((c): c is BotHomeChannel => Boolean(c));
 
     // The home channel is the first channel chip; the home team is its team.
     const homeChannelId = channelIds[0] || '';
@@ -611,25 +612,33 @@ export const RequestBotModal = () => {
         channel_id: homeChannelId,
         backup_owner: backupOwner.trim(),
         token: requestToken,
-        incoming: requestIncomingWebhook,
-        outgoing: requestOutgoingWebhook,
+        incoming: webhooks.some((w) => w.type === 'incoming'),
+        outgoing: webhooks.some((w) => w.type === 'outgoing'),
     };
     const questionnaireKey = JSON.stringify(questionnaireValues);
     const questionnaireOutdated = Boolean(questionnaireId) && questionnaireAttachedFor !== questionnaireKey;
     const questionnaireReady = Boolean(username.trim() && purpose.trim() && homeTeamId && homeChannelId && backupOwner.trim());
 
-    const handleIncomingWebhookToggle = (checked: boolean) => {
-        setRequestIncomingWebhook(checked);
-        if (checked && !incomingWebhookName) {
-            setIncomingWebhookName(username.trim() ? username.trim() + ' incoming' : '');
+    const addWebhookRow = (type: 'incoming' | 'outgoing') => {
+        if (webhooks.length >= MAX_BOT_WEBHOOKS) {
+            return;
         }
+        const defaultChannel = membershipChannels.find((c) => type === 'incoming' || c.type === 'O') || membershipChannels[0];
+        const suffix = type === 'incoming' ? ' incoming' : ' outgoing';
+        setWebhooks((rows) => [...rows, {
+            type,
+            channelId: defaultChannel?.id || '',
+            displayName: username.trim() ? username.trim() + suffix : '',
+            callbackURL: '',
+        }]);
     };
 
-    const handleOutgoingWebhookToggle = (checked: boolean) => {
-        setRequestOutgoingWebhook(checked);
-        if (checked && !outgoingWebhookName) {
-            setOutgoingWebhookName(username.trim() ? username.trim() + ' outgoing' : '');
-        }
+    const updateWebhookRow = (index: number, patch: Partial<WebhookDraft>) => {
+        setWebhooks((rows) => rows.map((row, i) => (i === index ? {...row, ...patch} : row)));
+    };
+
+    const removeWebhookRow = (index: number) => {
+        setWebhooks((rows) => rows.filter((_, i) => i !== index));
     };
 
     const validateForm = (): string | null => {
@@ -678,12 +687,29 @@ export const RequestBotModal = () => {
                 return questionnaireOutdatedMsg;
             }
         }
-        if (requestOutgoingWebhook) {
-            if (!outgoingCallbackURL.trim()) {
-                return 'A callback URL is required for the outgoing webhook.';
+        if (webhooks.length > MAX_BOT_WEBHOOKS) {
+            return `At most ${MAX_BOT_WEBHOOKS} webhooks can be requested with one bot.`;
+        }
+        for (let i = 0; i < webhooks.length; i++) {
+            const row = webhooks[i];
+            const n = i + 1;
+            if (!row.channelId) {
+                return `Webhook ${n}: pick a channel the bot will join.`;
             }
-            if (!outgoingCallbackURL.trim().startsWith('http://') && !outgoingCallbackURL.trim().startsWith('https://')) {
-                return 'Callback URL must start with http:// or https://.';
+            if (!channelIds.includes(row.channelId)) {
+                return `Webhook ${n}: channel must be one of the bot's teams/channels above.`;
+            }
+            const ch = channels.find((c) => c.id === row.channelId);
+            if (row.type === 'outgoing' && ch && ch.type !== 'O') {
+                return `Webhook ${n}: outgoing webhooks can only use public channels.`;
+            }
+            if (row.type === 'outgoing') {
+                if (!row.callbackURL.trim()) {
+                    return `Webhook ${n}: a callback URL is required for outgoing webhooks.`;
+                }
+                if (!row.callbackURL.trim().startsWith('http://') && !row.callbackURL.trim().startsWith('https://')) {
+                    return `Webhook ${n}: callback URL must start with http:// or https://.`;
+                }
             }
         }
         return null;
@@ -698,15 +724,17 @@ export const RequestBotModal = () => {
         try {
             const extraTeamIds = teamIds.filter((id) => id && id !== homeTeamId);
             const extraChannelIds = channelIds.slice(1);
+            const webhookPayload: BotWebhookSpec[] = webhooks.map((row) => ({
+                type: row.type,
+                channel_id: row.channelId,
+                display_name: row.displayName.trim() || undefined,
+                callback_url: row.type === 'outgoing' ? row.callbackURL.trim() : undefined,
+            }));
             const result = await submitBotRequest({
                 username: username.trim(),
                 display_name: displayName.trim(),
                 request_token: requestToken,
-                incoming_webhook_channel_id: requestIncomingWebhook ? homeChannelId : undefined,
-                incoming_webhook_display_name: requestIncomingWebhook ? incomingWebhookName.trim() : undefined,
-                outgoing_webhook_channel_id: requestOutgoingWebhook ? homeChannelId : undefined,
-                outgoing_webhook_display_name: requestOutgoingWebhook ? outgoingWebhookName.trim() : undefined,
-                outgoing_webhook_callback_url: requestOutgoingWebhook ? outgoingCallbackURL.trim() : undefined,
+                webhooks: webhookPayload.length ? webhookPayload : undefined,
                 purpose: purpose.trim(),
                 backup_owner: backupOwner.trim(),
                 home_team_id: homeTeamId,
@@ -1019,83 +1047,113 @@ export const RequestBotModal = () => {
                         </div>
 
                         <div style={sectionStyle}>
-                            <label style={{display: 'flex', alignItems: 'center', gap: 8, cursor: 'pointer', fontWeight: 600}}>
-                                <input
-                                    type='checkbox'
-                                    checked={requestIncomingWebhook}
-                                    onChange={(e) => handleIncomingWebhookToggle(e.target.checked)}
-                                />
-                                {'Request an incoming webhook'}
-                            </label>
-                            {!requestIncomingWebhook && (
-                                <small style={{display: 'block', opacity: 0.6, marginTop: 6}}>
-                                    {'Posts messages into a channel from an external system via this bot.'}
-                                </small>
-                            )}
-                            {requestIncomingWebhook && (
-                                <div style={{marginTop: 12}}>
-                                    <div style={subFieldStyle}>
-                                        <label htmlFor='iwh-name'>{'Webhook display name'}</label>
-                                        <input
-                                            id='iwh-name'
-                                            className='form-control'
-                                            value={incomingWebhookName}
-                                            maxLength={64}
-                                            placeholder={username.trim() ? username.trim() + ' incoming' : 'my-bot incoming'}
-                                            onChange={(e) => setIncomingWebhookName(e.target.value)}
-                                        />
+                            <div style={{fontWeight: 600, marginBottom: 6}}>{'Webhooks (optional)'}</div>
+                            <small style={{display: 'block', opacity: 0.6, marginBottom: 10}}>
+                                {`Add up to ${MAX_BOT_WEBHOOKS} incoming and/or outgoing webhooks. Each channel must be one the bot will join (selected above). Outgoing hooks need a public channel and callback URL.`}
+                            </small>
+                            {webhooks.map((row, index) => {
+                                const channelOptions = membershipChannels.filter((c) => row.type === 'incoming' || c.type === 'O');
+                                return (
+                                    <div
+                                        key={`wh-${index}`}
+                                        style={{
+                                            marginBottom: 12,
+                                            padding: 12,
+                                            border: '1px solid var(--center-channel-color-16, rgba(61,60,64,0.16))',
+                                            borderRadius: 8,
+                                        }}
+                                    >
+                                        <div style={{display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8}}>
+                                            <strong>{`Webhook ${index + 1}`}</strong>
+                                            <button
+                                                type='button'
+                                                className='btn btn-tertiary btn-sm'
+                                                onClick={() => removeWebhookRow(index)}
+                                                disabled={submitting}
+                                            >{'Remove'}</button>
+                                        </div>
+                                        <div style={subFieldStyle}>
+                                            <label htmlFor={`wh-type-${index}`}>{'Type'}</label>
+                                            <select
+                                                id={`wh-type-${index}`}
+                                                className='form-control'
+                                                value={row.type}
+                                                disabled={submitting}
+                                                onChange={(e) => {
+                                                    const type = e.target.value === 'outgoing' ? 'outgoing' : 'incoming';
+                                                    const nextChannel = membershipChannels.find((c) => type === 'incoming' || c.type === 'O');
+                                                    updateWebhookRow(index, {
+                                                        type,
+                                                        channelId: nextChannel?.id || '',
+                                                        callbackURL: type === 'outgoing' ? row.callbackURL : '',
+                                                    });
+                                                }}
+                                            >
+                                                <option value='incoming'>{'Incoming'}</option>
+                                                <option value='outgoing'>{'Outgoing'}</option>
+                                            </select>
+                                        </div>
+                                        <div style={subFieldStyle}>
+                                            <label htmlFor={`wh-name-${index}`}>{'Display name'}</label>
+                                            <input
+                                                id={`wh-name-${index}`}
+                                                className='form-control'
+                                                value={row.displayName}
+                                                maxLength={64}
+                                                disabled={submitting}
+                                                placeholder={username.trim() ? `${username.trim()} ${row.type}` : `my-bot ${row.type}`}
+                                                onChange={(e) => updateWebhookRow(index, {displayName: e.target.value})}
+                                            />
+                                        </div>
+                                        <div style={subFieldStyle}>
+                                            <label htmlFor={`wh-ch-${index}`}>{row.type === 'outgoing' ? 'Source channel' : 'Target channel'}</label>
+                                            <select
+                                                id={`wh-ch-${index}`}
+                                                className='form-control'
+                                                value={row.channelId}
+                                                disabled={submitting || channelOptions.length === 0}
+                                                onChange={(e) => updateWebhookRow(index, {channelId: e.target.value})}
+                                            >
+                                                {channelOptions.length === 0 ? (
+                                                    <option value=''>{'Pick channels above first'}</option>
+                                                ) : channelOptions.map((c) => (
+                                                    <option
+                                                        key={c.id}
+                                                        value={c.id}
+                                                    >{channelLabel(c)}</option>
+                                                ))}
+                                            </select>
+                                        </div>
+                                        {row.type === 'outgoing' ? (
+                                            <div style={subFieldStyle}>
+                                                <label htmlFor={`wh-cb-${index}`}>{'Callback URL'}</label>
+                                                <input
+                                                    id={`wh-cb-${index}`}
+                                                    className='form-control'
+                                                    value={row.callbackURL}
+                                                    disabled={submitting}
+                                                    placeholder='https://your-service.example.com/webhook'
+                                                    onChange={(e) => updateWebhookRow(index, {callbackURL: e.target.value})}
+                                                />
+                                            </div>
+                                        ) : null}
                                     </div>
-                                    <div style={subFieldStyle}>
-                                        <label>{'Target channel'}</label>
-                                        <div style={readOnlyFieldStyle}>{primaryChannelLabel}</div>
-                                    </div>
-                                </div>
-                            )}
-                        </div>
-
-                        <div style={sectionStyle}>
-                            <label style={{display: 'flex', alignItems: 'center', gap: 8, cursor: 'pointer', fontWeight: 600}}>
-                                <input
-                                    type='checkbox'
-                                    checked={requestOutgoingWebhook}
-                                    onChange={(e) => handleOutgoingWebhookToggle(e.target.checked)}
-                                />
-                                {'Request an outgoing webhook'}
-                            </label>
-                            {!requestOutgoingWebhook && (
-                                <small style={{display: 'block', opacity: 0.6, marginTop: 6}}>
-                                    {'Sends channel messages to an external URL for this bot to process.'}
-                                </small>
-                            )}
-                            {requestOutgoingWebhook && (
-                                <div style={{marginTop: 12}}>
-                                    <div style={subFieldStyle}>
-                                        <label htmlFor='owh-name'>{'Webhook display name'}</label>
-                                        <input
-                                            id='owh-name'
-                                            className='form-control'
-                                            value={outgoingWebhookName}
-                                            maxLength={64}
-                                            placeholder={username.trim() ? username.trim() + ' outgoing' : 'my-bot outgoing'}
-                                            onChange={(e) => setOutgoingWebhookName(e.target.value)}
-                                        />
-                                    </div>
-                                    <div style={subFieldStyle}>
-                                        <label>{'Source channel'}</label>
-                                        <div style={readOnlyFieldStyle}>{primaryChannelLabel}</div>
-                                    </div>
-                                    <div style={subFieldStyle}>
-                                        <label htmlFor='owh-callback'>{'Callback URL'}</label>
-                                        <input
-                                            id='owh-callback'
-                                            className='form-control'
-                                            value={outgoingCallbackURL}
-                                            placeholder='https://your-service.example.com/webhook'
-                                            onChange={(e) => setOutgoingCallbackURL(e.target.value)}
-                                        />
-                                    </div>
-                                </div>
-                            )}
+                                );
+                            })}
+                            <div style={{display: 'flex', gap: 8, flexWrap: 'wrap'}}>
+                                <button
+                                    type='button'
+                                    className='btn btn-tertiary btn-sm'
+                                    disabled={submitting || webhooks.length >= MAX_BOT_WEBHOOKS}
+                                    onClick={() => addWebhookRow('incoming')}
+                                >{'Add incoming webhook'}</button>
+                                <button
+                                    type='button'
+                                    className='btn btn-tertiary btn-sm'
+                                    disabled={submitting || webhooks.length >= MAX_BOT_WEBHOOKS}
+                                    onClick={() => addWebhookRow('outgoing')}
+                                >{'Add outgoing webhook'}</button>
+                            </div>
                         </div>
 
                         {botForm !== botFormLoading && botForm?.questionnaire.enabled ? (
