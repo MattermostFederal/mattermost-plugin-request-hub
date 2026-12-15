@@ -238,9 +238,10 @@ func TestConfigurationToMap_KeepsExportedSettingsOnly(t *testing.T) {
 		prefixes:            []channelPrefix{{Prefix: "ops-"}},
 	})
 	require.NoError(t, err)
-	require.Equal(t, "appteam", m["ApprovalTeam"])
-	require.Equal(t, "ops-|Ops|48", m["ChannelNamePrefixes"])
+	require.Equal(t, "appteam", m["approvalteam"])
+	require.Equal(t, "ops-|Ops|48", m["channelnameprefixes"])
 	require.NotContains(t, m, "prefixes")
+	require.NotContains(t, m, "ApprovalTeam")
 }
 
 func TestBumpLegacyDefaultSuffixMax_SkipsShortLines(t *testing.T) {
@@ -283,10 +284,13 @@ func TestOnConfigurationChange_MigratesLegacySuffixMax(t *testing.T) {
 	api.On("LoadPluginConfiguration", mock.Anything).Run(func(args mock.Arguments) {
 		args.Get(0).(*configuration).ChannelNamePrefixes = "ops-|Ops|24"
 	}).Return(nil)
+	api.On("GetPluginConfig").Return(map[string]any{}).Maybe()
 	api.On("KVGet", kvPrefixMaxLenV48).Return(nil, nil)
 	api.On("KVSet", kvPrefixMaxLenV48, []byte("1")).Return(nil)
+	api.On("KVGet", kvBotComplianceStatementMigrated).Return([]byte("1"), nil).Maybe()
+	api.On("KVGet", kvBotComplianceEnabledPreserveV1).Return([]byte("1"), nil).Maybe()
 	api.On("SavePluginConfig", mock.MatchedBy(func(m map[string]any) bool {
-		return m["ChannelNamePrefixes"] == "ops-|Ops|48"
+		return m["channelnameprefixes"] == "ops-|Ops|48"
 	})).Return(nil)
 
 	require.NoError(t, p.OnConfigurationChange())
@@ -306,8 +310,11 @@ func TestOnConfigurationChange_SuffixMigrationSaveFailureRetriesLater(t *testing
 	api.On("LoadPluginConfiguration", mock.Anything).Run(func(args mock.Arguments) {
 		args.Get(0).(*configuration).ChannelNamePrefixes = "ops-|Ops|24"
 	}).Return(nil)
+	api.On("GetPluginConfig").Return(map[string]any{}).Maybe()
 	api.On("KVGet", kvPrefixMaxLenV48).Return(nil, nil)
 	api.On("KVSet", kvPrefixMaxLenV48, []byte("1")).Return(nil)
+	api.On("KVGet", kvBotComplianceStatementMigrated).Return([]byte("1"), nil).Maybe()
+	api.On("KVGet", kvBotComplianceEnabledPreserveV1).Return([]byte("1"), nil).Maybe()
 	api.On("SavePluginConfig", mock.Anything).Return(testAppErr("save failed"))
 	api.On("KVDelete", kvPrefixMaxLenV48).Return(nil)
 
@@ -324,8 +331,11 @@ func TestOnConfigurationChange_NoLegacySuffixMaxJustMarksDone(t *testing.T) {
 	api.On("LoadPluginConfiguration", mock.Anything).Run(func(args mock.Arguments) {
 		args.Get(0).(*configuration).ChannelNamePrefixes = "ops-|Ops|32"
 	}).Return(nil)
+	api.On("GetPluginConfig").Return(map[string]any{}).Maybe()
 	api.On("KVGet", kvPrefixMaxLenV48).Return(nil, nil)
 	api.On("KVSet", kvPrefixMaxLenV48, []byte("1")).Return(nil)
+	api.On("KVGet", kvBotComplianceStatementMigrated).Return([]byte("1"), nil).Maybe()
+	api.On("KVGet", kvBotComplianceEnabledPreserveV1).Return([]byte("1"), nil).Maybe()
 
 	require.NoError(t, p.OnConfigurationChange())
 
