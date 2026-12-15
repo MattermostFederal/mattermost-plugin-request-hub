@@ -47,6 +47,7 @@ async function pickBackupOwner(page: import('@playwright/test').Page) {
     const field = page.getByLabel('Backup owner');
     await field.scrollIntoViewIfNeeded();
     await field.fill('pa');
+
     // Wait for the suggestion, then accept with Enter — avoids clicking a
     // fixed dropdown that can sit outside the Playwright viewport.
     await expect(page.getByText('@pat')).toBeVisible();
@@ -336,7 +337,7 @@ test.describe('RequestBotModal', () => {
             await page.getByLabel('Purpose').fill('CI notifier for builds');
             await expect(wait).toBeVisible();
             await fillRequired(page);
-            await page.getByLabel('Request an incoming webhook').check();
+            await page.getByRole('button', {name: 'Add incoming webhook'}).click();
             const link = page.getByRole('link', {name: 'Download questionnaire'});
             const href = await link.getAttribute('href');
             expect(href).toContain('/api/v1/bot_questionnaire.pdf?');
