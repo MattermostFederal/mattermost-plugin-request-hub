@@ -697,18 +697,42 @@ func TestBotManageApproveRechecks(t *testing.T) {
 			api.On("GetChannel", "ch2").Return(&model.Channel{Id: "ch2", Name: "news", Type: model.ChannelTypePrivate}, nil)
 		}, "Outgoing webhooks need a public channel, and ~news is no longer public. Deny this request instead."},
 	)
+	// Join/home membership is only re-checked before MembershipApplied; a
+	// remainder retry skips it so webhook remainder work is not blocked by
+	// a leave that happened after the bot was already added.
+	membershipCases := []recheckCase{
+		{"requester left a join team", func(api *plugintest.API) {
+			api.On("GetTeamMember", "team-join", "u_req").Return(nil, notFoundErr())
+		}, "The requester is no longer a member of the team. Deny this request instead."},
+		{"requester left a join channel", func(api *plugintest.API) {
+			api.On("GetChannelMember", "ch-join", "u_req").Return(nil, notFoundErr())
+		}, "The requester is no longer a member of the channel. Deny this request instead."},
+		{"requester left the new home channel", func(api *plugintest.API) {
+			api.On("GetChannelMember", "ch-home", "u_req").Return(nil, notFoundErr())
+		}, "The requester is no longer a member of the channel. Deny this request instead."},
+	}
 	defaults := func(api *plugintest.API) {
 		manageIndexStub(owned)(api)
 		api.On("GetBot", manageTestBotID, true).Return(&model.Bot{UserId: manageTestBotID, Username: "svc"}, nil).Maybe()
 		api.On("GetUser", "u_req").Return(regularUser(), nil).Maybe()
-		for _, id := range []string{"ch1", "ch2"} {
-			api.On("GetChannel", id).Return(&model.Channel{Id: id, Name: id, Type: model.ChannelTypeOpen}, nil).Maybe()
+		for _, id := range []string{"ch1", "ch2", "ch-join", "ch-home"} {
+			teamID := "team1"
+			if id == "ch-join" || id == "ch-home" {
+				teamID = "team-join"
+			}
+			api.On("GetChannel", id).Return(&model.Channel{Id: id, Name: id, TeamId: teamID, Type: model.ChannelTypeOpen}, nil).Maybe()
 			api.On("GetChannelMember", id, "u_req").Return(&model.ChannelMember{}, nil).Maybe()
 		}
+		api.On("GetTeam", "team-join").Return(&model.Team{Id: "team-join"}, nil).Maybe()
+		api.On("GetTeamMember", "team-join", "u_req").Return(&model.TeamMember{}, nil).Maybe()
 	}
 	newRecord := func(state twoStepState) *botManageRequest {
 		return &botManageRequest{
 			ID: "r1", RequesterID: "u_req", BotUserID: manageTestBotID, BotUsername: "svc", ApprovalPostID: "post1",
+			JoinTeamIDs:    []string{"team-join"},
+			JoinChannelIDs: []string{"ch-join"},
+			HomeTeamID:     "team-join",
+			HomeChannelID:  "ch-home",
 			Webhooks: []botWebhookSpec{
 				{Type: webhookTypeIncoming, ChannelID: "ch1"},
 				{Type: webhookTypeOutgoing, ChannelID: "ch2", CallbackURL: "https://hooks.example.com/a"},
@@ -724,7 +748,7 @@ func TestBotManageApproveRechecks(t *testing.T) {
 		{"system step", securityStepDone()},
 	} {
 		t.Run(step.name, func(t *testing.T) {
-			runRecheckCases(t, cases, botManageActionHandler, kvBotManageRequestPrefix+"r1", newRecord(step.state), defaults)
+			runRecheckCases(t, append(cases, membershipCases...), botManageActionHandler, kvBotManageRequestPrefix+"r1", newRecord(step.state), defaults)
 		})
 	}
 	t.Run("remainder retry", func(t *testing.T) {
