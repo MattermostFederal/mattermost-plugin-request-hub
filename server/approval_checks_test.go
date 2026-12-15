@@ -652,10 +652,26 @@ func manageIndexStub(entry botIndexEntry) func(api *plugintest.API) {
 func TestBotManageApproveRechecks(t *testing.T) {
 	owned := botIndexEntry{BotUserID: manageTestBotID, Username: "svc", OwnerUserID: "u_req"}
 	cases := append(requesterCases(),
-		recheckCase{"ownership transferred", manageIndexStub(botIndexEntry{BotUserID: manageTestBotID, Username: "svc", OwnerUserID: "new-owner"}),
-			"The requester no longer owns this bot. Deny this request instead."},
-		recheckCase{"bot retired", manageIndexStub(botIndexEntry{BotUserID: manageTestBotID, Username: "svc", OwnerUserID: "u_req", RetiredAt: 9}),
-			"The bot has been retired. Deny this request instead."},
+		recheckCase{
+			"ownership transferred",
+			manageIndexStub(botIndexEntry{BotUserID: manageTestBotID, Username: "svc", OwnerUserID: "new-owner"}),
+			"The requester no longer owns this bot. Deny this request instead.",
+		},
+		recheckCase{
+			"live owner reassigned while index stale",
+			func(api *plugintest.API) {
+				manageIndexStub(owned)(api)
+				api.On("GetBot", manageTestBotID, true).Return(&model.Bot{
+					UserId: manageTestBotID, Username: "svc", OwnerId: "new-owner",
+				}, nil)
+			},
+			"The requester no longer owns this bot. Deny this request instead.",
+		},
+		recheckCase{
+			"bot retired",
+			manageIndexStub(botIndexEntry{BotUserID: manageTestBotID, Username: "svc", OwnerUserID: "u_req", RetiredAt: 9}),
+			"The bot has been retired. Deny this request instead.",
+		},
 		recheckCase{"bot no longer indexed", func(api *plugintest.API) {
 			api.On("KVGet", kvBotIndexPrefix+manageTestBotID).Return(nil, nil)
 		}, "The bot is no longer managed by Request Hub. Deny this request instead."},
