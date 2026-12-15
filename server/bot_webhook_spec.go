@@ -16,7 +16,7 @@ type botWebhookSpec struct {
 	ChannelID   string `json:"channel_id"`
 	DisplayName string `json:"display_name,omitempty"`
 	Description string `json:"description,omitempty"`
-	Username    string `json:"username,omitempty"` // posts-as; defaults to the bot username on create
+	Username    string `json:"username,omitempty"`     // posts-as; defaults to the bot username on create
 	CallbackURL string `json:"callback_url,omitempty"` // outgoing only
 }
 

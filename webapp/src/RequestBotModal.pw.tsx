@@ -512,6 +512,7 @@ test.describe('RequestBotModal', () => {
             await page.getByRole('button', {name: 'Add incoming webhook'}).click();
             await expect(page.locator('#wh-name-0')).toHaveValue('helper incoming');
             await expect(page.locator('#wh-ch-0')).toHaveValue('chan1');
+            await page.getByRole('button', {name: 'Add channel membership…'}).click();
             await selectChipOption(page, 'Remove from channels', 'chan2');
             await expect(page.getByRole('button', {name: 'Remove ~ops'})).toBeVisible();
             await page.getByRole('button', {name: 'Submit request'}).click();
@@ -530,6 +531,7 @@ test.describe('RequestBotModal', () => {
             await mount(<StoreHarness pluginState={open}><RequestBotModal/></StoreHarness>);
             await enterManageMode(page);
             await expect(page.getByLabel('Bot', {exact: true})).toHaveValue('bot1');
+            await page.getByRole('button', {name: 'Add channel membership…'}).click();
             await selectChipOption(page, 'Add to teams', 'team2');
             await expect(page.getByRole('button', {name: 'Remove Crimson'})).toBeVisible();
             await expect(page.getByLabel('Add to channels')).toBeEnabled();
