@@ -19,6 +19,7 @@ import reducer, {
     currentUserCanCreateChannelInTeam,
     haveITeamPermission,
     isCurrentUserChannelAdmin,
+    isCurrentUserSystemAdmin,
     isCurrentUserTeamAdmin,
     PERMISSION_CREATE_PRIVATE_CHANNEL,
     PERMISSION_CREATE_PUBLIC_CHANNEL,
@@ -310,6 +311,22 @@ test.describe('currentUserCanCreateChannelInTeam', () => {
             roles: {roles: {system_user: {permissions: [PERMISSION_CREATE_PUBLIC_CHANNEL]}}},
         });
         expect(currentUserCanCreateChannelInTeam(state, '')).toBe(false);
+    });
+});
+
+test.describe('isCurrentUserSystemAdmin', () => {
+    const users = (roles: string) => ({currentUserId: 'me', profiles: {me: {roles}}});
+
+    test('is true for a System Admin', () => {
+        expect(isCurrentUserSystemAdmin(stateWith({users: users('system_user system_admin')}))).toBe(true);
+    });
+
+    test('is false for a regular user', () => {
+        expect(isCurrentUserSystemAdmin(stateWith({users: users('system_user')}))).toBe(false);
+    });
+
+    test('is false when there is no user', () => {
+        expect(isCurrentUserSystemAdmin(stateWith({users: {profiles: {}}}))).toBe(false);
     });
 });
 

@@ -154,7 +154,7 @@ test.describe('RequestHubModal', () => {
         expect(await tiles(page)).not.toContain('Request a Webhook');
     });
 
-    test('hides Request Team Admin from a Team Admin', async ({mount, page}) => {
+    test('hides Request Team Admin and Team Members from a Team Admin', async ({mount, page}) => {
         await routeConfig(page);
         await mount(
             <StoreHarness
@@ -170,7 +170,33 @@ test.describe('RequestHubModal', () => {
         );
         await configLoaded(page);
         await expect(page.getByText('Request Guest Invite')).toBeVisible();
-        expect(await tiles(page)).not.toContain('Request Team Admin');
+        const shown = await tiles(page);
+        expect(shown).not.toContain('Request Team Admin');
+        expect(shown).not.toContain('Request Team Members');
+        expect(shown).toContain('Request a Channel');
+        expect(shown).toContain('Request a Team');
+    });
+
+    test('hides channel, channel admin, team, and team member tiles from a System Admin', async ({mount, page}) => {
+        await routeConfig(page);
+        await mount(
+            <StoreHarness
+                pluginState={open}
+                entities={{
+                    users: {currentUserId: 'me', profiles: {me: {roles: 'system_user system_admin'}}},
+                }}
+            ><RequestHubModal/></StoreHarness>,
+        );
+        await configLoaded(page);
+        await expect(page.getByText('Request Guest Invite')).toBeVisible();
+        const shown = await tiles(page);
+        expect(shown).not.toContain('Request a Channel');
+        expect(shown).not.toContain('Request Channel Admin');
+        expect(shown).not.toContain('Request a Team');
+        expect(shown).not.toContain('Request Team Admin');
+        expect(shown).not.toContain('Request Team Members');
+        expect(shown).toContain('Bot requests');
+        expect(shown).toContain('Request a Webhook');
     });
 
     test('a tile closes the hub and opens its form', async ({mount, page}) => {

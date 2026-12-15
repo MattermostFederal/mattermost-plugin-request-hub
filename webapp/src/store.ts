@@ -213,16 +213,26 @@ export const isWebhookTransferModalOpen = (state: GlobalState): boolean => {
     return Boolean(pluginState?.webhookTransferModalOpen);
 };
 
-// isCurrentUserTeamAdmin returns true when the logged-in user is already a
-// Team Admin (or System Admin) in the given team. Used to hide the
-// "Request Team Admin" menu item for users who already have that role.
-export const isCurrentUserTeamAdmin = (state: GlobalState, teamId: string): boolean => {
+// isCurrentUserSystemAdmin is true when the logged-in user holds system_admin.
+// Used to hide request tiles/menus that System Admins can already do themselves
+// (channel, channel admin, team, team members).
+export const isCurrentUserSystemAdmin = (state: GlobalState): boolean => {
     const users = state?.entities?.users;
     const currentUserId = users?.currentUserId ?? '';
     const systemRoles = (currentUserId ? users?.profiles?.[currentUserId]?.roles : '') ?? '';
-    if (systemRoles.split(' ').includes('system_admin')) {
+    return systemRoles.split(' ').includes('system_admin');
+};
+
+// isCurrentUserTeamAdmin returns true when the logged-in user is already a
+// Team Admin (or System Admin) in the given team. Used to hide the
+// "Request Team Admin" / "Request Team Members" affordances for users who
+// already have that authority on the current team.
+export const isCurrentUserTeamAdmin = (state: GlobalState, teamId: string): boolean => {
+    if (isCurrentUserSystemAdmin(state)) {
         return true;
     }
+    const users = state?.entities?.users;
+    const currentUserId = users?.currentUserId ?? '';
     const myMember = teamId ? state.entities?.teams?.myMembers?.[teamId] : undefined;
     if (!myMember) {
         return false;
