@@ -227,7 +227,7 @@ export async function submitWebhookTransferRequest(payload: WebhookTransferPaylo
 
 // getCSRFToken reads the CSRF token Mattermost sets as a cookie, required for authenticated
 // state-changing requests to plugin endpoints.
-function getCSRFToken(): string {
+export function getCSRFToken(): string {
     const match = (typeof document === 'undefined' ? '' : document.cookie).match(/(?:^|;\s*)MMCSRF=([^;]+)/);
     return match ? match[1] : '';
 }
@@ -368,10 +368,10 @@ export type BotRequestPayload = {
     username: string;
     display_name: string;
     purpose: string;
-    architecture_url?: string;
-    integration_endpoint: string;
-    hosting_env: 'ci_cd' | 'on_prem_server' | 'cloud_or_k8s' | 'workstation' | 'external_saas' | 'other';
-    hosting_other_detail?: string;
+
+    // backup_owner is a username: someone other than the owner who can
+    // look after the bot.
+    backup_owner: string;
     home_team_id: string;
     home_channel_id: string;
     join_team_ids?: string[];
@@ -387,6 +387,7 @@ export type BotRequestPayload = {
     outgoing_webhook_callback_url?: string;
     compliance_accepted?: boolean;
     compliance_text_hash?: string;
+    questionnaire_id?: string;
 };
 
 export type BotHomeTeam = {
@@ -410,6 +411,10 @@ export type BotForm = {
         sha256?: string;
     };
     hosting_envs?: Array<{value: string; label: string}>;
+    questionnaire: {
+        enabled: boolean;
+        required: boolean;
+    };
 };
 
 // fetchBotHomeTeams lists teams the current user belongs to for the bot home picker.
@@ -462,9 +467,77 @@ export async function fetchBotForm(): Promise<BotForm | null> {
             hosting_envs: Array.isArray(body?.hosting_envs) ? body.hosting_envs.filter((e: unknown): e is {value: string; label: string} => (
                 typeof (e as {value?: unknown})?.value === 'string' && typeof (e as {label?: unknown})?.label === 'string'
             )) : [],
+            questionnaire: {
+                enabled: Boolean(body?.questionnaire?.enabled),
+                required: Boolean(body?.questionnaire?.required),
+            },
         };
     } catch {
         return null;
+    }
+}
+
+// botQuestionnaireURL downloads the bot questionnaire, prefilled
+// by the server from what the bot form holds so far.
+export function botQuestionnaireURL(values: {
+    username?: string;
+    display_name?: string;
+    purpose?: string;
+    team_id?: string;
+    channel_id?: string;
+    backup_owner?: string;
+    token?: boolean;
+    incoming?: boolean;
+    outgoing?: boolean;
+}): string {
+    const params = new URLSearchParams();
+    for (const [key, value] of Object.entries(values)) {
+        if (value === true) {
+            params.set(key, 'true');
+        } else if (typeof value === 'string' && value.trim()) {
+            params.set(key, value.trim());
+        }
+    }
+    const query = params.toString();
+    return `/plugins/${manifest.id}/api/v1/bot_questionnaire.pdf${query ? `?${query}` : ''}`;
+}
+
+export type QuestionnaireUploadResult = {
+    id?: string;
+    answered?: number;
+    total?: number;
+    error?: string;
+    missing?: string[];
+};
+
+// uploadBotQuestionnaire sends a completed questionnaire PDF. The server
+// reads it now, so problems show before submit; the returned id goes with
+// the bot request.
+export async function uploadBotQuestionnaire(file: Blob): Promise<QuestionnaireUploadResult> {
+    try {
+        const response = await fetch(`/plugins/${manifest.id}/api/v1/bot_questionnaire`, {
+            method: 'POST',
+            credentials: 'same-origin',
+            headers: {
+                'Content-Type': 'application/pdf',
+                'X-CSRF-Token': getCSRFToken(),
+                'X-Requested-With': 'XMLHttpRequest',
+            },
+            body: file,
+        });
+        if (!response.ok) {
+            return {error: response.status === 413 ? 'The questionnaire must be 2 MB or smaller.' : `Upload failed (${response.status})`};
+        }
+        const body = await response.json();
+        return {
+            id: typeof body?.id === 'string' ? body.id : undefined,
+            answered: typeof body?.answered === 'number' ? body.answered : undefined,
+            total: typeof body?.total === 'number' ? body.total : undefined,
+            error: typeof body?.error === 'string' ? body.error : undefined,
+            missing: Array.isArray(body?.missing) ? body.missing.filter((m: unknown): m is string => typeof m === 'string') : undefined,
+        };
+    } catch {
+        return {error: 'Could not reach the server. Check your connection and try again.'};
     }
 }
 

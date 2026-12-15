@@ -63,6 +63,9 @@ type Props = {
     // picker). No team scope. Empty query still loads the first matches so
     // Security can browse bot usernames.
     botsOnly?: boolean;
+
+    // noBots leaves bot accounts out of the candidates (bot backup owner).
+    noBots?: boolean;
 };
 
 // Parse comma-separated usernames -> array of trimmed non-empty names.
@@ -141,7 +144,7 @@ const UserAvatar: React.FC<{user: User; size?: number}> = ({user, size = 26}) =>
     );
 };
 
-export const MemberPicker: React.FC<Props> = ({value, disabled, onChange, placeholder, single, inputId, teamId, notInTeamId, usernameBadges, botsOnly}) => {
+export const MemberPicker: React.FC<Props> = ({value, disabled, onChange, placeholder, single, inputId, teamId, notInTeamId, usernameBadges, botsOnly, noBots}) => {
     const [selected, setSelected] = useState<string[]>(() => parseUsernames(value));
     const [query, setQuery] = useState('');
     const [candidates, setCandidates] = useState<User[]>([]);
@@ -224,6 +227,9 @@ export const MemberPicker: React.FC<Props> = ({value, disabled, onChange, placeh
                     } else if (notInTeamId) {
                         params.set('not_in_team_id', notInTeamId);
                     }
+                    if (noBots) {
+                        params.set('no_bots', 'true');
+                    }
                     url = `/plugins/${manifest.id}/api/v1/user_autocomplete?${params.toString()}`;
                 }
                 debug('fetching', {url, q, botsOnly, teamId, notInTeamId, selectedCount: selected.length});
@@ -265,7 +271,7 @@ export const MemberPicker: React.FC<Props> = ({value, disabled, onChange, placeh
             cancelled = true;
             window.clearTimeout(timer);
         };
-    }, [query, selected, teamId, notInTeamId, botsOnly, showDropdown]);
+    }, [query, selected, teamId, notInTeamId, botsOnly, noBots, showDropdown]);
 
     // Close dropdown when clicking outside.
     useEffect(() => {

@@ -157,11 +157,11 @@ func dialogRoutes() map[string]dialogRoute {
 			stub: func(api *plugintest.API) {
 				api.On("GetChannel", "here").Return(&model.Channel{Id: "here", Name: "builds", TeamId: "team1", Type: model.ChannelTypeOpen}, nil)
 				api.On("GetTeam", "team1").Return(&model.Team{Id: "team1", DisplayName: "Ops"}, nil)
+				api.On("GetTeamMember", "team1", testBackupOwnerID).Return(&model.TeamMember{TeamId: "team1", UserId: testBackupOwnerID}, nil).Maybe()
 			},
 			ok: model.SubmitDialogRequest{TeamId: "team1", Submission: map[string]any{
 				fieldBotUsername: "svcbot", fieldBotDisplayName: "Service Bot", fieldBotPurpose: "Posts CI results",
-				fieldBotIntegrationURL: testBotIntegURL, fieldBotArchitectureURL: testBotArchURL,
-				fieldBotHostingEnv: hostingCICD,
+				fieldBotBackupOwner: testBackupOwnerID,
 			}},
 			bad:     model.SubmitDialogRequest{Submission: map[string]any{fieldBotUsername: "@ab"}},
 			wantErr: "3-22 characters",
@@ -358,11 +358,29 @@ func webappRoutes() map[string]webappRoute {
 			kvPrefix: kvBotRequestPrefix,
 			stub:     stubBotHome,
 			ok: `{"username":"svcbot","display_name":"Service Bot","request_token":true,` +
-				`"purpose":"Posts CI results","architecture_url":"` + testBotArchURL + `","integration_endpoint":"` + testBotIntegURL + `",` +
-				`"hosting_env":"ci_cd","home_team_id":"team1","home_channel_id":"` + testHomeChannelID + `"}`,
+				`"purpose":"Posts CI results","backup_owner":"@backup",` +
+				`"home_team_id":"team1","home_channel_id":"` + testHomeChannelID + `"}`,
 			refusals: map[string]webappRefusal{
 				"username too short": {body: `{"username":"ab"}`, wantErr: "3-22 characters"},
 				"no purpose":         {body: `{"username":"svcbot","display_name":"Service Bot"}`, stub: stubNamesFree, wantErr: "purpose is required"},
+				"unknown backup owner": {body: `{"username":"svcbot","display_name":"Service Bot","purpose":"x","backup_owner":"ghost"}`, stub: func(api *plugintest.API) {
+					api.On("GetUserByUsername", "ghost").Return(nil, testAppErr("not found"))
+				}, wantErr: "backup owner must be picked"},
+				// A real user the picker wouldn't offer gets the same answer
+				// as a name that doesn't exist.
+				"backup owner off the home team": {body: `{"username":"svcbot","display_name":"Service Bot","purpose":"x","backup_owner":"outsider","home_team_id":"team2"}`, stub: func(api *plugintest.API) {
+					api.On("GetUserByUsername", "outsider").Return(&model.User{Id: "u_outsider", Username: "outsider"}, nil)
+					api.On("GetTeamMember", "team2", "u_req").Return(&model.TeamMember{TeamId: "team2"}, nil)
+					api.On("GetTeamMember", "team2", "u_outsider").Return(nil, testAppErr("not a member"))
+				}, wantErr: "backup owner must be picked"},
+				"backup owner on a team the requester isn't on": {body: `{"username":"svcbot","display_name":"Service Bot","purpose":"x","backup_owner":"outsider","home_team_id":"team2"}`, stub: func(api *plugintest.API) {
+					api.On("GetUserByUsername", "outsider").Return(&model.User{Id: "u_outsider", Username: "outsider"}, nil)
+					api.On("GetTeamMember", "team2", "u_req").Return(nil, testAppErr("not a member"))
+					api.On("GetTeamMember", "team2", "u_outsider").Return(&model.TeamMember{TeamId: "team2"}, nil).Maybe()
+				}, wantErr: "backup owner must be picked"},
+				"backup owner is a bot": {body: `{"username":"svcbot","display_name":"Service Bot","purpose":"x","backup_owner":"somebot","home_team_id":"team2"}`, stub: func(api *plugintest.API) {
+					api.On("GetUserByUsername", "somebot").Return(&model.User{Id: "u_somebot", Username: "somebot", IsBot: true}, nil)
+				}, wantErr: "backup owner must be picked"},
 			},
 		},
 		"incoming webhook": {
