@@ -244,6 +244,7 @@ export const RequestHubModal = () => {
             icon: '🔁',
             title: 'Transfer or Retire',
             description: 'Hand off or retire an RH-managed bot or webhook.',
+
             // Transfer toggles alone gate this tile (server AllowBotTransfer /
             // AllowWebhookTransfer). New bot/webhook create can be off while
             // owners still hand off or retire what they already have.
