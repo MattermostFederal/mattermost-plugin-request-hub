@@ -83,11 +83,12 @@ func TestFulfillBotManage_IssuesTokenWithoutRevoke(t *testing.T) {
 	fakeKV(api)
 
 	botID := model.NewId()
+	state := twoStepState{SecurityApproverID: "sec1", SecurityApprovedAt: 1, SystemApproverID: "sys1", SystemApprovedAt: 2}
 	req := &botManageRequest{
 		ID: model.NewId(), RequesterID: "owner1", BotUserID: botID, BotUsername: "svc",
 		IssueToken: true, MembershipApplied: true,
 		DMChannelID: "dm1", DMRootPostID: "dmroot",
-		twoStepState: {SecurityApproverID: "sec1", SecurityApprovedAt: 1, SystemApproverID: "sys1", SystemApprovedAt: 2},
+		twoStepState: state,
 	}
 	acting := &model.User{Id: "sys1", Username: "sys", Roles: "system_user system_admin"}
 	requester := &model.User{Id: "owner1", Username: "owner"}
