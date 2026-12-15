@@ -12,6 +12,7 @@ import {
     getCurrentChannelId,
     getCurrentTeamId,
     currentUserCanCreateChannelInTeam,
+    isCurrentUserChannelAdmin,
     isCurrentUserSystemAdmin,
     isCurrentUserTeamAdmin,
     isHubModalOpen,
@@ -131,6 +132,7 @@ export const RequestHubModal = () => {
     const channelType = useSelector((state: GlobalState) => getChannelType(state, channelId));
     const inTeamChannel = channelType === 'O' || channelType === 'P';
     const alreadyTeamAdmin = useSelector((state: GlobalState) => isCurrentUserTeamAdmin(state, teamId));
+    const alreadyChannelAdmin = useSelector((state: GlobalState) => isCurrentUserChannelAdmin(state, channelId));
     const isSystemAdmin = useSelector((state: GlobalState) => isCurrentUserSystemAdmin(state));
     const canCreateChannel = useSelector((state: GlobalState) => currentUserCanCreateChannelInTeam(state, teamId));
     const [enabled, setEnabled] = useState<EnabledRequestTypes>(defaultEnabled);
@@ -196,7 +198,9 @@ export const RequestHubModal = () => {
             action: () => openAdminRequestModal(channelId),
             enabled: enabled.channelAdmin,
             requiresTeamChannel: true,
-            hidden: isSystemAdmin,
+
+            // Channel Admins (and System Admins) can manage members themselves.
+            hidden: alreadyChannelAdmin,
         },
         {
             icon: '🏢',

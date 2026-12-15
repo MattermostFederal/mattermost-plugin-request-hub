@@ -216,6 +216,29 @@ test.describe('RequestHubModal', () => {
         expect(shown).toContain('Request a Channel');
     });
 
+    test('hides Request Channel Admin from a Channel Admin', async ({mount, page}) => {
+        await routeConfig(page);
+        await mount(
+            <StoreHarness
+                pluginState={open}
+                entities={{
+                    users: {currentUserId: 'me', profiles: {me: {roles: 'system_user'}}},
+                    channels: {
+                        currentChannelId: 'chan1',
+                        channels: {chan1: {display_name: 'Town Square', type: 'O'}},
+                        myMembers: {chan1: {roles: 'channel_user channel_admin', scheme_admin: false}},
+                    },
+                }}
+            ><RequestHubModal/></StoreHarness>,
+        );
+        await configLoaded(page);
+        await expect(page.getByText('Request Guest Invite')).toBeVisible();
+        const shown = await tiles(page);
+        expect(shown).not.toContain('Request Channel Admin');
+        expect(shown).toContain('Request a Channel');
+        expect(shown).toContain('Request Team Admin');
+    });
+
     test('hides channel, channel admin, team, and team member tiles from a System Admin', async ({mount, page}) => {
         await routeConfig(page);
         await mount(

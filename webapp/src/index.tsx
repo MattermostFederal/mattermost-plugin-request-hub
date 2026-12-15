@@ -32,6 +32,7 @@ import reducer, {
     getChannelType,
     getCurrentChannelId,
     currentUserCanCreateChannelInTeam,
+    isCurrentUserChannelAdmin,
     isCurrentUserSystemAdmin,
     isCurrentUserTeamAdmin,
     openAdminRequestModal,
@@ -152,18 +153,19 @@ export default class Plugin {
         // themselves can request that someone be made a Channel Admin; the
         // request goes to an admin for approval. Shown only in public/private
         // channels — DMs and group messages have no Channel Admin role, so the
-        // item is hidden there via shouldRender. System Admins manage channels
-        // directly, so the item is hidden for them too.
+        // item is hidden there via shouldRender. Hidden for existing Channel
+        // Admins and System Admins — they can manage members themselves.
         safe('channel-header menu: request channel admin', () => registry.registerChannelHeaderMenuAction(
             'Request Channel Admin',
             (channelId: string) => {
                 store.dispatch(openAdminRequestModal(channelId));
             },
             (state: GlobalState) => {
-                if (isCurrentUserSystemAdmin(state)) {
+                const channelId = getCurrentChannelId(state);
+                if (isCurrentUserChannelAdmin(state, channelId)) {
                     return false;
                 }
-                const type = getChannelType(state, getCurrentChannelId(state));
+                const type = getChannelType(state, channelId);
                 return type === 'O' || type === 'P';
             },
         ));
