@@ -55,7 +55,7 @@ func stubBugReportChannel(api *plugintest.API) {
 	api.On("GetChannelMember", "bugch", mock.Anything).Return(&model.ChannelMember{}, nil).Maybe()
 	api.On("GetSidebarCategories", mock.Anything, "appteam-id").Return(&model.OrderedSidebarCategories{}, nil).Maybe()
 	api.On("CreateSidebarCategory", mock.Anything, "appteam-id", mock.Anything).
-		Return(&model.SidebarCategoryWithChannels{SidebarCategory: model.SidebarCategory{Id: "cat1"}}, nil).Maybe()
+		Return(&model.SidebarCategoryWithChannels{Id: "cat1"}, nil).Maybe()
 	api.On("UpdateSidebarCategories", mock.Anything, "appteam-id", mock.Anything).Return(nil, nil).Maybe()
 }
 
