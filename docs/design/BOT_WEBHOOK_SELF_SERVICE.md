@@ -6,7 +6,7 @@
 
 This document is the product and engineering contract for follow-up implementation PRs. It does not ship behavior by itself.
 
-**Implementation note:** #128 lands P1–P3 and P5 together (multi-hook create, **Update a bot I own**, membership/home, retire/disable, webhook icons). **P4** (standalone webhook on the shared builder) is deferred. Keep this RFC aligned with what #128 actually ships.
+**Implementation note:** #128 lands P1-P3 and P5 together (multi-hook create, **Update a bot I own**, membership/home, retire/disable, webhook icons). **P4** (standalone webhook on the shared builder) is deferred. Keep this RFC aligned with what #128 actually ships.
 
 ---
 
@@ -17,7 +17,7 @@ This document is the product and engineering contract for follow-up implementati
 | 1 | Who can **manage** | **Owner only.** There is no separate "backup owner" role in server or webapp; drop that wording. Ownership is the live Mattermost bot owner, cross-checked against the RH bot index (see [Owner source of truth](#owner-source-of-truth)). |
 | 2 | Hooks per ticket | **Multi-hook allowed** (0..N incoming and/or outgoing in one ticket). Soft cap **5 total hooks per ticket** (protect approvers/API; raise later if needed). Secret DM lists **each** webhook's **display name** and **channel**. |
 | 3 | Webhook channel rule | Each hook's channel must be one the **bot is (or will be) a member of** for that ticket. Membership changes are separate ops; no "hook into a channel the bot is not in." |
-| 4 | Token lifetime / rotate | Use existing System Console **Bot token lifetime** (1–12 months, **default 12**). Every RH-issued token (create or rotate) gets that expiry, the expiry DM text, KV tracking, and the **existing reminder workflow**. Manage "rotate/issue token" is how owners renew when reminders fire. **Previous token:** stays valid until a **System Admin** revokes it (regular owners usually cannot revoke bot tokens in Mattermost). New token starts a **new** lifetime clock. Reminder tracking follows the **new** token; the old token is not re-tracked unless RH issued it and it remains in the expiry index until expiry or admin revoke. Optional later: "revoke previous on rotate" as a System Admin–only or explicit manage action. |
+| 4 | Token lifetime / rotate | Use existing System Console **Bot token lifetime** (1-12 months, **default 12**). Every RH-issued token (create or rotate) gets that expiry, the expiry DM text, KV tracking, and the **existing reminder workflow**. Manage "rotate/issue token" is how owners renew when reminders fire. **Previous token:** stays valid until a **System Admin** revokes it (regular owners usually cannot revoke bot tokens in Mattermost). New token starts a **new** lifetime clock. Reminder tracking follows the **new** token; the old token is not re-tracked unless RH issued it and it remains in the expiry index until expiry or admin revoke. Optional later: "revoke previous on rotate" as a System Admin-only or explicit manage action. |
 | 5 | Bots outside RH index | **Out of scope** for owner manage (including most plugin-created bots). See note after implementation sketch. |
 | 6 | Failed hook in a multi-hook ticket | **Simple sequential best-effort:** create hooks in order; on failure **stop**, keep hooks already created, leave card **pending** with "created K of N; failed on \<name\>/\<channel\>: \<reason\>"; retry creates **only the remainder**. Do **not** roll back the bot or earlier hooks. DM secrets only for hooks that succeeded (name + channel each). Before retry: re-validate channel exists, not archived, outgoing still public, bot still member, requester still authorized, ownership still valid. Guard double-submit so a second approve cannot create the same remainder twice. |
 | 7 | UI naming / entry | Hub entry: **Bot requests**. Modal modes: **Request a new bot** \| **Update a bot I own**. |
@@ -59,7 +59,7 @@ This document is the product and engineering contract for follow-up implementati
 
 Already shipped:
 
-- Setting: **Bot token lifetime** (`BotTokenLifetimeMonths`), 1–12, default **12**.
+- Setting: **Bot token lifetime** (`BotTokenLifetimeMonths`), 1-12, default **12**.
 - On issue: token expires after that many months (MM 11.9+); DM includes expiry date.
 - Index: bot + **reminder recipient** + expiry (never the token value).
 - Reminders: weekly from a month before expiry → daily in the last week → one message when expired. **Today:** reminders go to the **requester**, or to System Admins if the requester is gone (`token_reminders.go`). Stops if bot deleted/disabled.

@@ -222,9 +222,9 @@ func TestDocsUseNoEmDash(t *testing.T) {
 		// #nosec G304 -- fixed, repo-relative paths
 		data, err := os.ReadFile(file)
 		require.NoError(t, err, file)
-		for _, form := range []string{"—", "&mdash;", "&#8212;", "&#x2014;"} {
+		for _, form := range []string{"—", "&mdash;", "&#8212;", "&#x2014;", "–", "&ndash;", "&#8211;", "&#x2013;"} {
 			if strings.Contains(string(data), form) {
-				t.Errorf("%s contains an em dash (%s); use a comma, a colon, a period or parentheses", file, form)
+				t.Errorf("%s contains a dash (%s); use a hyphen, comma, colon, period or parentheses", file, form)
 			}
 		}
 	}
