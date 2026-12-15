@@ -218,7 +218,7 @@ func TestParseQuestionnaire_Refusals(t *testing.T) {
 		{"script when opened", func(t *testing.T) []byte { return questionnaireFixture(t, "script_open.pdf") }, "contains scripts, which aren't allowed"},
 		{"script on a field", func(t *testing.T) []byte { return questionnaireFixture(t, "script_field.pdf") }, "contains scripts, which aren't allowed"},
 		{"attached file", func(t *testing.T) []byte { return questionnaireFixture(t, "attachment.pdf") }, "contains attached files"},
-		{"launches a program", func(t *testing.T) []byte { return questionnaireFixture(t, "launch.pdf") }, "contains actions that open programs, files or web forms"},
+		{"launches a program", func(t *testing.T) []byte { return questionnaireFixture(t, "launch.pdf") }, "contains actions that open programs, files, web links or web forms"},
 		{"another form", func(t *testing.T) []byte { return questionnaireFixture(t, "other_form.pdf") }, "isn't the bot questionnaire"},
 		{"long answer", func(t *testing.T) []byte { return questionnaireFixture(t, "long_answer.pdf") }, "is too long"},
 		{"empty", func(*testing.T) []byte { return nil }, "file is empty"},
@@ -1270,12 +1270,25 @@ func TestFindActiveContent_FollowsIndirectTypeNames(t *testing.T) {
 	}))
 	require.Equal(t, []string{activeUnresolved}, kinds(err))
 
-	// Going to a page and opening a web link, direct or indirect, are fine.
+	// Going to a page inside the same PDF is fine.
 	require.NoError(t, findActiveContent(table(map[int]types.Object{
 		1: types.Dict{"OpenAction": types.Dict{"S": ref(2), "D": types.Array{}}},
 		2: types.Name("GoTo"),
-		3: types.Dict{"Subtype": types.Name("Link"), "A": types.Dict{"S": types.Name("URI"), "URI": types.StringLiteral("https://example.com")}},
 	})))
+
+	// A catalog OpenAction that opens a web URL is refused (phishing lure).
+	err = findActiveContent(table(map[int]types.Object{
+		1: types.Dict{"OpenAction": types.Dict{"S": types.Name("URI"), "URI": types.StringLiteral("https://evil.example")}},
+	}))
+	require.Equal(t, []string{activeActions}, kinds(err))
+
+	// A Link annotation with a URI action is refused the same way.
+	err = findActiveContent(table(map[int]types.Object{
+		1: types.Dict{"Annots": types.Array{
+			types.Dict{"Subtype": types.Name("Link"), "A": types.Dict{"S": types.Name("URI"), "URI": types.StringLiteral("https://evil.example")}},
+		}},
+	}))
+	require.Equal(t, []string{activeActions}, kinds(err))
 }
 
 // A reset that can't read the built-in template leaves the custom one in

@@ -13,8 +13,9 @@ import (
 // that runs when a person opens it in a PDF reader. Request Hub never runs
 // anything in a PDF itself, but it refuses one that carries active content:
 // scripts (including Acrobat's field format scripts), actions that launch
-// programs, open other files or send the form somewhere, and attached
-// files. Going to a page or opening a web link is not active content.
+// programs, open other files or web links (phishing lure), send the form
+// somewhere, and attached files. Going to a page inside the same PDF is
+// still allowed.
 
 // activeContentError lists what active content a PDF carries.
 type activeContentError struct {
@@ -28,7 +29,7 @@ func (e *activeContentError) Error() string {
 // Active content kinds, as the messages name them.
 const (
 	activeScripts     = "scripts"
-	activeActions     = "actions that open programs, files or web forms"
+	activeActions     = "actions that open programs, files, web links or web forms"
 	activeAttachments = "attached files"
 	activeMedia       = "embedded media"
 	// activeUnresolved is an action or annotation whose type points at an
@@ -37,10 +38,13 @@ const (
 )
 
 // activeActionTypes are the action types (/S) that run code, open a
-// program or another file, or send or load the form's data.
+// program, another file or a web URL, or send or load the form's data.
+// URI is refused so an OpenAction or Link cannot auto-navigate approvers
+// to an attacker site when they open the PDF.
 var activeActionTypes = map[types.Name]string{
 	"JavaScript":       activeScripts,
 	"Launch":           activeActions,
+	"URI":              activeActions,
 	"GoToR":            activeActions,
 	"GoToE":            activeActions,
 	"SubmitForm":       activeActions,
