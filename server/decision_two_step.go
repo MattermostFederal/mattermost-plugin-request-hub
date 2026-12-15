@@ -311,13 +311,18 @@ func (p *Plugin) decideBotRequest(actingUserID, requestID, clickedPostID string,
 
 	// The approval card is posted before attachQuestionnaire finishes, so a
 	// fast final approval can race an empty QuestionnaireFileID into the bot
-	// index. Reload, or wait while the unposted copy is still held.
+	// index. Reload, or wait while the unposted copy is still held and the
+	// submit may still be attaching it. After questionnaireAttachWait the
+	// attach has finished: a copy still held means it failed, and the PDF
+	// stays in the key-value store, so the approval goes ahead.
 	if req.Questionnaire != nil && strings.TrimSpace(req.QuestionnaireFileID) == "" {
 		if fresh, _, loadErr := p.loadBotRequest(req.ID); loadErr == nil && fresh != nil && strings.TrimSpace(fresh.QuestionnaireFileID) != "" {
 			req.QuestionnaireFileID = fresh.QuestionnaireFileID
 			req.QuestionnairePostID = fresh.QuestionnairePostID
-		} else if kept, appErr := p.API.KVGet(kvQuestionnaireUnpostedPrefix + req.ID); appErr == nil && len(kept) > 0 {
-			return decisionResult{Reply: "The questionnaire is still being attached to the approval thread. Try approving again in a moment."}
+		} else if model.GetMillis()-req.CreatedAt < questionnaireAttachWait.Milliseconds() {
+			if kept, appErr := p.API.KVGet(kvQuestionnaireUnpostedPrefix + req.ID); appErr == nil && len(kept) > 0 {
+				return decisionResult{Reply: "The questionnaire is still being attached to the approval thread. Try approving again in a moment."}
+			}
 		}
 	}
 

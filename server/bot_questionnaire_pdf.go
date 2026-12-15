@@ -31,6 +31,11 @@ const (
 	// its request to be submitted.
 	questionnaireStageTTL = 24 * 60 * 60
 
+	// questionnaireAttachWait is how long after a submit a final approval
+	// waits for the questionnaire to reach the approval thread: well past
+	// the submit's own attach, which is done within seconds.
+	questionnaireAttachWait = 2 * time.Minute
+
 	// questionnairePDFTimeout bounds reading or filling one PDF.
 	questionnairePDFTimeout = 10 * time.Second
 
