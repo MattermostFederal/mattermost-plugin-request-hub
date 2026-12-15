@@ -1993,6 +1993,7 @@ func (p *Plugin) handleSubmitBotWebapp(w http.ResponseWriter, r *http.Request) {
 		JoinChannelIDs             []string          `json:"join_channel_ids"`
 		ProfileImage               string            `json:"profile_image"`
 		RequestToken               bool              `json:"request_token"`
+		Webhooks                   []botWebhookSpec  `json:"webhooks"`
 		IncomingWebhookChannelID   string            `json:"incoming_webhook_channel_id"`
 		IncomingWebhookDisplayName string            `json:"incoming_webhook_display_name"`
 		OutgoingWebhookChannelID   string            `json:"outgoing_webhook_channel_id"`
@@ -2040,6 +2041,7 @@ func (p *Plugin) handleSubmitBotWebapp(w http.ResponseWriter, r *http.Request) {
 		JoinChannelIDs:             payload.JoinChannelIDs,
 		ProfileImage:               payload.ProfileImage,
 		RequestToken:               payload.RequestToken,
+		Webhooks:                   payload.Webhooks,
 		IncomingWebhookChannelID:   payload.IncomingWebhookChannelID,
 		IncomingWebhookDisplayName: payload.IncomingWebhookDisplayName,
 		OutgoingWebhookChannelID:   payload.OutgoingWebhookChannelID,

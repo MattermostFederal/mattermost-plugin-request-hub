@@ -380,6 +380,9 @@ export type BotRequestPayload = {
     /** Optional PNG/JPEG as a data URL or bare base64 payload. */
     profile_image?: string;
     request_token?: boolean;
+    /** Preferred multi-hook list (soft-capped server-side at 5). */
+    webhooks?: BotWebhookSpec[];
+    /** Legacy single-hook fields; still accepted when webhooks is empty. */
     incoming_webhook_channel_id?: string;
     incoming_webhook_display_name?: string;
     outgoing_webhook_channel_id?: string;
@@ -389,6 +392,13 @@ export type BotRequestPayload = {
     compliance_text_hash?: string;
     compliance_section_hashes?: Record<string, string>;
     questionnaire_id?: string;
+};
+
+export type BotWebhookSpec = {
+    type: 'incoming' | 'outgoing';
+    channel_id: string;
+    display_name?: string;
+    callback_url?: string;
 };
 
 export type BotHomeTeam = {

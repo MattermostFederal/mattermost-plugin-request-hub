@@ -390,8 +390,7 @@ func (p *Plugin) fulfillBotRequest(req *botRequest, bot *model.Bot, actingUser, 
 
 	var tokenValue string
 	var tokenExpiresAt int64
-	var incomingWebhookURL string
-	var outgoingWebhookCreated bool
+	var createdHooks []createdBotWebhook
 
 	// The bot joins extra teams (no channel required), then its home channel
 	// and any extra join channels, so it is visible where its requester said.
@@ -443,12 +442,11 @@ func (p *Plugin) fulfillBotRequest(req *botRequest, bot *model.Bot, actingUser, 
 	}
 
 	wantsToken := req.RequestToken
-	wantsIncoming := req.IncomingWebhookChannelID != ""
-	wantsOutgoing := req.OutgoingWebhookChannelID != ""
-	if (wantsIncoming || wantsOutgoing) && authToken == "" {
+	wantedHooks := effectiveBotWebhooks(req)
+	if len(wantedHooks) > 0 && authToken == "" {
 		partialErrors = append(partialErrors, "webhook extras were skipped because an admin session could not be created")
 	}
-	if (wantsIncoming || wantsOutgoing) && siteURL == "" {
+	if len(wantedHooks) > 0 && siteURL == "" {
 		partialErrors = append(partialErrors, "webhook extras were skipped because SiteURL is not configured")
 	}
 
@@ -464,36 +462,27 @@ func (p *Plugin) fulfillBotRequest(req *botRequest, bot *model.Bot, actingUser, 
 		}
 	}
 
-	if wantsIncoming && authToken != "" && siteURL != "" {
-		// The hook's owner is the bot, which must be able to read the channel.
-		if joinErr := p.addBotToChannel(bot.UserId, req.IncomingWebhookChannelID); joinErr != nil {
-			partialErrors = append(partialErrors, fmt.Sprintf("incoming webhook creation failed: %s", joinErr.Error()))
-			p.API.LogError("failed to add bot to incoming webhook channel", "bot_user_id", bot.UserId, "error", joinErr.Error())
-		} else {
-			var whErr error
-			incomingWebhookURL, whErr = p.createIncomingWebhookForBot(authToken, bot.UserId, req)
-			if whErr != nil {
-				partialErrors = append(partialErrors, fmt.Sprintf("incoming webhook creation failed: %s", whErr.Error()))
-				p.API.LogError("failed to create incoming webhook for bot", "error", whErr.Error())
-			} else if !recordHook(exerciseWebhook{ID: hookIDFromPublicURL(incomingWebhookURL), Type: webhookTypeIncoming}) {
-				incomingWebhookURL = ""
-			}
+	if len(wantedHooks) > 0 && authToken != "" && siteURL != "" {
+		var stopErr error
+		createdHooks, stopErr = p.provisionBotWebhooks(authToken, bot.UserId, req, recordHook)
+		if stopErr != nil {
+			n := len(wantedHooks)
+			k := len(createdHooks)
+			partialErrors = append(partialErrors, fmt.Sprintf("created %d of %d webhooks; stopped: %s", k, n, stopErr.Error()))
+			p.API.LogError("stopped bot webhook provisioning after failure", "created", k, "wanted", n, "error", stopErr.Error())
 		}
 	}
 
-	var outgoingHookID string
-	if wantsOutgoing && authToken != "" && siteURL != "" {
-		var outErr error
-		if outgoingHookID, outErr = p.createOutgoingWebhookForBot(authToken, bot.UserId, req); outErr != nil {
-			partialErrors = append(partialErrors, fmt.Sprintf("outgoing webhook creation failed: %s", outErr.Error()))
-			p.API.LogError("failed to create outgoing webhook for bot", "error", outErr.Error())
-		} else {
-			outgoingWebhookCreated = recordHook(exerciseWebhook{ID: outgoingHookID, Type: webhookTypeOutgoing})
+	hasIncomingSecret := false
+	for _, c := range createdHooks {
+		if c.IncomingURL != "" {
+			hasIncomingSecret = true
+			break
 		}
 	}
 
 	// Best-effort: reopen the requester DM if submit-time open failed.
-	if req.DMChannelID == "" && (tokenValue != "" || incomingWebhookURL != "") {
+	if req.DMChannelID == "" && (tokenValue != "" || hasIncomingSecret) {
 		if dm, dmErr := p.API.GetDirectChannel(req.RequesterID, p.botUserID); dmErr != nil {
 			p.API.LogWarn("failed to open DM for bot extras delivery", "user_id", req.RequesterID, "error", dmErr.Error())
 		} else {
@@ -505,13 +494,22 @@ func (p *Plugin) fulfillBotRequest(req *botRequest, bot *model.Bot, actingUser, 
 	// an undeliverable secret, delete the bot when token creation succeeded
 	// but we cannot open the DM channel. sendBotExtrasReply logs failures;
 	// permanent-delete is reserved for total delivery failure of a token.
+	incomingHookExists, outgoingHookExists := false, false
+	for _, c := range createdHooks {
+		switch c.Spec.Type {
+		case webhookTypeIncoming:
+			incomingHookExists = true
+		case webhookTypeOutgoing:
+			outgoingHookExists = true
+		}
+	}
 	if req.RequestToken && tokenValue != "" && req.DMChannelID == "" {
 		p.API.LogError("bot token created but no DM channel for delivery; deleting bot", "bot_user_id", bot.UserId)
 		if delErr := p.API.PermanentDeleteBot(bot.UserId); delErr != nil {
 			p.API.LogError("failed to delete bot after token delivery failure", "bot_user_id", bot.UserId, "error", delErr.Error())
 			// The bot and its token are still live: index them so
 			// Transfer/Retire can find the bot.
-			if idxErr := p.writeBotIndex(req, bot, actingUser.Id, true, incomingWebhookURL != "", outgoingWebhookCreated); idxErr != nil {
+			if idxErr := p.writeBotIndex(req, bot, actingUser.Id, true, incomingHookExists, outgoingHookExists); idxErr != nil {
 				p.API.LogError("failed to index bot that could not be removed", "bot_user_id", bot.UserId, "error", idxErr.Error())
 			}
 			return p.endUndelivered(cards,
@@ -523,28 +521,54 @@ func (p *Plugin) fulfillBotRequest(req *botRequest, bot *model.Bot, actingUser, 
 			true, botUndeliveredTicket(req))
 	}
 
-	// incomingHookExists tracks whether the bot still has an incoming hook,
-	// for the index, even when its URL is not delivered.
-	incomingHookExists := incomingWebhookURL != ""
-	// Incoming webhook URL is also a secret — delete the hook if undeliverable.
-	if incomingWebhookURL != "" && req.DMChannelID == "" {
+	// Incoming webhook URLs are secrets — delete undeliverable hooks and never
+	// put the URL in a reply when there is no DM channel.
+	if hasIncomingSecret && req.DMChannelID == "" {
 		p.API.LogError("bot incoming webhook created but no DM channel for URL delivery")
-		if hookID := hookIDFromPublicURL(incomingWebhookURL); hookID != "" {
-			if delErr := p.deleteWebhook(webhookTypeIncoming, hookID, actingUser.Id); delErr != nil {
+		kept := createdHooks[:0]
+		for _, c := range createdHooks {
+			if c.Spec.Type != webhookTypeIncoming || c.IncomingURL == "" {
+				kept = append(kept, c)
+				continue
+			}
+			if c.HookID == "" {
+				partialErrors = append(partialErrors, "incoming webhook URL could not be delivered (no DM channel)")
+				continue
+			}
+			if delErr := p.deleteWebhook(webhookTypeIncoming, c.HookID, actingUser.Id); delErr != nil {
 				p.API.LogError("failed to delete undeliverable bot incoming webhook", "bot_user_id", bot.UserId, "error", delErr.Error())
 				partialErrors = append(partialErrors, "incoming webhook URL could not be delivered and the hook could not be removed automatically")
+				c.IncomingURL = "" // keep index flag; do not DM the secret
+				kept = append(kept, c)
 			} else {
-				incomingHookExists = false
 				partialErrors = append(partialErrors, "incoming webhook URL could not be delivered, so the hook was removed")
 			}
-		} else {
-			partialErrors = append(partialErrors, "incoming webhook URL could not be delivered (no DM channel)")
 		}
-		incomingWebhookURL = ""
+		createdHooks = kept
+		incomingHookExists, outgoingHookExists = false, false
+		for _, c := range createdHooks {
+			switch c.Spec.Type {
+			case webhookTypeIncoming:
+				incomingHookExists = true
+			case webhookTypeOutgoing:
+				outgoingHookExists = true
+			}
+		}
 	}
 
-	if idxErr := p.writeBotIndex(req, bot, actingUser.Id, tokenValue != "", incomingHookExists, outgoingWebhookCreated); idxErr != nil {
+	if idxErr := p.writeBotIndex(req, bot, actingUser.Id, tokenValue != "", incomingHookExists, outgoingHookExists); idxErr != nil {
 		partialErrors = append(partialErrors, "bot index could not be written: "+idxErr.Error()+" — Transfer/Retire may not list this bot")
+	}
+
+	var outgoingHookIDs []string
+	var incomingCreated bool
+	for _, c := range createdHooks {
+		switch c.Spec.Type {
+		case webhookTypeIncoming:
+			incomingCreated = true
+		case webhookTypeOutgoing:
+			outgoingHookIDs = append(outgoingHookIDs, c.HookID)
+		}
 	}
 
 	outcome := fmt.Sprintf("✅ Fully approved (security + system) for %s. Bot **@%s** created.", requesterUsername(requester, req.RequesterID), bot.Username)
@@ -557,8 +581,10 @@ func (p *Plugin) fulfillBotRequest(req *botRequest, bot *model.Bot, actingUser, 
 		actingUser.Username, bot.Username, requesterUsername(requester, req.RequesterID), problems), map[string]any{
 		"bot_user_id":              bot.UserId,
 		"token_created":            tokenValue != "",
-		"incoming_webhook_created": incomingWebhookURL != "",
-		"outgoing_webhook_id":      outgoingHookID,
+		"incoming_webhook_created": incomingCreated,
+		"outgoing_webhook_ids":     outgoingHookIDs,
+		"webhooks_created":         len(createdHooks),
+		"webhooks_requested":       len(wantedHooks),
 		"home_team_id":             req.HomeTeamID,
 		"home_channel_id":          req.HomeChannelID,
 		"home_channel_joined":      homeJoined,
@@ -575,7 +601,7 @@ func (p *Plugin) fulfillBotRequest(req *botRequest, bot *model.Bot, actingUser, 
 		CardText:   cardText,
 		StatusLine: outcome,
 	})
-	p.sendBotExtrasReply(req, tokenValue, tokenExpiresAt, incomingWebhookURL, outgoingWebhookCreated, partialErrors)
+	p.sendBotExtrasReply(req, tokenValue, tokenExpiresAt, createdHooks, partialErrors)
 	return result
 }
 

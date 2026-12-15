@@ -515,7 +515,8 @@ func TestHandleBotAction_ChannelJoinFailureSkipsIncomingWebhook(t *testing.T) {
 
 			require.NotNil(t, resp.Update)
 			require.Nil(t, capture.incoming)
-			require.Contains(t, reply, "incoming webhook creation failed: "+tc.error)
+			require.Contains(t, reply, "created 0 of 1 webhooks; stopped: webhook 1")
+			require.Contains(t, reply, tc.error)
 		})
 	}
 }

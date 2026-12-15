@@ -232,13 +232,13 @@ test.describe('RequestBotModal', () => {
     test('an outgoing webhook needs an http or https callback URL', async ({mount, page}) => {
         await mount(<StoreHarness pluginState={open}><RequestBotModal/></StoreHarness>);
         await fillRequired(page);
-        await page.getByLabel('Request an outgoing webhook').check();
+        await page.getByRole('button', {name: 'Add outgoing webhook'}).click();
         await page.getByRole('button', {name: 'Submit request'}).click();
-        await expect(page.getByRole('alert')).toHaveText('A callback URL is required for the outgoing webhook.');
+        await expect(page.getByRole('alert')).toHaveText('Webhook 1: a callback URL is required for outgoing webhooks.');
 
         await page.getByLabel('Callback URL').fill('ftp://example.com/hook');
         await page.getByRole('button', {name: 'Submit request'}).click();
-        await expect(page.getByRole('alert')).toHaveText('Callback URL must start with http:// or https://.');
+        await expect(page.getByRole('alert')).toHaveText('Webhook 1: callback URL must start with http:// or https://.');
     });
 
     test('sends both webhooks for the selected home channel', async ({mount, page}) => {
@@ -249,19 +249,20 @@ test.describe('RequestBotModal', () => {
         });
         await mount(<StoreHarness pluginState={open}><RequestBotModal/></StoreHarness>);
         await fillRequired(page, 'helper-bot', 'Helper Bot', 'Posts build results to the team channel');
-        await page.getByLabel('Request an incoming webhook').check();
-        await expect(page.locator('#iwh-name')).toHaveValue('helper-bot incoming');
-        await page.getByLabel('Request an outgoing webhook').check();
-        await page.locator('#owh-name').fill('Build relay');
-        await page.getByLabel('Callback URL').fill('https://example.com/hook');
+        await page.getByRole('button', {name: 'Add incoming webhook'}).click();
+        await expect(page.locator('#wh-name-0')).toHaveValue('helper-bot incoming');
+        await page.getByRole('button', {name: 'Add outgoing webhook'}).click();
+        await page.locator('#wh-name-1').fill('Build relay');
+        await page.locator('#wh-cb-1').fill('https://example.com/hook');
         await page.getByRole('button', {name: 'Submit request'}).click();
 
         await expect(page.getByText('Your bot account request has been submitted.')).toBeVisible();
         expect(sent).toMatchObject({
-            incoming_webhook_channel_id: 'chan1',
-            outgoing_webhook_channel_id: 'chan1',
-            outgoing_webhook_callback_url: 'https://example.com/hook',
             home_channel_id: 'chan1',
+            webhooks: [
+                {type: 'incoming', channel_id: 'chan1', display_name: 'helper-bot incoming'},
+                {type: 'outgoing', channel_id: 'chan1', display_name: 'Build relay', callback_url: 'https://example.com/hook'},
+            ],
         });
     });
 
@@ -277,13 +278,14 @@ test.describe('RequestBotModal', () => {
     test('Cancel closes and a reopened form starts empty', async ({mount, page}) => {
         await mount(<StoreHarness pluginState={open}><RequestBotModal/></StoreHarness>);
         await page.getByLabel('Bot username').fill('helper-bot');
-        await page.getByLabel('Request an incoming webhook').check();
+        await page.getByRole('button', {name: 'Add incoming webhook'}).click();
+        await expect(page.getByText('Webhook 1')).toBeVisible();
         await page.getByRole('button', {name: 'Cancel'}).click();
         await expect(page.getByText(TITLE)).toBeHidden();
 
         await page.getByRole('button', {name: 'harness: open bot'}).click();
         await expect(page.getByLabel('Bot username')).toHaveValue('');
-        await expect(page.getByLabel('Request an incoming webhook')).not.toBeChecked();
+        await expect(page.getByText('Webhook 1')).toBeHidden();
         await expect(page.getByLabel('Request an access token')).toBeChecked();
     });
 
