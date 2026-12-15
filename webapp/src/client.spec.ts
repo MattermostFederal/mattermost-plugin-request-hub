@@ -4,11 +4,14 @@ import manifest from 'manifest';
 import {
     botQuestionnaireURL,
     fetchBotForm,
+    fetchBotMembershipChannels,
     fetchEnabledRequestTypes,
     fetchEnabledRequestTypesStrict,
+    fetchOwnedBots,
     fetchPrefixes,
     fetchSidebarCategories,
     submitAdminRequest,
+    submitBotManageRequest,
     submitBotRequest,
     submitBotTransferRequest,
     submitChannelRequest,
@@ -132,6 +135,7 @@ test.describe('fetchPrefixes', () => {
     ['submitTeamMemberRequest', () => submitTeamMemberRequest({team_id: 'team1', nominees: ['alice']}), 'submit_team_member_request'],
     ['submitTeamGuestRequest', () => submitTeamGuestRequest({team_id: 'team1', email: 'guest@example.com', channel_ids: ['chan1']}), 'submit_team_guest_request'],
     ['submitBotRequest', () => submitBotRequest({username: 'helper-bot', display_name: 'Helper', purpose: 'CI', backup_owner: 'pat', home_team_id: 'team1', home_channel_id: 'chan1'}), 'submit_bot_request'],
+    ['submitBotManageRequest', () => submitBotManageRequest({bot_user_id: 'bot1', issue_token: true, join_channel_ids: ['chan1']}), 'submit_bot_manage_request'],
     ['submitIncomingWebhookRequest', () => submitIncomingWebhookRequest({channel_id: 'chan1', display_name: 'Alerts'}), 'submit_incoming_webhook_request'],
     ['submitOutgoingWebhookRequest', () => submitOutgoingWebhookRequest({channel_id: 'chan1', display_name: 'Relay', callback_url: 'https://example.com/hook'}), 'submit_outgoing_webhook_request'],
     ['submitBotTransferRequest', () => submitBotTransferRequest({bot_user_id: 'b1', action: 'transfer', new_owner_user_id: 'u2'}), 'submit_bot_transfer_request'],
@@ -226,6 +230,46 @@ test.describe('fetchBotForm', () => {
             throw new Error('offline');
         }) as typeof fetch;
         expect(await fetchBotForm()).toBeNull();
+    });
+});
+
+test.describe('fetchOwnedBots', () => {
+    test('returns the owned bots', async () => {
+        const list = [{bot_user_id: 'b1', username: 'helper', display_name: 'Helper', has_token: true}];
+        mockFetch(200, list);
+        expect(await fetchOwnedBots()).toEqual(list);
+        expect(calls[0].url).toBe(`/plugins/${manifest.id}/api/v1/owned_bots`);
+        expect(calls[0].init?.method).toBe('GET');
+    });
+
+    test('returns an empty list for a non-array body', async () => {
+        mockFetch(200, {unexpected: true});
+        expect(await fetchOwnedBots()).toEqual([]);
+    });
+
+    test('throws on a non-OK status', async () => {
+        mockFetch(403, {});
+        await expect(fetchOwnedBots()).rejects.toThrow('Failed to load your bots (403)');
+    });
+});
+
+test.describe('fetchBotMembershipChannels', () => {
+    test('returns the channels and encodes the bot id', async () => {
+        const list = [{id: 'c1', name: 'ops', display_name: 'Ops', type: 'O'}];
+        mockFetch(200, list);
+        expect(await fetchBotMembershipChannels('bot 1')).toEqual(list);
+        expect(calls[0].url).toBe(`/plugins/${manifest.id}/api/v1/bot_membership_channels?bot_user_id=bot%201`);
+        expect(calls[0].init?.method).toBe('GET');
+    });
+
+    test('returns an empty list for a non-array body', async () => {
+        mockFetch(200, {unexpected: true});
+        expect(await fetchBotMembershipChannels('b1')).toEqual([]);
+    });
+
+    test('throws on a non-OK status', async () => {
+        mockFetch(500, {});
+        await expect(fetchBotMembershipChannels('b1')).rejects.toThrow("Failed to load the bot's channels (500)");
     });
 });
 

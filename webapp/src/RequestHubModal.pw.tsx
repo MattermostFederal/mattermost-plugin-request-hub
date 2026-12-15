@@ -35,7 +35,7 @@ const ALL_TILES = [
     'Request Team Admin',
     'Request Team Members',
     'Request Guest Invite',
-    'Request a Bot',
+    'Bot requests',
     'Request Incoming Webhook',
     'Request Outgoing Webhook',
 ];
@@ -46,13 +46,13 @@ const OUTSIDE_TEAM_CHANNEL = [
     'Request a Team',
     'Request Team Admin',
     'Request Team Members',
-    'Request a Bot',
+    'Bot requests',
 ];
 
 // tiles returns the titles of the request tiles, in order. A tile's
 // accessible name is its title followed by its description.
 async function tiles(page: Page): Promise<string[]> {
-    const names = await page.getByRole('dialog').getByRole('button', {name: /^Request /}).evaluateAll(
+    const names = await page.getByRole('dialog').getByRole('button', {name: /^(Request |Bot requests)/}).evaluateAll(
         (els) => els.map((el) => (el.textContent ?? '').replace(/^[^A-Za-z]+/, '')),
     );
     return names.map((name) => ALL_TILES.filter((t) => name.startsWith(t)).sort((a, b) => b.length - a.length)[0] ?? name);
@@ -96,7 +96,7 @@ test.describe('RequestHubModal', () => {
         await routeConfig(page, {bot: false});
         await mount(<StoreHarness pluginState={open}><RequestHubModal/></StoreHarness>);
         await configLoaded(page);
-        await expect.poll(() => tiles(page)).not.toContain('Request a Bot');
+        await expect.poll(() => tiles(page)).not.toContain('Bot requests');
         await page.getByRole('button', {name: 'Close'}).click();
 
         await page.unroute(`${API}/config`);
@@ -173,7 +173,7 @@ test.describe('RequestHubModal', () => {
     test('a tile closes the hub and opens its form', async ({mount, page}) => {
         await routeConfig(page);
         await mount(<StoreHarness pluginState={open}><RequestHubModal/><RequestBotModal/></StoreHarness>);
-        await page.getByText('Request a Bot', {exact: true}).click();
+        await page.getByText('Bot requests', {exact: true}).click();
         await expect(page.getByText(TITLE)).toBeHidden();
         await expect(page.getByText('Request a Bot Account')).toBeVisible();
     });

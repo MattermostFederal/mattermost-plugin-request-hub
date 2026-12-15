@@ -220,8 +220,8 @@ export const RequestHubModal = () => {
         },
         {
             icon: '🤖',
-            title: 'Request a Bot',
-            description: 'Request a bot account, access token, or webhook.',
+            title: 'Bot requests',
+            description: 'Request a new bot, or manage a bot you own.',
             action: openBotRequestModal,
             enabled: enabled.bot,
 

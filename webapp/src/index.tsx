@@ -259,7 +259,7 @@ export default class Plugin {
         ));
 
         safe('channel-header menu: request bot', () => registry.registerChannelHeaderMenuAction(
-            'Request a Bot',
+            'Bot requests',
             async () => {
                 const enabled = await fetchEnabledRequestTypes();
                 if (!enabled.bot) {

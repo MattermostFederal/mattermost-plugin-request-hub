@@ -264,16 +264,44 @@ func (p *Plugin) decideBotRequest(actingUserID, requestID, clickedPostID string,
 		}
 		p.deleteBotProfileImage(req.ID)
 		p.releasePending(pendingKindBot, req.RequesterID, req.ID)
-		outcome := fmt.Sprintf("❌ Denied by @%s for %s. Bot **@%s**.", actingUser.Username, requesterUsername(requester, req.RequesterID), req.Username)
+		botNote := req.Username
+		if req.CreatedBotUserID != "" {
+			botNote += " (bot kept; remaining webhooks abandoned)"
+		}
+		outcome := fmt.Sprintf("❌ Denied by @%s for %s. Bot **@%s**.", actingUser.Username, requesterUsername(requester, req.RequesterID), botNote)
 		p.decisionEvent(cards, eventDenied, fmt.Sprintf("@%s denied a bot request for @%s",
 			actingUser.Username, req.Username), nil)
+		cardText := fmt.Sprintf("Denied by @%s. Your request for bot **@%s** was not approved. Reply to this thread if you'd like more information.", actingUser.Username, req.Username)
+		if req.CreatedBotUserID != "" {
+			cardText = fmt.Sprintf("Denied by @%s. Bot **@%s** already exists; remaining webhooks from this ticket were not created.", actingUser.Username, req.Username)
+		}
 		return p.finish(cards, "", outcome, ticketClose{
 			RequesterID: req.RequesterID, DMRootPostID: req.DMRootPostID, DMChannelID: req.DMChannelID,
 			Approved: false, ApproverUsername: actingUser.Username,
 			CardTitle:  exerciseLabel(req.Exercise) + "Bot Account Request Denied",
-			CardText:   fmt.Sprintf("Denied by @%s. Your request for bot **@%s** was not approved. Reply to this thread if you'd like more information.", actingUser.Username, req.Username),
+			CardText:   cardText,
 			StatusLine: outcome,
 		})
+	}
+
+	// Remainder retry: bot already exists; skip two-step fill (both steps done).
+	if req.CreatedBotUserID != "" {
+		if !canSec && !canSys {
+			return decisionResult{Reply: "You don't have permission to approve this request."}
+		}
+		if req.RequesterID != "" && actingUser.Id == req.RequesterID {
+			return decisionResult{Reply: "You created this request — you cannot approve it. Another security or system approver must review this ticket."}
+		}
+		if res, ok := p.claimRecord(key, rawReq, cards, "bot request"); !ok {
+			return res
+		}
+		botUser, botErr := p.API.GetUser(req.CreatedBotUserID)
+		if botErr != nil || botUser == nil {
+			_ = p.putPendingRequestKV(key, rawReq)
+			return decisionResult{Reply: "The bot from this ticket could not be loaded. Ask an admin to check @ " + req.Username + "."}
+		}
+		bot := &model.Bot{UserId: botUser.Id, Username: botUser.Username, DisplayName: botUser.GetDisplayName(model.ShowNicknameFullName)}
+		return p.fulfillBotRequest(req, bot, actingUser, requester, cards, key, clickedPostID)
 	}
 
 	step, fill, reason := planApproval(req.twoStepState, canSec, canSys, actingUser.Id, req.RequesterID)
@@ -349,17 +377,18 @@ func (p *Plugin) decideBotRequest(actingUserID, requestID, clickedPostID string,
 		result.audited = true
 		return result
 	}
-	p.releasePending(pendingKindBot, req.RequesterID, req.ID)
-	return p.fulfillBotRequest(req, bot, actingUser, requester, cards)
+	return p.fulfillBotRequest(req, bot, actingUser, requester, cards, key, clickedPostID)
 }
 
 // fulfillBotRequest finishes a fully approved bot request once the bot
 // exists: it creates the token and webhooks asked for, as the approving
 // admin, closes the ticket and cards, and sends the requester the extras.
-func (p *Plugin) fulfillBotRequest(req *botRequest, bot *model.Bot, actingUser, requester *model.User, cards decisionCards) decisionResult {
+// When webhook provisioning stops mid-list, the ticket is parked for
+// remainder retry (CreatedBotUserID set; pending KV restored).
+func (p *Plugin) fulfillBotRequest(req *botRequest, bot *model.Bot, actingUser, requester *model.User, cards decisionCards, key, clickedPostID string) decisionResult {
 	// An exercise bot is recorded before anything is made for it, and
 	// each webhook as soon as it exists, so teardown misses none of them.
-	if req.Exercise && !p.recordExerciseBot(req.ExerciseTeamID, bot.UserId) {
+	if req.Exercise && req.CreatedBotUserID == "" && !p.recordExerciseBot(req.ExerciseTeamID, bot.UserId) {
 		return p.closeAfterTeardown(cards, req.RequesterID, req.DMRootPostID, req.DMChannelID)
 	}
 	recordHook := func(hook exerciseWebhook) bool {
@@ -367,12 +396,14 @@ func (p *Plugin) fulfillBotRequest(req *botRequest, bot *model.Bot, actingUser, 
 	}
 
 	var partialErrors []string
-	if req.HasProfileImage {
-		if imgErr := p.applyBotProfileImage(req.ID, bot.UserId); imgErr != nil {
-			partialErrors = append(partialErrors, imgErr.Error())
+	if !req.MembershipApplied {
+		if req.HasProfileImage {
+			if imgErr := p.applyBotProfileImage(req.ID, bot.UserId); imgErr != nil {
+				partialErrors = append(partialErrors, imgErr.Error())
+			}
+		} else {
+			p.deleteBotProfileImage(req.ID)
 		}
-	} else {
-		p.deleteBotProfileImage(req.ID)
 	}
 
 	authToken := ""
@@ -394,55 +425,61 @@ func (p *Plugin) fulfillBotRequest(req *botRequest, bot *model.Bot, actingUser, 
 
 	// The bot joins extra teams (no channel required), then its home channel
 	// and any extra join channels, so it is visible where its requester said.
-	homeJoined := false
-	seenTeam := map[string]bool{}
-	if req.HomeTeamID != "" {
-		seenTeam[req.HomeTeamID] = true
-	}
-	for _, teamID := range req.JoinTeamIDs {
-		teamID = strings.TrimSpace(teamID)
-		if teamID == "" || seenTeam[teamID] {
-			continue
+	homeJoined := req.MembershipApplied
+	if !req.MembershipApplied {
+		seenTeam := map[string]bool{}
+		if req.HomeTeamID != "" {
+			seenTeam[req.HomeTeamID] = true
 		}
-		seenTeam[teamID] = true
-		if joinErr := p.ensureTeamMember(teamID, bot.UserId); joinErr != nil {
-			partialErrors = append(partialErrors, fmt.Sprintf("adding the bot to a team failed: %s", joinErr.Error()))
-			p.API.LogError("failed to add bot to a requested team", "bot_user_id", bot.UserId, "team_id", teamID, "error", joinErr.Error())
-		}
-	}
-	joinIDs := make([]string, 0, 1+len(req.JoinChannelIDs))
-	if req.HomeChannelID != "" {
-		joinIDs = append(joinIDs, req.HomeChannelID)
-	}
-	seenJoin := map[string]bool{}
-	for _, id := range joinIDs {
-		seenJoin[id] = true
-	}
-	for _, id := range req.JoinChannelIDs {
-		id = strings.TrimSpace(id)
-		if id == "" || seenJoin[id] {
-			continue
-		}
-		seenJoin[id] = true
-		joinIDs = append(joinIDs, id)
-	}
-	for _, channelID := range joinIDs {
-		if joinErr := p.addBotToChannel(bot.UserId, channelID); joinErr != nil {
-			label := "channel"
-			if channelID == req.HomeChannelID {
-				label = "home channel"
+		for _, teamID := range req.JoinTeamIDs {
+			teamID = strings.TrimSpace(teamID)
+			if teamID == "" || seenTeam[teamID] {
+				continue
 			}
-			partialErrors = append(partialErrors, fmt.Sprintf("adding the bot to its %s failed: %s", label, joinErr.Error()))
-			p.API.LogError("failed to add bot to a requested channel", "bot_user_id", bot.UserId, "channel_id", channelID, "error", joinErr.Error())
-			continue
+			seenTeam[teamID] = true
+			if joinErr := p.ensureTeamMember(teamID, bot.UserId); joinErr != nil {
+				partialErrors = append(partialErrors, fmt.Sprintf("adding the bot to a team failed: %s", joinErr.Error()))
+				p.API.LogError("failed to add bot to a requested team", "bot_user_id", bot.UserId, "team_id", teamID, "error", joinErr.Error())
+			}
 		}
-		if channelID == req.HomeChannelID {
-			homeJoined = true
+		joinIDs := make([]string, 0, 1+len(req.JoinChannelIDs))
+		if req.HomeChannelID != "" {
+			joinIDs = append(joinIDs, req.HomeChannelID)
 		}
+		seenJoin := map[string]bool{}
+		for _, id := range joinIDs {
+			seenJoin[id] = true
+		}
+		for _, id := range req.JoinChannelIDs {
+			id = strings.TrimSpace(id)
+			if id == "" || seenJoin[id] {
+				continue
+			}
+			seenJoin[id] = true
+			joinIDs = append(joinIDs, id)
+		}
+		for _, channelID := range joinIDs {
+			if joinErr := p.addBotToChannel(bot.UserId, channelID); joinErr != nil {
+				label := "channel"
+				if channelID == req.HomeChannelID {
+					label = "home channel"
+				}
+				partialErrors = append(partialErrors, fmt.Sprintf("adding the bot to its %s failed: %s", label, joinErr.Error()))
+				p.API.LogError("failed to add bot to a requested channel", "bot_user_id", bot.UserId, "channel_id", channelID, "error", joinErr.Error())
+				continue
+			}
+			if channelID == req.HomeChannelID {
+				homeJoined = true
+			}
+		}
+		req.MembershipApplied = true
 	}
 
-	wantsToken := req.RequestToken
+	wantsToken := req.RequestToken && !req.TokenIssued
 	wantedHooks := effectiveBotWebhooks(req)
+	if req.WebhooksOriginally == 0 && len(wantedHooks) > 0 {
+		req.WebhooksOriginally = len(wantedHooks)
+	}
 	if len(wantedHooks) > 0 && authToken == "" {
 		partialErrors = append(partialErrors, "webhook extras were skipped because an admin session could not be created")
 	}
@@ -459,17 +496,24 @@ func (p *Plugin) fulfillBotRequest(req *botRequest, bot *model.Bot, actingUser, 
 			tokenValue = tok.Token
 			tokenExpiresAt = tok.ExpiresAt
 			p.trackBotTokenExpiry(tok, bot.Username, req.RequesterID, req.ID)
+			req.TokenIssued = true
 		}
+	} else if req.RequestToken {
+		req.TokenIssued = true
 	}
 
+	var stopErr error
 	if len(wantedHooks) > 0 && authToken != "" && siteURL != "" {
-		var stopErr error
 		createdHooks, stopErr = p.provisionBotWebhooks(authToken, bot.UserId, req, recordHook)
 		if stopErr != nil {
-			n := len(wantedHooks)
-			k := len(createdHooks)
-			partialErrors = append(partialErrors, fmt.Sprintf("created %d of %d webhooks; stopped: %s", k, n, stopErr.Error()))
-			p.API.LogError("stopped bot webhook provisioning after failure", "created", k, "wanted", n, "error", stopErr.Error())
+			orig := req.WebhooksOriginally
+			if orig == 0 {
+				orig = len(wantedHooks)
+			}
+			doneBefore := orig - len(wantedHooks)
+			k := doneBefore + len(createdHooks)
+			partialErrors = append(partialErrors, fmt.Sprintf("created %d of %d webhooks; stopped: %s", k, orig, stopErr.Error()))
+			p.API.LogError("stopped bot webhook provisioning after failure", "created", k, "wanted", orig, "error", stopErr.Error())
 		}
 	}
 
@@ -505,6 +549,7 @@ func (p *Plugin) fulfillBotRequest(req *botRequest, bot *model.Bot, actingUser, 
 	}
 	if req.RequestToken && tokenValue != "" && req.DMChannelID == "" {
 		p.API.LogError("bot token created but no DM channel for delivery; deleting bot", "bot_user_id", bot.UserId)
+		p.releasePending(pendingKindBot, req.RequesterID, req.ID)
 		if delErr := p.API.PermanentDeleteBot(bot.UserId); delErr != nil {
 			p.API.LogError("failed to delete bot after token delivery failure", "bot_user_id", bot.UserId, "error", delErr.Error())
 			// The bot and its token are still live: index them so
@@ -556,8 +601,50 @@ func (p *Plugin) fulfillBotRequest(req *botRequest, bot *model.Bot, actingUser, 
 		}
 	}
 
-	if idxErr := p.writeBotIndex(req, bot, actingUser.Id, tokenValue != "", incomingHookExists, outgoingHookExists); idxErr != nil {
+	indexHasToken := req.TokenIssued || tokenValue != ""
+	indexHasIncoming, indexHasOutgoing := incomingHookExists, outgoingHookExists
+	if existing, loadErr := p.loadBotIndex(bot.UserId); loadErr == nil && existing != nil {
+		indexHasToken = indexHasToken || existing.HasToken
+		indexHasIncoming = indexHasIncoming || existing.HasIncomingWebhook
+		indexHasOutgoing = indexHasOutgoing || existing.HasOutgoingWebhook
+	}
+	if idxErr := p.writeBotIndex(req, bot, actingUser.Id, indexHasToken, indexHasIncoming, indexHasOutgoing); idxErr != nil {
 		partialErrors = append(partialErrors, "bot index could not be written: "+idxErr.Error()+" — Transfer/Retire may not list this bot")
+	}
+
+	// Park remainder when provisioning stopped with hooks left to create.
+	if stopErr != nil && len(createdHooks) < len(wantedHooks) {
+		remainder := wantedHooks[len(createdHooks):]
+		parked := *req
+		parked.CreatedBotUserID = bot.UserId
+		parked.MembershipApplied = true
+		parked.TokenIssued = req.TokenIssued
+		parked.HasProfileImage = false
+		parked.Webhooks = remainder
+		parked.WebhooksOriginally = req.WebhooksOriginally
+		if parked.WebhooksOriginally == 0 {
+			parked.WebhooksOriginally = len(wantedHooks)
+		}
+		syncLegacyWebhookFields(&parked)
+		if saveErr := p.putPendingRequestKV(key, mustMarshalBotRequest(&parked)); saveErr != nil {
+			p.API.LogError("failed to park bot webhook remainder", "error", saveErr.Error())
+			partialErrors = append(partialErrors, "could not save remaining webhooks for retry — ask the requester to open a new ticket for the rest")
+		} else {
+			orig := parked.WebhooksOriginally
+			done := orig - len(remainder)
+			failLabel := webhookSpecLabel(remainder[0])
+			notice := func(clicked bool) string {
+				return fmt.Sprintf("Created %d of %d webhooks; failed on %s: %s. Bot **@%s** is live. Click Approve to retry the remainder — %s.",
+					done, orig, escapeMarkdown(failLabel), escapeMarkdown(stopErr.Error()), bot.Username, retryText(clicked))
+			}
+			p.approveFailed(cards, fmt.Sprintf("@%s gave final approval for bot @%s; created %d of %d webhooks", actingUser.Username, bot.Username, done, orig), stopErr)
+			p.sendBotExtrasReply(req, tokenValue, tokenExpiresAt, createdHooks, partialErrors)
+			result := p.repaintCards(cards, key, notice(clickedPostID != ""),
+				p.botRetryHeader(req.Exercise),
+				p.botApprovalAttachmentWithNotice(&parked, requester, notice(true)))
+			result.audited = true
+			return result
+		}
 	}
 
 	var outgoingHookIDs []string
@@ -571,6 +658,8 @@ func (p *Plugin) fulfillBotRequest(req *botRequest, bot *model.Bot, actingUser, 
 		}
 	}
 
+	p.releasePending(pendingKindBot, req.RequesterID, req.ID)
+
 	outcome := fmt.Sprintf("✅ Fully approved (security + system) for %s. Bot **@%s** created.", requesterUsername(requester, req.RequesterID), bot.Username)
 	event, problems := eventApproved, ""
 	if len(partialErrors) > 0 {
@@ -580,8 +669,8 @@ func (p *Plugin) fulfillBotRequest(req *botRequest, bot *model.Bot, actingUser, 
 	p.decisionEvent(cards, event, fmt.Sprintf("@%s gave final approval; bot @%s created for %s%s",
 		actingUser.Username, bot.Username, requesterUsername(requester, req.RequesterID), problems), map[string]any{
 		"bot_user_id":              bot.UserId,
-		"token_created":            tokenValue != "",
-		"incoming_webhook_created": incomingCreated,
+		"token_created":            tokenValue != "" || req.TokenIssued,
+		"incoming_webhook_created": incomingCreated || indexHasIncoming,
 		"outgoing_webhook_ids":     outgoingHookIDs,
 		"webhooks_created":         len(createdHooks),
 		"webhooks_requested":       len(wantedHooks),
@@ -603,6 +692,14 @@ func (p *Plugin) fulfillBotRequest(req *botRequest, bot *model.Bot, actingUser, 
 	})
 	p.sendBotExtrasReply(req, tokenValue, tokenExpiresAt, createdHooks, partialErrors)
 	return result
+}
+
+func mustMarshalBotRequest(req *botRequest) []byte {
+	data, err := json.Marshal(req)
+	if err != nil {
+		return []byte("{}")
+	}
+	return data
 }
 
 // decideWebhookRequest approves or denies a webhook request on behalf of

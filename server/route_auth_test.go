@@ -259,6 +259,7 @@ func TestSubmitRoutes_TurnedOffTypeRefusesBeforeReadingTheBody(t *testing.T) {
 		routeSubmitTeamMemberWebapp:      teamMemberRequestsDisabledMsg,
 		routeSubmitTeamGuestWebapp:       teamGuestRequestsDisabledMsg,
 		routeSubmitBotWebapp:             botRequestsDisabledMsg,
+		routeSubmitBotManageWebapp:       botManageRequestsDisabledMsg,
 		routeSubmitIncomingWebhookWebapp: webhookRequestsDisabledMsg,
 		routeSubmitOutgoingWebhookWebapp: webhookRequestsDisabledMsg,
 		routeSubmitBugReportWebapp:       bugReportRequestsDisabledMsg,

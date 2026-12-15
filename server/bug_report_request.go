@@ -114,7 +114,7 @@ func (p *Plugin) checkBugReportInput(requesterID string, category, aboutKind, ab
 	switch aboutKind {
 	case bugReportAboutGeneral,
 		pendingKindChannel, pendingKindAdmin, pendingKindTeam, pendingKindTeamAdmin,
-		pendingKindTeamMember, pendingKindTeamGuest, pendingKindBot, pendingKindWebhook,
+		pendingKindTeamMember, pendingKindTeamGuest, pendingKindBot, pendingKindBotManage, pendingKindWebhook,
 		pendingKindBotTransfer, pendingKindWebhookTransfer,
 		pendingKindAuditExport:
 		// ok
@@ -541,6 +541,7 @@ func (p *Plugin) openBugReportDialog(triggerID string) error {
 		{Text: "Team member", Value: pendingKindTeamMember},
 		{Text: "Guest invite", Value: pendingKindTeamGuest},
 		{Text: "Bot account", Value: pendingKindBot},
+		{Text: "Bot update", Value: pendingKindBotManage},
 		{Text: "Webhook", Value: pendingKindWebhook},
 		{Text: "Bot transfer / retire", Value: pendingKindBotTransfer},
 		{Text: "Webhook transfer / retire", Value: pendingKindWebhookTransfer},

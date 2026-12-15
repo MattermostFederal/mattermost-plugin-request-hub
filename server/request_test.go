@@ -202,6 +202,20 @@ func stubBotExtras(api *plugintest.API) {
 		// DM extras list name → channel; channelDisplayRef may look up the team.
 		api.On("GetTeam", mock.MatchedBy(unclaimed[string](api, &ours, "GetTeam", 0))).
 			Return(&model.Team{Id: "team1", DisplayName: "Ops"}, nil).Maybe(),
+		// Parked webhook-remainder retries rewrite the pending bot request.
+		api.On("KVSet", mock.MatchedBy(func(k string) bool {
+			return strings.HasPrefix(k, kvBotRequestPrefix) && unclaimed[string](api, &ours, "KVSet", 0)(k)
+		}), mock.Anything).Return(nil).Maybe(),
+		api.On("UpdatePost", mock.MatchedBy(unclaimed[*model.Post](api, &ours, "UpdatePost", 0))).
+			Return(&model.Post{Id: "post1"}, nil).Maybe(),
+		api.On("GetUser", mock.MatchedBy(unclaimed[string](api, &ours, "GetUser", 0))).
+			Return(func(id string) (*model.User, *model.AppError) {
+				return &model.User{Id: id, Username: id}, nil
+			}).Maybe(),
+		api.On("GetChannel", mock.MatchedBy(unclaimed[string](api, &ours, "GetChannel", 0))).
+			Return(func(id string) (*model.Channel, *model.AppError) {
+				return &model.Channel{Id: id, Name: id, TeamId: "team1", Type: model.ChannelTypeOpen}, nil
+			}).Maybe(),
 	)
 	stubBotIndexWrite(api)
 }

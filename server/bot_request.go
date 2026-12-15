@@ -79,7 +79,8 @@ type botRequest struct {
 	// Created at approve-time using the approver's session token.
 	RequestToken bool `json:"request_token,omitempty"`
 	// Webhooks is the multi-hook list (preferred). Soft-capped; each channel
-	// must be in HomeChannelID ∪ JoinChannelIDs.
+	// must be in HomeChannelID ∪ JoinChannelIDs. On a parked remainder retry
+	// this holds only the hooks still to create.
 	Webhooks []botWebhookSpec `json:"webhooks,omitempty"`
 	// Legacy single-hook fields: kept in sync from Webhooks for older readers.
 	IncomingWebhookChannelID   string `json:"incoming_webhook_channel_id,omitempty"`
@@ -87,6 +88,14 @@ type botRequest struct {
 	OutgoingWebhookChannelID   string `json:"outgoing_webhook_channel_id,omitempty"`
 	OutgoingWebhookDisplayName string `json:"outgoing_webhook_display_name,omitempty"`
 	OutgoingWebhookCallbackURL string `json:"outgoing_webhook_callback_url,omitempty"`
+	// CreatedBotUserID is set when the bot already exists but webhook
+	// provisioning stopped mid-list (P2 remainder retry).
+	CreatedBotUserID string `json:"created_bot_user_id,omitempty"`
+	// MembershipApplied / TokenIssued skip those steps on remainder retry.
+	MembershipApplied bool `json:"membership_applied,omitempty"`
+	TokenIssued       bool `json:"token_issued,omitempty"`
+	// WebhooksOriginally is the hook count before any remainder slicing (for K of N).
+	WebhooksOriginally int `json:"webhooks_originally,omitempty"`
 	// CreatedAt is when the request was submitted, in milliseconds.
 	// Requests saved by older versions get it from migratePendingRequests.
 	CreatedAt int64 `json:"created_at,omitempty"`

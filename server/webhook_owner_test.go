@@ -460,9 +460,10 @@ func TestHandleBotAction_ChannelJoinFailureSkipsIncomingWebhook(t *testing.T) {
 			stub: func(api *plugintest.API) {
 				// The channel passes the approve-time check and the webhook
 				// permission check, then can't be loaded when the webhook is
-				// created.
-				api.On("GetChannel", "ch1").Return(&model.Channel{Id: "ch1", TeamId: "team1"}, nil).Twice()
+				// created. Later card repaint may look it up again.
+				api.On("GetChannel", "ch1").Return(&model.Channel{Id: "ch1", TeamId: "team1", Name: "ch1"}, nil).Twice()
 				api.On("GetChannel", "ch1").Return(nil, testAppErr("gone")).Once()
+				api.On("GetChannel", "ch1").Return(&model.Channel{Id: "ch1", TeamId: "team1", Name: "ch1"}, nil).Maybe()
 				api.On("GetChannelMember", "ch1", "u_req").Return(&model.ChannelMember{}, nil)
 			},
 			error: "load channel",
@@ -503,20 +504,24 @@ func TestHandleBotAction_ChannelJoinFailureSkipsIncomingWebhook(t *testing.T) {
 			req := finalBotApproval(botRequest{DMChannelID: "dm1", DMRootPostID: "dm-root", IncomingWebhookChannelID: "ch1"})
 			stubFinalBotApproval(t, api, req)
 			tc.stub(api)
-			api.On("GetPost", mock.Anything).Return(nil, testAppErr("no post"))
+			api.On("GetPost", "post1").Return(requestCardPost(), nil).Maybe()
+			api.On("GetPost", mock.Anything).Return(nil, testAppErr("no post")).Maybe()
 			var reply string
 			api.On("CreatePost", mock.Anything).Run(func(args mock.Arguments) {
 				if post := args.Get(0).(*model.Post); post.ChannelId == "dm1" {
 					reply = post.Message
 				}
-			}).Return(&model.Post{Id: "reply1"}, nil)
+			}).Return(&model.Post{Id: "reply1"}, nil).Maybe()
 
 			resp := runAction(t, p, actionHandlerCase{handler: func(p *Plugin) func(http.ResponseWriter, *http.Request, bool) { return p.handleBotAction }}, true)
 
-			require.NotNil(t, resp.Update)
 			require.Nil(t, capture.incoming)
-			require.Contains(t, reply, "created 0 of 1 webhooks; stopped: webhook 1")
-			require.Contains(t, reply, tc.error)
+			combined := reply
+			if resp.Update != nil {
+				combined += "\n" + resp.Update.Message
+			}
+			require.Contains(t, combined, "created 0 of 1 webhooks")
+			require.Contains(t, combined, tc.error)
 		})
 	}
 }

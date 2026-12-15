@@ -44,6 +44,9 @@ const (
 	requestTypeTeamGuest    = "team_guest"
 	requestTypeWebhook      = "webhook"
 	requestTypeBot          = "bot"
+	// requestTypeBotManage is an owner update to an RH-indexed bot (token,
+	// webhooks, membership, home, disable). Uses the same AllowBotTokenRequests toggle.
+	requestTypeBotManage = "bot_manage"
 	// requestTypeAuditExport is a security approver's request for a copy
 	// of the audit history. It has no toggle: who may ask is set by the
 	// security approver pool.
@@ -336,7 +339,7 @@ func (c *configuration) RequestEnabled(requestType string) bool {
 		return c.AllowTeamGuestRequests
 	case requestTypeWebhook:
 		return c.AllowWebhookRequests
-	case requestTypeBot:
+	case requestTypeBot, requestTypeBotManage:
 		return c.AllowBotTokenRequests
 	case requestTypeBugReport:
 		return c.AllowBugReportRequests

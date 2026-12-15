@@ -1115,6 +1115,8 @@ func (p *Plugin) kindDecider(kind string) decider {
 		return p.decideTeamGuestRequest
 	case pendingKindBot:
 		return p.decideBotRequest
+	case pendingKindBotManage:
+		return p.decideBotManageRequest
 	case pendingKindWebhook:
 		return p.decideWebhookRequest
 	case pendingKindBotTransfer:
