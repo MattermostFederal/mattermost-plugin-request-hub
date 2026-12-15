@@ -363,6 +363,43 @@ test.describe('RequestBotModal', () => {
             expect(sent).toMatchObject({questionnaire_id: 'stage-1', username: 'helper-bot'});
         });
 
+        test('changing the form after attaching needs a fresh copy, even after downloading again', async ({mount, page}) => {
+            let submits = 0;
+            await page.route(`${API}/submit_bot_request`, async (route) => {
+                submits++;
+                await route.fulfill({contentType: 'application/json', body: JSON.stringify({message: 'Sent for approval.'})});
+            });
+            let uploads = 0;
+            await page.route(`${API}/bot_questionnaire`, async (route) => {
+                uploads++;
+                await route.fulfill({contentType: 'application/json', body: JSON.stringify({id: `stage-${uploads}`, answered: 11, total: 11})});
+            });
+            await mount(<StoreHarness pluginState={open}><RequestBotModal/></StoreHarness>);
+            await fillRequired(page);
+            const pdf = {name: 'q.pdf', mimeType: 'application/pdf', buffer: Buffer.from('%PDF-1.7')};
+            await page.getByLabel('Completed questionnaire (PDF)').setInputFiles(pdf);
+            await expect(page.getByRole('status')).toHaveText('Attached: 11 of 11 questions answered.');
+
+            const outdated = 'You changed the form after attaching the questionnaire. Download it again, fill it in and attach the new copy.';
+            await page.getByLabel('Purpose').fill('Something else entirely');
+            await expect(page.getByText(outdated)).toBeVisible();
+
+            // Downloading again doesn't make the attached copy current.
+            const link = page.getByRole('link', {name: 'Download questionnaire'});
+            await link.evaluate((a) => a.addEventListener('click', (e) => e.preventDefault()));
+            await link.click();
+            await expect(page.getByText(outdated)).toBeVisible();
+            await page.getByRole('button', {name: 'Submit request'}).click();
+            await expect(page.getByRole('alert')).toHaveText(outdated);
+            expect(submits).toBe(0);
+
+            // Attaching the new copy clears it.
+            await page.getByLabel('Completed questionnaire (PDF)').setInputFiles({...pdf, name: 'q2.pdf'});
+            await expect(page.getByText(outdated)).toBeHidden();
+            await page.getByRole('button', {name: 'Submit request'}).click();
+            await expect(page.getByText('Sent for approval.')).toBeVisible();
+        });
+
         test('an optional questionnaire can be left off', async ({mount, page}) => {
             await page.route(`${API}/bot_form`, (route) => route.fulfill({
                 contentType: 'application/json',

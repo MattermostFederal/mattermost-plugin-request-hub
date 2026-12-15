@@ -4,8 +4,7 @@ import React from 'react';
 import BotQuestionnaireTemplateSetting from './BotQuestionnaireTemplateSetting';
 
 import {expect, test} from '../playwright/ct-coverage';
-
-const API = '**/plugins/com.mattermostfederal.mattermost-plugin-request-hub/api/v1';
+import {API} from '../playwright/ct-helpers';
 const SHA_BUILTIN = 'a'.repeat(64);
 const SHA_CUSTOM = 'b'.repeat(64);
 

@@ -15,6 +15,7 @@ import (
 
 	"github.com/mattermost/mattermost/server/public/model"
 	"github.com/mattermost/mattermost/server/public/plugin/plugintest"
+	"github.com/pdfcpu/pdfcpu/pkg/pdfcpu/form"
 	pdfmodel "github.com/pdfcpu/pdfcpu/pkg/pdfcpu/model"
 	"github.com/pdfcpu/pdfcpu/pkg/pdfcpu/types"
 	"github.com/pkg/errors"
@@ -110,6 +111,7 @@ func TestInspectTemplate_Refusals(t *testing.T) {
 		"flattened":  {questionnaireFixture(t, "flattened.pdf"), templateNoFieldsMsg},
 		"password":   {questionnaireFixture(t, "password.pdf"), templatePasswordMsg},
 		"XFA":        {questionnaireFixture(t, "xfa.pdf"), templateXFAMsg},
+		"XFA hybrid": {questionnaireFixture(t, "xfa_hybrid.pdf"), templateXFAMsg},
 		"script":     {questionnaireFixture(t, "custom_template_script.pdf"), "contains scripts, which aren't allowed because every requester opens it"},
 		"not a pdf":  {[]byte("hello"), "must be a PDF"},
 		"empty":      {nil, "template file is empty"},
@@ -215,6 +217,7 @@ func TestParseQuestionnaire_Refusals(t *testing.T) {
 		{"flattened", func(t *testing.T) []byte { return questionnaireFixture(t, "flattened.pdf") }, "no fillable fields"},
 		{"password to open", func(t *testing.T) []byte { return questionnaireFixture(t, "password.pdf") }, questionnairePasswordMsg},
 		{"XFA form", func(t *testing.T) []byte { return questionnaireFixture(t, "xfa.pdf") }, questionnaireXFAMsg},
+		{"AcroForm with an XFA form beside it", func(t *testing.T) []byte { return questionnaireFixture(t, "xfa_hybrid.pdf") }, questionnaireXFAMsg},
 		{"script when opened", func(t *testing.T) []byte { return questionnaireFixture(t, "script_open.pdf") }, "contains scripts, which aren't allowed"},
 		{"script on a field", func(t *testing.T) []byte { return questionnaireFixture(t, "script_field.pdf") }, "contains scripts, which aren't allowed"},
 		{"attached file", func(t *testing.T) []byte { return questionnaireFixture(t, "attachment.pdf") }, "contains attached files"},
@@ -257,6 +260,9 @@ func TestWithPDFTimeout_RecoversAndTimesOut(t *testing.T) {
 	t.Cleanup(func() {
 		close(release)
 		<-exited
+		// The wrapper gives back its slot and queue place just after the
+		// callback returns.
+		require.Eventually(t, func() bool { return len(pdfSlots) == 0 && len(pdfQueue) == 0 }, 5*time.Second, time.Millisecond)
 	})
 	start := time.Now()
 	_, err = withPDFTimeout(func(ctx context.Context) (int, error) {
@@ -428,6 +434,15 @@ func TestQuestionnaireThreadMessages_QuoteAndSplit(t *testing.T) {
 	for _, a := range q.Answers {
 		require.Contains(t, joined, "**"+escapeMarkdown(a.Label)+"**", "every question is posted")
 	}
+
+	// A question with a huge tooltip and an answer of special characters
+	// on many lines still makes posts within the limit.
+	q.Answers = []questionnaireAnswer{{Field: "data", Label: strings.Repeat("*", 17000), Value: strings.Repeat("*\n", maxQuestionnaireAnswerLen/2)}}
+	msgs = questionnaireThreadMessages(q)
+	for _, m := range msgs {
+		require.LessOrEqual(t, len([]rune(m)), questionnaireThreadPostLen)
+	}
+	require.Contains(t, msgs[len(msgs)-1], "> \\*", "the answer is posted")
 }
 
 // serveRaw sends body as is, for the PDF upload routes.
@@ -949,6 +964,26 @@ func TestSubmitBotRequest_Questionnaire(t *testing.T) {
 		api.AssertNotCalled(t, "UploadFile", mock.Anything, mock.Anything, mock.Anything)
 		api.AssertNotCalled(t, "KVCompareAndDelete", kvQuestionnaireStagePrefix+"u_req", mock.Anything)
 	})
+
+	t.Run("another submit took the upload first", func(t *testing.T) {
+		// Two submits with the same upload: only the one that claims it
+		// sends a request.
+		api := &plugintest.API{}
+		_, staged, pdf := stubStagedQuestionnaire(t, api, stageID, "u_req", "complete.pdf")
+		stubBuiltinTemplate(api)
+		isKept := mock.MatchedBy(func(k string) bool { return strings.HasPrefix(k, kvQuestionnaireUnpostedPrefix) })
+		api.On("KVSet", isKept, pdf).Return(nil).Once()
+		api.On("KVCompareAndDelete", kvQuestionnaireStagePrefix+"u_req", staged).Return(false, nil)
+		api.On("KVDelete", mock.Anything).Return(nil).Maybe()
+		stubBotSubmit(t, api)
+		p := newTestPlugin(api)
+		p.setConfiguration(cfg(true))
+		_, err := p.submitBotRequest("u_req", declared(botRequestInput{Username: "svcbot", DisplayName: "Service Bot", QuestionnaireID: stageID}))
+		require.EqualError(t, err, questionnaireStaleMsg)
+		api.AssertNotCalled(t, "UploadFile", mock.Anything, mock.Anything, mock.Anything)
+		api.AssertNotCalled(t, "CreatePost", mock.Anything)
+		api.AssertCalled(t, "KVDelete", isKept)
+	})
 }
 
 func TestSecurityCell_Questionnaire(t *testing.T) {
@@ -1026,11 +1061,20 @@ func TestWithPDFTimeout_Queue(t *testing.T) {
 		}
 	}
 
+	// Each subtest gives back the places it took in cleanup, so a failed
+	// assertion can't leave the next one a full pool.
 	t.Run("waits in line for a slot", func(t *testing.T) {
 		pdfQueueWait = 5 * time.Second
 		fill(pdfSlots, cap(pdfSlots))
 		fill(pdfQueue, cap(pdfSlots))
+		freed := make(chan struct{})
+		t.Cleanup(func() {
+			<-freed
+			drain(pdfSlots, cap(pdfSlots)-1)
+			drain(pdfQueue, cap(pdfSlots)-1)
+		})
 		go func() {
+			defer close(freed)
 			time.Sleep(50 * time.Millisecond)
 			drain(pdfSlots, 1)
 			drain(pdfQueue, 1)
@@ -1038,29 +1082,27 @@ func TestWithPDFTimeout_Queue(t *testing.T) {
 		v, err := read()
 		require.NoError(t, err)
 		require.Equal(t, 1, v)
-		drain(pdfSlots, cap(pdfSlots)-1)
-		drain(pdfQueue, cap(pdfSlots)-1)
 	})
 
 	t.Run("refused when the wait runs out", func(t *testing.T) {
 		pdfQueueWait = 20 * time.Millisecond
 		fill(pdfSlots, cap(pdfSlots))
+		t.Cleanup(func() { drain(pdfSlots, cap(pdfSlots)) })
 		_, err := read()
 		require.ErrorIs(t, err, errPDFBusy)
 		var qe *questionnaireError
 		require.ErrorAs(t, pdfReadError(nil, err, false), &qe)
 		require.Equal(t, pdfBusyMsg, qe.msg)
-		drain(pdfSlots, cap(pdfSlots))
 	})
 
 	t.Run("refused at once when the queue is full", func(t *testing.T) {
 		pdfQueueWait = 5 * time.Second
 		fill(pdfQueue, cap(pdfQueue))
+		t.Cleanup(func() { drain(pdfQueue, cap(pdfQueue)) })
 		start := time.Now()
 		_, err := read()
 		require.ErrorIs(t, err, errPDFBusy)
 		require.Less(t, time.Since(start), time.Second)
-		drain(pdfQueue, cap(pdfQueue))
 	})
 
 	require.Empty(t, pdfSlots, "every read gave its slot back")
@@ -1367,4 +1409,60 @@ func TestPDFBodyError(t *testing.T) {
 	_, err := io.ReadAll(http.MaxBytesReader(httptest.NewRecorder(), io.NopCloser(bytes.NewReader(make([]byte, 10))), 5))
 	require.Equal(t, "The template must be 2 MB or smaller.", pdfBodyError("template", err))
 	require.Equal(t, "Could not read the uploaded questionnaire; try again.", pdfBodyError("questionnaire", io.ErrUnexpectedEOF))
+}
+
+func TestBuildPDFForm_PlaceholderOnlyInDropdowns(t *testing.T) {
+	fg := &form.FormGroup{Forms: []form.Form{{
+		TextFields: []*form.TextField{{Name: "data", Value: questionnaireUnset}},
+		ComboBoxes: []*form.ComboBox{{Name: "hosting", Value: questionnaireUnset, Options: []string{questionnaireUnset, "Other"}}},
+	}}}
+	f := buildPDFForm(fg, map[string]widgetInfo{})
+	require.Equal(t, questionnaireUnset, f.Values["data"], "typed into a text field, it is an answer")
+	require.Empty(t, f.Values["hosting"], "a dropdown left on it is unanswered")
+	for _, fld := range f.Fields {
+		if fld.Name == "hosting" {
+			require.Equal(t, []string{"Other"}, fld.Options)
+		}
+	}
+}
+
+func TestHandleQuestionnaireTemplate_WarningsDontNeedAPDFRead(t *testing.T) {
+	api := &plugintest.API{}
+	api.On("GetUser", "u_admin").Return(&model.User{Id: "u_admin", Username: "admin", Roles: "system_admin system_user"}, nil)
+	custom, err := inspectTemplateForTest(t, questionnaireFixture(t, "custom_template.pdf"))
+	require.NoError(t, err)
+	api.On("KVGet", kvQuestionnaireTemplate).Return(custom, nil)
+	api.On("KVGet", kvQuestionnaireTemplateHistory).Return(nil, nil)
+	stubLogs(api)
+	p := newTestPlugin(api)
+	p.setConfiguration(&configuration{})
+
+	// Every PDF read is refused while the queue is full; the stored
+	// template's warnings still show.
+	for range cap(pdfQueue) {
+		pdfQueue <- struct{}{}
+	}
+	w := serveRaw(p, http.MethodGet, routeQuestionnaireTemplate, "u_admin", nil)
+	for range cap(pdfQueue) {
+		<-pdfQueue
+	}
+	require.Equal(t, http.StatusOK, w.Code)
+	var preview templatePreview
+	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &preview))
+	require.Contains(t, strings.Join(preview.Warnings, "\n"), "notes has no tooltip")
+}
+
+func TestHandleBotQuestionnaireUpload_RefusedWhenTheTemplateCantBeArchived(t *testing.T) {
+	api := &plugintest.API{}
+	stubLogs(api)
+	api.On("KVGet", kvQuestionnaireTemplate).Return(nil, nil)
+	api.On("KVGet", mock.MatchedBy(func(k string) bool { return strings.HasPrefix(k, kvQuestionnaireTemplateVersionPrefix) })).Return(nil, nil)
+	api.On("KVSet", mock.MatchedBy(func(k string) bool { return strings.HasPrefix(k, kvQuestionnaireTemplateVersionPrefix) }), mock.Anything).
+		Return(model.NewAppError("KVSet", "boom", nil, "", http.StatusInternalServerError))
+	p := newTestPlugin(api)
+	p.setConfiguration(&configuration{AllowBotTokenRequests: true})
+
+	out := uploadQuestionnaire(p, questionnaireFixture(t, "complete.pdf"))
+	require.Equal(t, "Could not save the questionnaire; try again.", out["error"])
+	api.AssertNotCalled(t, "KVSetWithOptions", mock.Anything, mock.Anything, mock.Anything)
 }

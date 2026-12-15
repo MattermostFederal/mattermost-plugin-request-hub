@@ -145,6 +145,13 @@ func readPDFForm(pdf []byte) (*pdfForm, error) {
 		if activeErr := findActiveContent(pctx.XRefTable); activeErr != nil {
 			return nil, activeErr
 		}
+		xfa, err := hasXFA(pctx.XRefTable)
+		if err != nil {
+			return nil, err
+		}
+		if xfa {
+			return nil, errXFAForm
+		}
 		widgets, err := walkWidgets(ctx, pctx.XRefTable)
 		if err != nil {
 			return nil, err
@@ -269,6 +276,8 @@ func buildPDFForm(fg *form.FormGroup, widgets map[string]widgetInfo) *pdfForm {
 		if label == "" {
 			label = name
 		}
+		// questionnaireUnset is a dropdown's placeholder, not an option or
+		// an answer. In a text field it is whatever the requester typed.
 		var opts []string
 		for _, o := range options {
 			if o != "" && o != questionnaireUnset {
@@ -276,7 +285,7 @@ func buildPDFForm(fg *form.FormGroup, widgets map[string]widgetInfo) *pdfForm {
 			}
 		}
 		out.Fields = append(out.Fields, templateField{Name: name, Label: cleanAnswer(label), Kind: kind, Required: w.required, Options: opts, Page: w.page})
-		if value == questionnaireUnset {
+		if kind == fieldKindChoice && value == questionnaireUnset {
 			value = ""
 		}
 		out.Values[name] = value
@@ -373,10 +382,17 @@ func inspectTemplate(pdf []byte) (*questionnaireTemplate, []string, error) {
 	if t.Name == "" {
 		t.Name = "Bot questionnaire"
 	}
-	qs := t.questions()
-	if len(qs) == 0 {
+	if len(t.questions()) == 0 {
 		return nil, nil, &questionnaireError{msg: "This PDF has no questions: every field is prefilled from the bot form. Add at least one other field."}
 	}
+	return t, templateWarnings(t), nil
+}
+
+// templateWarnings is what an admin should fix in t, though it can be
+// used. It needs only t's fields, so a stored template's warnings don't
+// depend on reading its PDF again.
+func templateWarnings(t *questionnaireTemplate) []string {
+	qs := t.questions()
 	var warnings []string
 	if !slices.ContainsFunc(t.Fields, func(f templateField) bool { return f.Name == qfBotUsername }) {
 		warnings = append(warnings, "No bot_username field, so the plugin can't check that a questionnaire was filled in for the bot being requested.")
@@ -394,7 +410,7 @@ func inspectTemplate(pdf []byte) (*questionnaireTemplate, []string, error) {
 		}
 		labels[q.Label] = q.Name
 	}
-	return t, warnings, nil
+	return warnings
 }
 
 // activeQuestionnaireTemplate is the uploaded template, or the built-in one.
@@ -586,18 +602,19 @@ func (p *Plugin) questionnaireTemplateVersion(sha string) (*questionnaireTemplat
 // archiveTemplateVersion keeps t under its hash if it isn't already, so a
 // request that answers it can be traced to the exact form even after a
 // plugin upgrade changes the built-in template.
-func (p *Plugin) archiveTemplateVersion(t *questionnaireTemplate) {
+func (p *Plugin) archiveTemplateVersion(t *questionnaireTemplate) error {
 	key := kvQuestionnaireTemplateVersionPrefix + t.SHA256
 	if data, appErr := p.API.KVGet(key); appErr == nil && data != nil {
-		return
+		return nil
 	}
 	data, err := json.Marshal(t)
 	if err != nil {
-		return
+		return errors.Wrap(err, "failed to encode the bot questionnaire template")
 	}
 	if appErr := p.API.KVSet(key, data); appErr != nil {
-		p.API.LogWarn("failed to archive the bot questionnaire template", "sha256", t.SHA256, "error", appErr.Error())
+		return errors.Wrap(appErr, "failed to archive the bot questionnaire template")
 	}
+	return nil
 }
 
 // requireSystemAdminHTTP writes a 403 unless the caller is a System Admin.
@@ -631,8 +648,7 @@ func (p *Plugin) handleQuestionnaireTemplate(w http.ResponseWriter, r *http.Requ
 			http.Error(w, "could not load the bot questionnaire template", http.StatusInternalServerError)
 			return
 		}
-		_, warnings, _ := inspectTemplate(t.PDF)
-		preview := previewOf(t, warnings, cardFields)
+		preview := previewOf(t, templateWarnings(t), cardFields)
 		preview.History = p.templateHistory()
 		writeJSON(w, preview)
 	case http.MethodPost:
@@ -691,7 +707,7 @@ func (p *Plugin) handleQuestionnaireTemplate(w http.ResponseWriter, r *http.Requ
 			http.Error(w, "could not load the built-in template; the current template is unchanged", http.StatusInternalServerError)
 			return
 		}
-		_, warnings, _ := inspectTemplate(t.PDF)
+		warnings := templateWarnings(t)
 		if appErr := p.API.KVDelete(kvQuestionnaireTemplate); appErr != nil {
 			p.API.LogError("failed to reset the bot questionnaire template", "error", appErr.Error())
 			http.Error(w, "could not reset the template", http.StatusInternalServerError)

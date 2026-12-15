@@ -48,6 +48,9 @@ const (
 	// questionnaireThreadPostLen keeps each thread reply under Mattermost's
 	// 16383-character post limit.
 	questionnaireThreadPostLen = 15000
+	// questionnaireThreadLabelLen bounds a question in the approval
+	// thread, so a question and its answer fit in one post.
+	questionnaireThreadLabelLen = 1000
 
 	botQuestionnaireRequiredMsg = "Attach the completed bot questionnaire to submit this request. Open Request a Bot from the channel header menu to download it and attach it."
 	botQuestionnaireMCPMsg      = "Bot requests through an agent are off while the bot questionnaire is required. Open Request a Bot from the channel header menu, which takes the questionnaire."
@@ -272,12 +275,22 @@ func questionnaireThreadMessages(q *questionnaireAnswers) []string {
 	}
 	blocks := []string{header}
 	for _, a := range q.Answers {
-		blocks = append(blocks, fmt.Sprintf("**%s**\n%s", escapeMarkdown(oneLine(a.Label)), quotedAnswer(a.Value)))
+		blocks = append(blocks, fmt.Sprintf("**%s**\n%s", escapeMarkdown(clip(oneLine(a.Label), questionnaireThreadLabelLen)), quotedAnswer(a.Value)))
+	}
+	// A block too long for one post on its own (which the label and
+	// answer limits should prevent) is cut into pieces that fit.
+	var parts []string
+	for _, b := range blocks {
+		for r := []rune(b); len(r) > 0; {
+			n := min(len(r), questionnaireThreadPostLen)
+			parts = append(parts, string(r[:n]))
+			r = r[n:]
+		}
 	}
 
 	var posts []string
 	var cur strings.Builder
-	for _, b := range blocks {
+	for _, b := range parts {
 		if cur.Len() > 0 && utf8.RuneCountInString(cur.String())+utf8.RuneCountInString(b)+2 > questionnaireThreadPostLen {
 			posts = append(posts, cur.String())
 			cur.Reset()

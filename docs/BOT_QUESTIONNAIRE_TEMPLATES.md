@@ -47,7 +47,7 @@ Keep the customer's script with their template (not in this repository), so the 
 
 ## Reserved field names
 
-When a template has one of these fields, Request Hub fills it in from the bot form when the requester downloads the PDF, and locks it. A template without one simply isn't filled in there. Locked fields are not stored as answers, because the request already holds their values.
+When a template has one of these fields, Request Hub fills it in from the bot form when the requester downloads the PDF, and locks it. Only a field that gets a value is locked: one the form had nothing for (a blank home team, say) stays blank and editable. A template without one simply isn't filled in there. These fields are not stored as answers, because the request already holds their values.
 
 | Field name | Filled with |
 |------------|-------------|
@@ -103,7 +103,7 @@ Approvers see every answer in the approval thread. The approval card shows only 
 
 1. Upload it under **Bot questionnaire template** on a test server. A refused PDF changes nothing and says why.
 2. Read the preview: the questions in order with the required ones marked, and the prefilled fields. Fix every warning unless you mean it (a template with no required questions, for example).
-3. Open **Request a Bot**, fill in the form, download the questionnaire and open it in Acrobat and in a browser's PDF viewer. The prefilled fields should be filled and locked.
+3. Open **Request a Bot**, fill in the form, download the questionnaire and open it in Acrobat and in a browser's PDF viewer. The prefilled fields should be filled and locked (any the form had no value for stay blank and editable).
 4. Answer it, attach it and submit. Check the approval card shows the card fields, and the approval thread shows every question with its answer and the PDF attached.
 5. Leave a required question blank and attach again: it should be refused, naming the question.
 
@@ -120,7 +120,7 @@ Approvers see every answer in the approval thread. The approval card shows only 
 
 ## Changing a template a customer already uses
 
-Changing any field's name, type, Required flag, tooltip or (for a dropdown, list box or radio buttons) its options makes a new template version. Copies requesters downloaded before the change are refused with a message asking them to download it again, including one already attached to a bot form that hasn't been submitted yet. Moving fields around or editing page text without touching fields does not. Every version is kept by its SHA-256, so requests already submitted keep their answers with the questions as they were asked, and admins can download the exact version any request answered.
+Changing any field's name, type, Required flag, tooltip or (for a dropdown, list box or radio buttons) its options makes a new template version. Copies requesters downloaded before the change are refused with a message asking them to download it again, including one already attached to a bot form that hasn't been submitted yet. Moving fields around or editing page text without touching fields does not. Every version is kept by its SHA-256, so requests already submitted keep their answers with the questions as they were asked, and admins can download the template each request answered. A request records the template that was active when its questionnaire was attached: after a change that kept every field, that is the newer version, with the same questions, even if the requester filled in a copy of the older one.
 
 ## For plugin developers
 

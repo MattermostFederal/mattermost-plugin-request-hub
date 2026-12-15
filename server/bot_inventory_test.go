@@ -197,6 +197,19 @@ func TestBuildInventoryExport_Formats(t *testing.T) {
 		require.NoError(t, json.Unmarshal(data, &rows))
 		require.Equal(t, "https://ci.example/hooks/mm", rows[0].IntegrationURL)
 	})
+	t.Run("questionnaire endpoint answers are scrubbed in the export, not in the index", func(t *testing.T) {
+		raw := "https://ci.example/hooks/mm?token=" + "secret"
+		q := &questionnaireAnswers{Answers: []questionnaireAnswer{
+			{Field: qfIntegrationEndpoint, Label: "Endpoint", Value: raw},
+			{Field: "data", Label: "Data", Value: "builds?token=kept"},
+		}}
+		out := inventoryQuestionnaire(q)
+		require.Equal(t, "https://ci.example/hooks/mm", out.Answers[0].Value)
+		require.Equal(t, "builds?token=kept", out.Answers[1].Value, "only the endpoint is a URL to scrub")
+		require.Equal(t, raw, q.Answers[0].Value, "the stored answers are untouched")
+		require.NotContains(t, inventoryQuestionnaireSummary(out, []string{qfIntegrationEndpoint}), "secret")
+		require.Nil(t, inventoryQuestionnaire(nil))
+	})
 	t.Run("csv column", func(t *testing.T) {
 		p, _, _ := inventoryPlugin(t)
 		export, err := p.buildAuditExport(auditExportFilter{Type: exportBotInventory, Format: "csv"})

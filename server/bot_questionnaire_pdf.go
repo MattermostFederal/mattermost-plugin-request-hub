@@ -124,14 +124,18 @@ func withPDFTimeout[T any](fn func(ctx context.Context) (T, error)) (T, error) {
 	}
 	done := make(chan result, 1)
 	go func() {
-		defer func() { <-pdfSlots; <-pdfQueue }()
+		var r result
+		// The slot and queue place are given back before the result is
+		// sent, so a caller that has its result holds neither.
 		defer func() {
 			if rec := recover(); rec != nil {
-				done <- result{err: errors.Errorf("pdf: panic: %v", rec)}
+				r = result{err: errors.Errorf("pdf: panic: %v", rec)}
 			}
+			<-pdfSlots
+			<-pdfQueue
+			done <- r
 		}()
-		v, err := fn(ctx)
-		done <- result{v, err}
+		r.v, r.err = fn(ctx)
 	}()
 	select {
 	case r := <-done:
@@ -180,6 +184,8 @@ func pdfReadError(pdf []byte, err error, template bool) error {
 	switch {
 	case errors.Is(err, errPDFBusy):
 		return &questionnaireError{msg: pdfBusyMsg}
+	case errors.Is(err, errXFAForm):
+		return pick(templateXFAMsg, questionnaireXFAMsg)
 	case errors.As(err, &active):
 		what := strings.Join(active.kinds, " and ")
 		return pick(
@@ -209,6 +215,11 @@ func pdfBodyError(what string, err error) string {
 	return fmt.Sprintf("Could not read the uploaded %s; try again.", what)
 }
 
+// errXFAForm is returned for a PDF that carries an XFA form, even next to
+// an AcroForm: a viewer that shows the XFA form may show fields and answers
+// the plugin doesn't read.
+var errXFAForm = errors.New("pdf: XFA form")
+
 // isXFAForm reports whether pdf's form is XFA (Adobe LiveCycle Designer),
 // which carries its fields in XML that pdfcpu doesn't read.
 func isXFAForm(pdf []byte) bool {
@@ -217,18 +228,23 @@ func isXFAForm(pdf []byte) bool {
 		if err != nil {
 			return false, err
 		}
-		root, err := pctx.Catalog()
-		if err != nil {
-			return false, err
-		}
-		af, err := pctx.DereferenceDict(root["AcroForm"])
-		if err != nil || af == nil {
-			return false, err
-		}
-		_, ok := af["XFA"]
-		return ok, nil
+		return hasXFA(pctx.XRefTable)
 	})
 	return xfa
+}
+
+// hasXFA reports whether the document's AcroForm has an XFA entry.
+func hasXFA(x *pdfmodel.XRefTable) (bool, error) {
+	root, err := x.Catalog()
+	if err != nil {
+		return false, err
+	}
+	af, err := x.DereferenceDict(root["AcroForm"])
+	if err != nil || af == nil {
+		return false, err
+	}
+	_, ok := af["XFA"]
+	return ok, nil
 }
 
 // parseQuestionnaire reads a requester's completed questionnaire, filled
@@ -587,7 +603,13 @@ func (p *Plugin) handleBotQuestionnaireUpload(w http.ResponseWriter, r *http.Req
 		writeJSON(w, map[string]string{"error": questionnaireUnreadableMsg})
 		return
 	}
-	p.archiveTemplateVersion(tmpl)
+	// The request records the template's hash, so the template must be
+	// kept before the questionnaire is accepted.
+	if err = p.archiveTemplateVersion(tmpl); err != nil {
+		p.API.LogError("failed to archive the bot questionnaire template", "user_id", userID, "sha256", tmpl.SHA256, "error", err.Error())
+		writeJSON(w, map[string]string{"error": "Could not save the questionnaire; try again."})
+		return
+	}
 	id, err := p.stageQuestionnaire(userID, answers, pdf)
 	if err != nil {
 		p.API.LogError("failed to stage a bot questionnaire", "user_id", userID, "error", err.Error())
@@ -633,11 +655,27 @@ func (p *Plugin) loadQuestionnaireStage(userID, id string) (*questionnaireStage,
 	return &st, nil
 }
 
-// deleteQuestionnaireStage removes st once its request holds it, unless the
-// user has already staged another.
-func (p *Plugin) deleteQuestionnaireStage(st *questionnaireStage) {
-	if _, appErr := p.API.KVCompareAndDelete(kvQuestionnaireStagePrefix+st.UserID, st.raw); appErr != nil {
-		p.API.LogWarn("failed to delete a staged questionnaire", "user_id", st.UserID, "error", appErr.Error())
+// claimQuestionnaireStage takes st for one request by deleting it, unless
+// the user has staged another since or another request took it first.
+func (p *Plugin) claimQuestionnaireStage(st *questionnaireStage) error {
+	claimed, appErr := p.API.KVCompareAndDelete(kvQuestionnaireStagePrefix+st.UserID, st.raw)
+	if appErr != nil {
+		p.API.LogError("failed to claim a staged questionnaire", "user_id", st.UserID, "error", appErr.Error())
+		return errors.New("Could not save the attached questionnaire; try again.")
+	}
+	if !claimed {
+		return errors.New(questionnaireStaleMsg)
+	}
+	return nil
+}
+
+// releaseQuestionnaireStage puts back a claimed st whose request couldn't
+// be sent, unless the user has staged another since.
+func (p *Plugin) releaseQuestionnaireStage(st *questionnaireStage) {
+	if _, appErr := p.API.KVSetWithOptions(kvQuestionnaireStagePrefix+st.UserID, st.raw, model.PluginKVSetOptions{
+		Atomic: true, OldValue: nil, ExpireInSeconds: questionnaireStageTTL,
+	}); appErr != nil {
+		p.API.LogWarn("failed to put back a staged questionnaire", "user_id", st.UserID, "error", appErr.Error())
 	}
 }
 

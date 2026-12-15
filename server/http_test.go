@@ -2912,10 +2912,9 @@ func TestNilSafeHeaderWriter(t *testing.T) {
 }
 
 func TestServeHTTPSurvivesNilResponseHeader(t *testing.T) {
-	p := &Plugin{}
 	api := &plugintest.API{}
-	api.On("LogError", mock.Anything, mock.Anything, mock.Anything, mock.Anything, mock.Anything, mock.Anything, mock.Anything).Maybe()
-	p.SetAPI(api)
+	stubLogs(api)
+	p := newTestPlugin(api)
 
 	r := httptest.NewRequest(http.MethodGet, "/no-such-route", nil)
 	w := &nilHeaderWriter{ResponseRecorder: *httptest.NewRecorder()}

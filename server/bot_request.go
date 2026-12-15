@@ -316,6 +316,15 @@ func (p *Plugin) submitBotRequest(requesterID string, input botRequestInput) (su
 			p.API.LogError("failed to keep the bot questionnaire", "request_id", req.ID, "error", err.Error())
 			return "", errors.New("Could not save the attached questionnaire; try again.")
 		}
+		// Claimed before any card goes out, so two submits at once can't
+		// both carry the same upload.
+		if err := p.claimQuestionnaireStage(questionnaire); err != nil {
+			p.deletePendingRequestKV(kvBotRequestPrefix + req.ID)
+			p.deleteBotProfileImage(req.ID)
+			p.releasePending(pendingKindBot, req.RequesterID, req.ID)
+			p.dropQuestionnaireCopy(req.ID)
+			return "", err
+		}
 	}
 
 	approvalPostID, approvalChannelID, err := p.postBotApprovalRequest(req, requester)
@@ -325,6 +334,7 @@ func (p *Plugin) submitBotRequest(requesterID string, input botRequestInput) (su
 		p.releasePending(pendingKindBot, req.RequesterID, req.ID)
 		if questionnaire != nil {
 			p.dropQuestionnaireCopy(req.ID)
+			p.releaseQuestionnaireStage(questionnaire)
 		}
 		p.API.LogError("failed to post bot request for approval", "error", err.Error())
 		return "", errors.New("could not send your request to the approvers; try again or contact a System Admin")
@@ -337,7 +347,6 @@ func (p *Plugin) submitBotRequest(requesterID string, input botRequestInput) (su
 	req.ApprovalChannelID = approvalChannelID
 	if questionnaire != nil {
 		req.QuestionnaireFileID, req.QuestionnairePostID = p.attachQuestionnaire(req, questionnaire.PDF)
-		p.deleteQuestionnaireStage(questionnaire)
 	}
 
 	dmRootPostID, dmChannelID := p.sendBotTicketCreatedDM(req, requester)

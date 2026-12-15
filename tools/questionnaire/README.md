@@ -14,7 +14,7 @@ customer, follow `docs/BOT_QUESTIONNAIRE_TEMPLATES.md`.
 `make_fixtures.py` fills the template the ways the tests need (complete,
 missing answers, an optional answer left blank, an answer too long, a copy
 from before a question was reworded, flattened, encrypted, password
-protected, an XFA form, another form, and with active content: a script when
+protected, an XFA form (alone and beside the AcroForm), another form, and with active content: a script when
 opened, a script on a field, an attached file, a launch action, plus a
 harmless open-at-page-1 action) and builds a
 custom template with checkbox and radio fields (and a copy with a script), into

@@ -83,6 +83,10 @@ export default function BotQuestionnaireTemplateSetting({disabled}: Props) {
     const fileInput = useRef<HTMLInputElement>(null);
     const [confirmReset, setConfirmReset] = useState(false);
 
+    // Uploads and resets wait for the first load, so its late answer can't
+    // replace the result of a newer change.
+    const [loaded, setLoaded] = useState(false);
+
     const apply = (result: QuestionnaireTemplatePreview | {error: string}, success: string) => {
         if ('name' in result && !result.error) {
             setPreview(result);
@@ -99,6 +103,10 @@ export default function BotQuestionnaireTemplateSetting({disabled}: Props) {
         fetchQuestionnaireTemplate().then((result) => {
             if (live) {
                 apply(result, '');
+            }
+        }).finally(() => {
+            if (live) {
+                setLoaded(true);
             }
         });
         return () => {
@@ -125,7 +133,7 @@ export default function BotQuestionnaireTemplateSetting({disabled}: Props) {
         apply(result, 'Back to the built-in template.');
     };
 
-    const off = disabled || busy;
+    const off = disabled || busy || !loaded;
 
     return (
         <div data-testid='bot-questionnaire-template'>

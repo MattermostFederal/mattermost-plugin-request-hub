@@ -366,6 +366,21 @@ func webappRoutes() map[string]webappRoute {
 				"unknown backup owner": {body: `{"username":"svcbot","display_name":"Service Bot","purpose":"x","backup_owner":"ghost"}`, stub: func(api *plugintest.API) {
 					api.On("GetUserByUsername", "ghost").Return(nil, testAppErr("not found"))
 				}, wantErr: "backup owner must be picked"},
+				// A real user the picker wouldn't offer gets the same answer
+				// as a name that doesn't exist.
+				"backup owner off the home team": {body: `{"username":"svcbot","display_name":"Service Bot","purpose":"x","backup_owner":"outsider","home_team_id":"team2"}`, stub: func(api *plugintest.API) {
+					api.On("GetUserByUsername", "outsider").Return(&model.User{Id: "u_outsider", Username: "outsider"}, nil)
+					api.On("GetTeamMember", "team2", "u_req").Return(&model.TeamMember{TeamId: "team2"}, nil)
+					api.On("GetTeamMember", "team2", "u_outsider").Return(nil, testAppErr("not a member"))
+				}, wantErr: "backup owner must be picked"},
+				"backup owner on a team the requester isn't on": {body: `{"username":"svcbot","display_name":"Service Bot","purpose":"x","backup_owner":"outsider","home_team_id":"team2"}`, stub: func(api *plugintest.API) {
+					api.On("GetUserByUsername", "outsider").Return(&model.User{Id: "u_outsider", Username: "outsider"}, nil)
+					api.On("GetTeamMember", "team2", "u_req").Return(nil, testAppErr("not a member"))
+					api.On("GetTeamMember", "team2", "u_outsider").Return(&model.TeamMember{TeamId: "team2"}, nil).Maybe()
+				}, wantErr: "backup owner must be picked"},
+				"backup owner is a bot": {body: `{"username":"svcbot","display_name":"Service Bot","purpose":"x","backup_owner":"somebot","home_team_id":"team2"}`, stub: func(api *plugintest.API) {
+					api.On("GetUserByUsername", "somebot").Return(&model.User{Id: "u_somebot", Username: "somebot", IsBot: true}, nil)
+				}, wantErr: "backup owner must be picked"},
 			},
 		},
 		"incoming webhook": {

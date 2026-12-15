@@ -2006,11 +2006,16 @@ func (p *Plugin) handleSubmitBotWebapp(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// The form's picker names the backup owner by username.
+	// The form's picker names the backup owner by username, offering the
+	// active people on the bot's home team. Any other name, whether or not
+	// it exists, gets the same answer, so the form can't be used to probe
+	// for usernames.
 	var backupOwnerID string
 	if name := strings.TrimPrefix(strings.TrimSpace(payload.BackupOwner), "@"); name != "" {
+		teamID := strings.TrimSpace(payload.HomeTeamID)
 		backup, appErr := p.API.GetUserByUsername(name)
-		if appErr != nil || backup == nil {
+		if appErr != nil || backup == nil || backup.DeleteAt != 0 || backup.IsBot || teamID == "" ||
+			!p.isActiveTeamMember(teamID, userID) || !p.isActiveTeamMember(teamID, backup.Id) {
 			writeJSON(w, map[string]string{"error": "The backup owner must be picked from the list."})
 			return
 		}

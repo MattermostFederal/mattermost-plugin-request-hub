@@ -129,7 +129,13 @@ const chipStyle: React.CSSProperties = {
 // A change this soon after a navigation key came from that key, not a pick.
 const SELECT_NAV_KEY_MS = 300;
 
-const isSelectNavKey = (key: string) => key.length === 1 || ['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Home', 'End', 'PageUp', 'PageDown'].includes(key);
+// questionnaireOutdatedMsg is shown when the form changed after the
+// questionnaire was attached: the attached copy no longer matches it.
+const questionnaireOutdatedMsg = 'You changed the form after attaching the questionnaire. Download it again, fill it in and attach the new copy.';
+
+// Space is left out: it opens the list, and a click in the open list is a
+// real pick.
+const isSelectNavKey = (key: string) => (key.length === 1 && key !== ' ') || ['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Home', 'End', 'PageUp', 'PageDown'].includes(key);
 
 const ChipMultiSelect = ({
     id,
@@ -360,6 +366,10 @@ export const RequestBotModal = () => {
     // the staged upload the request will carry.
     const [questionnaireFor, setQuestionnaireFor] = useState('');
     const [questionnaireId, setQuestionnaireId] = useState('');
+
+    // The form values the attached copy was filled in for: the last
+    // download's, or the form as it was when attached.
+    const [questionnaireAttachedFor, setQuestionnaireAttachedFor] = useState('');
     const [questionnaireSummary, setQuestionnaireSummary] = useState('');
     const [questionnaireError, setQuestionnaireError] = useState('');
     const [questionnaireUploading, setQuestionnaireUploading] = useState(false);
@@ -397,6 +407,7 @@ export const RequestBotModal = () => {
         setTermsAccepted(false);
         setQuestionnaireFor('');
         setQuestionnaireId('');
+        setQuestionnaireAttachedFor('');
         setQuestionnaireSummary('');
         setQuestionnaireError('');
         setQuestionnaireUploading(false);
@@ -411,6 +422,7 @@ export const RequestBotModal = () => {
         // A reset (closing the form) or a newer file makes this upload's
         // answer stale: it must not land in the next form.
         const upload = ++questionnaireUpload.current;
+        const attachedFor = questionnaireFor || questionnaireKey;
         setError('');
         setQuestionnaireId('');
         setQuestionnaireSummary('');
@@ -430,6 +442,7 @@ export const RequestBotModal = () => {
             return;
         }
         setQuestionnaireId(result.id);
+        setQuestionnaireAttachedFor(attachedFor);
         setQuestionnaireSummary(`Attached: ${result.answered} of ${result.total} questions answered.`);
     };
 
@@ -579,6 +592,7 @@ export const RequestBotModal = () => {
         outgoing: requestOutgoingWebhook,
     };
     const questionnaireKey = JSON.stringify(questionnaireValues);
+    const questionnaireOutdated = Boolean(questionnaireId) && questionnaireAttachedFor !== questionnaireKey;
     const questionnaireReady = Boolean(username.trim() && purpose.trim() && homeTeamId && homeChannelId && backupOwner.trim());
 
     const handleIncomingWebhookToggle = (checked: boolean) => {
@@ -636,6 +650,9 @@ export const RequestBotModal = () => {
             }
             if (botForm.questionnaire.required && !questionnaireId) {
                 return 'Attach the completed bot questionnaire.';
+            }
+            if (questionnaireOutdated) {
+                return questionnaireOutdatedMsg;
             }
         }
         if (requestOutgoingWebhook) {
@@ -1071,7 +1088,13 @@ export const RequestBotModal = () => {
                                     ) : (
                                         <small style={{opacity: 0.6}}>{'Fill in the bot username, purpose, a team and channel, and the backup owner to download the questionnaire.'}</small>
                                     )}
-                                    {questionnaireFor && questionnaireFor !== questionnaireKey ? (
+                                    {questionnaireOutdated ? (
+                                        <div
+                                            className='alert alert-warning'
+                                            style={{marginTop: 8}}
+                                        >{questionnaireOutdatedMsg}</div>
+                                    ) : null}
+                                    {!questionnaireOutdated && questionnaireFor && questionnaireFor !== questionnaireKey ? (
                                         <div
                                             className='alert alert-warning'
                                             style={{marginTop: 8}}

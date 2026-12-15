@@ -110,6 +110,17 @@ def xfa(w):
 
 write("xfa.pdf", {}, xfa)
 
+
+def xfa_hybrid(w):
+    # An AcroForm with an XFA form beside it: a viewer that shows the XFA
+    # form may show something other than the fields the plugin reads.
+    stream = DecodedStreamObject()
+    stream.set_data(b"<xdp:xdp xmlns:xdp='http://ns.adobe.com/xdp/'/>")
+    w._root_object["/AcroForm"][NameObject("/XFA")] = w._add_object(stream)
+
+
+write("xfa_hybrid.pdf", complete(), xfa_hybrid)
+
 # Some other fillable PDF: one field, nothing in common with the template.
 c = canvas.Canvas(os.path.join(OUT, "other_form.pdf"))
 c.acroForm.textfield(name="favorite_color", value="blue", x=72, y=700, width=200, height=20)

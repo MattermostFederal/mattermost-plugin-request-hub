@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/url"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -223,8 +224,8 @@ func (p *Plugin) buildBotInventory(f auditExportFilter, asOf int64) ([]inventory
 		if e.HasIncomingWebhook || e.HasOutgoingWebhook {
 			row.WebhookOwner = inventoryWebhookOwner(row)
 		}
-		row.Questionnaire, row.QuestionnaireFileID = e.Questionnaire, e.QuestionnaireFileID
-		row.QuestionnaireSummary = inventoryQuestionnaireSummary(e.Questionnaire, cardFields)
+		row.Questionnaire, row.QuestionnaireFileID = inventoryQuestionnaire(e.Questionnaire), e.QuestionnaireFileID
+		row.QuestionnaireSummary = inventoryQuestionnaireSummary(row.Questionnaire, cardFields)
 		if c := e.Compliance; c != nil {
 			row.ComplianceAccepted, row.ComplianceAcceptedAt, row.ComplianceTextSHA256 = true, c.AcceptedAt, c.TextSHA256
 		}
@@ -594,6 +595,23 @@ func inventoryAuthMethod(r inventoryRow) string {
 		return ""
 	}
 	return strings.ToUpper(s[:1]) + s[1:]
+}
+
+// inventoryQuestionnaire is q as the export shows it: a copy whose
+// integration endpoint answer is scrubbed like the endpoint column, so a
+// token in its query string doesn't leave in the JSON or the summaries.
+func inventoryQuestionnaire(q *questionnaireAnswers) *questionnaireAnswers {
+	if q == nil {
+		return nil
+	}
+	out := *q
+	out.Answers = slices.Clone(q.Answers)
+	for i := range out.Answers {
+		if out.Answers[i].Field == qfIntegrationEndpoint {
+			out.Answers[i].Value = inventoryEndpointCell(out.Answers[i].Value)
+		}
+	}
+	return &out
 }
 
 // inventoryQuestionnaireSummary is the answers to cardFields, one
