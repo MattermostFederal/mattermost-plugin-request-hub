@@ -20,7 +20,6 @@ import {
     openBotTransferModal,
     openIncomingWebhookModal,
     openBugReportModal,
-    openOutgoingWebhookModal,
     openRequestModal,
     openTeamAdminRequestModal,
     openTeamCreationModal,
@@ -229,28 +228,17 @@ export const RequestHubModal = () => {
             iconFontSize: 16,
         },
         {
-            icon: '📥',
-            title: 'Request Incoming Webhook',
-            description: 'Post messages into a channel from an external system.',
+            icon: '🔗',
+            title: 'Request a Webhook',
+            description: 'Create an incoming or outgoing webhook for a channel.',
             action: openIncomingWebhookModal,
-            enabled: enabled.webhook,
 
             // Any team the user is on, not tied to the approval/primary team.
-            // A webhook belongs to a public or private channel, so the tile is
-            // hidden in DMs and group messages like the channel-header item.
+            // Incoming works in public or private channels; outgoing needs a
+            // public channel and is gated inside the form. Hide in DMs/GMs.
+            enabled: enabled.webhook,
             requiresTeam: true,
             requiresTeamChannel: true,
-        },
-        {
-            icon: '📤',
-            title: 'Request Outgoing Webhook',
-            description: 'Send channel messages to an external endpoint.',
-            action: openOutgoingWebhookModal,
-            enabled: enabled.webhook,
-
-            // Outgoing webhooks can only watch public channels.
-            requiresTeam: true,
-            requiresPublicChannel: true,
         },
         {
             icon: '🔁',

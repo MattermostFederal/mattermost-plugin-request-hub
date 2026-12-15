@@ -6,6 +6,7 @@ import {RequestBotModal} from './RequestBotModal';
 import {RequestChannelAdminModal} from './RequestChannelAdminModal';
 import {RequestHubModal} from './RequestHubModal';
 import {TransferModal} from './RequestTransferModal';
+import {RequestWebhookModal} from './RequestWebhookModal';
 import {StoreHarness} from './StoreHarness';
 
 import {expect, test} from '../playwright/ct-coverage';
@@ -37,8 +38,7 @@ const ALL_TILES = [
     'Request Team Members',
     'Request Guest Invite',
     'Bot requests',
-    'Request Incoming Webhook',
-    'Request Outgoing Webhook',
+    'Request a Webhook',
     'Transfer or Retire',
 ];
 
@@ -129,7 +129,7 @@ test.describe('RequestHubModal', () => {
         });
     }
 
-    test('hides the Outgoing Webhook tile in a private channel', async ({mount, page}) => {
+    test('keeps Request a Webhook in a private channel', async ({mount, page}) => {
         await routeConfig(page);
         await mount(
             <StoreHarness
@@ -138,10 +138,10 @@ test.describe('RequestHubModal', () => {
             ><RequestHubModal/></StoreHarness>,
         );
         await configLoaded(page);
-        await expect.poll(() => tiles(page)).toEqual(ALL_TILES.filter((t) => t !== 'Request Outgoing Webhook'));
+        await expect.poll(() => tiles(page)).toEqual(ALL_TILES);
     });
 
-    test('hides the webhook tiles with no current team', async ({mount, page}) => {
+    test('hides the webhook tile with no current team', async ({mount, page}) => {
         await routeConfig(page);
         await mount(
             <StoreHarness
@@ -151,8 +151,7 @@ test.describe('RequestHubModal', () => {
         );
         await configLoaded(page);
         await expect(page.getByText('Request Guest Invite')).toBeVisible();
-        expect(await tiles(page)).not.toContain('Request Incoming Webhook');
-        expect(await tiles(page)).not.toContain('Request Outgoing Webhook');
+        expect(await tiles(page)).not.toContain('Request a Webhook');
     });
 
     test('hides Request Team Admin from a Team Admin', async ({mount, page}) => {
@@ -223,6 +222,16 @@ test.describe('RequestHubModal', () => {
         await configLoaded(page);
         expect(await tiles(page)).toContain('Transfer or Retire');
         expect(await tiles(page)).not.toContain('Bot requests');
+    });
+
+    test('the Request a Webhook tile opens the webhook form on incoming', async ({mount, page}) => {
+        await routeConfig(page);
+        await mount(<StoreHarness pluginState={open}><RequestHubModal/><RequestWebhookModal/></StoreHarness>);
+        await configLoaded(page);
+        await page.getByRole('button', {name: /^Request a Webhook/}).click();
+        await expect(page.getByText(TITLE)).toBeHidden();
+        await expect(page.getByRole('heading', {name: 'Request an Incoming Webhook'})).toBeVisible();
+        await expect(page.getByRole('radio', {name: 'Incoming Webhook'})).toBeChecked();
     });
 
     test('the Transfer or Retire tile opens the transfer form', async ({mount, page}) => {

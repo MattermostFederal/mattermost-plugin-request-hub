@@ -21,13 +21,12 @@ import {RequestBugReportModal} from './RequestBugReportModal';
 import {RequestChannelAdminModal} from './RequestChannelAdminModal';
 import {RequestChannelModal} from './RequestChannelModal';
 import {RequestHubModal} from './RequestHubModal';
-import {RequestIncomingWebhookModal} from './RequestIncomingWebhookModal';
-import {RequestOutgoingWebhookModal} from './RequestOutgoingWebhookModal';
 import {RequestTeamAdminModal} from './RequestTeamAdminModal';
 import {RequestTeamGuestModal} from './RequestTeamGuestModal';
 import {RequestTeamMemberModal} from './RequestTeamMemberModal';
 import {RequestTeamModal} from './RequestTeamModal';
 import {TransferModal} from './RequestTransferModal';
+import {RequestWebhookModal} from './RequestWebhookModal';
 import reducer, {
     getCurrentTeamId,
     getChannelType,
@@ -66,8 +65,7 @@ export default class Plugin {
         registry.registerRootComponent(RequestTeamMemberModal);
         registry.registerRootComponent(RequestTeamGuestModal);
         registry.registerRootComponent(RequestBotModal);
-        registry.registerRootComponent(RequestIncomingWebhookModal);
-        registry.registerRootComponent(RequestOutgoingWebhookModal);
+        registry.registerRootComponent(RequestWebhookModal);
         registry.registerRootComponent(AuditHistoryModal);
         registry.registerRootComponent(RequestAuditExportModal);
         registry.registerRootComponent(RequestBugReportModal);
