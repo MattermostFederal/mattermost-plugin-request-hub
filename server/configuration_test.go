@@ -37,6 +37,7 @@ func TestOnConfigurationChange_LoadFailure(t *testing.T) {
 	defer api.AssertExpectations(t)
 	p := newTestPlugin(api)
 	before := p.getConfiguration()
+	api.On("GetPluginConfig").Return(map[string]any{}).Maybe()
 	api.On("LoadPluginConfiguration", mock.Anything).Return(testAppErr("bad config"))
 
 	require.ErrorContains(t, p.OnConfigurationChange(), "failed to load plugin configuration")
@@ -124,7 +125,10 @@ func TestOnConfigurationChange_ParsesRequestLimits(t *testing.T) {
 	stubLogs(api)
 	defer api.AssertExpectations(t)
 	p := newTestPlugin(api)
+	api.On("GetPluginConfig").Return(map[string]any{}).Maybe()
 	api.On("KVGet", kvPrefixMaxLenV48).Return([]byte("1"), nil)
+	api.On("KVGet", kvBotComplianceStatementMigrated).Return([]byte("1"), nil).Maybe()
+	api.On("KVGet", kvBotComplianceEnabledPreserveV1).Return([]byte("1"), nil).Maybe()
 
 	api.On("LoadPluginConfiguration", mock.Anything).Run(func(args mock.Arguments) {
 		dest := args.Get(0).(*configuration)
@@ -147,7 +151,10 @@ func TestOnConfigurationChange_CapsRequestLimits(t *testing.T) {
 	stubLogs(api)
 	defer api.AssertExpectations(t)
 	p := newTestPlugin(api)
+	api.On("GetPluginConfig").Return(map[string]any{}).Maybe()
 	api.On("KVGet", kvPrefixMaxLenV48).Return([]byte("1"), nil)
+	api.On("KVGet", kvBotComplianceStatementMigrated).Return([]byte("1"), nil).Maybe()
+	api.On("KVGet", kvBotComplianceEnabledPreserveV1).Return([]byte("1"), nil).Maybe()
 	api.On("LoadPluginConfiguration", mock.Anything).Run(func(args mock.Arguments) {
 		dest := args.Get(0).(*configuration)
 		dest.TwoStepApproverMode = twoStepModeSystemAdmin

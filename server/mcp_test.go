@@ -245,7 +245,10 @@ func TestOnConfigurationChange_TogglesMCPServer(t *testing.T) {
 	p.mcpActive = true
 
 	enabled := false
+	api.On("GetPluginConfig").Return(map[string]any{}).Maybe()
 	api.On("KVGet", kvPrefixMaxLenV48).Return([]byte("1"), nil)
+	api.On("KVGet", kvBotComplianceStatementMigrated).Return([]byte("1"), nil).Maybe()
+	api.On("KVGet", kvBotComplianceEnabledPreserveV1).Return([]byte("1"), nil).Maybe()
 	api.On("LoadPluginConfiguration", mock.Anything).Run(func(args mock.Arguments) {
 		cfg := args.Get(0).(*configuration)
 		cfg.TwoStepApproverMode = twoStepModeSystemAdmin
@@ -291,7 +294,10 @@ func TestOnConfigurationChange_LogsMCPFailure(t *testing.T) {
 	defer api.AssertExpectations(t)
 	p := newTestPlugin(api)
 	p.mcpActive = true
+	api.On("GetPluginConfig").Return(map[string]any{}).Maybe()
 	api.On("KVGet", kvPrefixMaxLenV48).Return([]byte("1"), nil)
+	api.On("KVGet", kvBotComplianceStatementMigrated).Return([]byte("1"), nil).Maybe()
+	api.On("KVGet", kvBotComplianceEnabledPreserveV1).Return([]byte("1"), nil).Maybe()
 	api.On("LoadPluginConfiguration", mock.Anything).Run(func(args mock.Arguments) {
 		cfg := args.Get(0).(*configuration)
 		cfg.TwoStepApproverMode = twoStepModeSystemAdmin
