@@ -186,13 +186,9 @@ func (p *Plugin) submitBugReportRequest(requesterID, category, aboutKind, aboutO
 		return "", errors.Wrap(snapErr, "failed to snapshot bug report")
 	}
 
+	// nil channel → postApprovalAttachment DMs every System Admin (same
+	// fallback as other request types when Approval team is unset).
 	bugChannel := p.ensureBugReportChannel()
-	if bugChannel == nil {
-		p.deletePendingRequestKV(kvBugReportRequestPrefix + req.ID)
-		p.releasePending(pendingKindBugReport, req.RequesterID, req.ID)
-		return "", errors.New("could not open the bug reports channel; ask a System Admin to set Approval team")
-	}
-
 	mention := p.systemAdminMentions()
 	msg := mention + " — @" + requester.Username + " filed a Request Hub " + strings.ToLower(bugReportCategoryLabel(req.Category)) + " report."
 	approvalPostID, approvalChannelID, err := p.postApprovalAttachment(req.ID, p.bugReportAttachment(req, requester),
@@ -218,6 +214,9 @@ func (p *Plugin) submitBugReportRequest(requesterID, category, aboutKind, aboutO
 			Kind: requestTypeBugReport,
 		},
 	})
+	if bugChannel == nil {
+		return "Your report was sent to System Admins by direct message (no bug reports channel yet). Reply in your DM thread to add context; you'll get a DM update when a System Admin acknowledges it.", nil
+	}
 	return "Your report was sent to Mattermost: Bug Reports. Reply in your DM thread to add context; you'll get a DM update when a System Admin acknowledges it.", nil
 }
 
@@ -230,10 +229,21 @@ func (p *Plugin) redactBugReportAuditCards() {
 		p.API.LogWarn("bug report migration: could not list open requests", "error", err.Error())
 		return
 	}
+	var bugKeys []string
 	for _, key := range keys {
 		if strings.HasPrefix(key, kvBugReportRequestPrefix) {
-			p.migrateBugReportCard(key)
+			bugKeys = append(bugKeys, key)
 		}
+	}
+	if len(bugKeys) == 0 {
+		return
+	}
+	bugChannel := p.ensureBugReportChannel()
+	if bugChannel == nil {
+		return
+	}
+	for _, key := range bugKeys {
+		p.migrateBugReportCard(key, bugChannel)
 	}
 }
 
@@ -241,7 +251,10 @@ func (p *Plugin) redactBugReportAuditCards() {
 // Reports when it is not already there. CAS-clears the old approval post
 // fields first so only one sweeper owns the move; then deletes the old
 // cards and posts a fresh card so thread relay has a single channel root.
-func (p *Plugin) migrateBugReportCard(key string) {
+func (p *Plugin) migrateBugReportCard(key string, bugChannel *model.Channel) {
+	if bugChannel == nil {
+		return
+	}
 	raw, appErr := p.API.KVGet(key)
 	if appErr != nil || raw == nil {
 		return
@@ -249,10 +262,6 @@ func (p *Plugin) migrateBugReportCard(key string) {
 	var req bugReportRequest
 	if err := json.Unmarshal(raw, &req); err != nil {
 		p.API.LogWarn("bug report migration: could not read record", "key", key, "error", err.Error())
-		return
-	}
-	bugChannel := p.ensureBugReportChannel()
-	if bugChannel == nil {
 		return
 	}
 	if req.ApprovalChannelID == bugChannel.Id && req.ApprovalPostID != "" {
@@ -309,8 +318,15 @@ func (p *Plugin) migrateBugReportCard(key string) {
 		p.API.LogWarn("bug report migration: could not store new card IDs", "request_id", req.ID, "error", movedErr.Error())
 		return
 	}
-	if appErr := p.API.KVSet(key, movedData); appErr != nil {
-		p.API.LogWarn("bug report migration: could not save migrated record", "request_id", req.ID, "error", appErr.Error())
+	// CAS against the claimed (cleared) blob so an acknowledge that deleted
+	// the record between claim and save cannot resurrect it via plain KVSet.
+	saved, saveErr := p.API.KVCompareAndSet(key, data, movedData)
+	if saveErr != nil {
+		p.API.LogWarn("bug report migration: could not save migrated record", "request_id", req.ID, "error", saveErr.Error())
+		return
+	}
+	if !saved {
+		p.API.LogWarn("bug report migration: record changed during move; leaving as-is", "request_id", req.ID)
 		return
 	}
 	p.registerTicketThread(ticketThread{

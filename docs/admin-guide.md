@@ -119,7 +119,7 @@ Team Admins can promote their own team's members in Mattermost directly, without
 
 ## Approval channels
 
-The plugin creates and manages five dedicated private channels in the configured approval team. They're created when the plugin activates and again as soon as **Approval team** is set or changed, so they're ready before the first request. System Admins who are members of the approval team are added to these channels when each channel is created and again whenever the plugin activates or the approval team changes; the security pool is added to the bot and webhook channels at the same time. The plugin doesn't add anyone to the approval team itself, except two-step approvers (see [Who sees and approves what](#who-sees-and-approves-what)).
+The plugin creates and manages six dedicated private channels in the configured approval team. They're created when the plugin activates and again as soon as **Approval team** is set or changed, so they're ready before the first request. System Admins who are members of the approval team are added to these channels when each channel is created and again whenever the plugin activates or the approval team changes; the security pool is added to the bot and webhook channels at the same time. The plugin doesn't add anyone to the approval team itself, except two-step approvers (see [Who sees and approves what](#who-sees-and-approves-what)).
 
 | Channel | What routes here |
 |---------|-----------------|

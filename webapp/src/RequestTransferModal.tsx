@@ -140,8 +140,8 @@ export const TransferModal = () => {
             if (cancelled) {
                 return;
             }
-            const botOK = types.bot && types.botTransfer;
-            const webhookOK = types.webhook && types.webhookTransfer;
+            const botOK = types.botTransfer;
+            const webhookOK = types.webhookTransfer;
             setAllowBot(botOK);
             setAllowWebhook(webhookOK);
 

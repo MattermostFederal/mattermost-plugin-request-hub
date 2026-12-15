@@ -244,11 +244,11 @@ export const RequestHubModal = () => {
             icon: '🔁',
             title: 'Transfer or Retire',
             description: 'Hand off or retire an RH-managed bot or webhook.',
-            action: () => (enabled.bot && enabled.botTransfer ? openBotTransferModal() : openWebhookTransferModal()),
-
-            // Follow bot/webhook request toggles, AND the transfer toggles so
-            // admins can freeze handoffs without turning off new requests.
-            enabled: (enabled.bot && enabled.botTransfer) || (enabled.webhook && enabled.webhookTransfer),
+            // Transfer toggles alone gate this tile (server AllowBotTransfer /
+            // AllowWebhookTransfer). New bot/webhook create can be off while
+            // owners still hand off or retire what they already have.
+            action: () => (enabled.botTransfer ? openBotTransferModal() : openWebhookTransferModal()),
+            enabled: enabled.botTransfer || enabled.webhookTransfer,
         },
     ];
 

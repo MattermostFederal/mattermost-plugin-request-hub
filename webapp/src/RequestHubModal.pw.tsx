@@ -209,14 +209,22 @@ test.describe('RequestHubModal', () => {
         expect(docsBox && bugBox && bugBox.y > docsBox.y).toBe(true);
     });
 
-    test('hides transfer when bots and webhooks are both off', async ({mount, page}) => {
-        await routeConfig(page, {bot: false, webhook: false});
+    test('hides transfer when bot and webhook transfer are both off', async ({mount, page}) => {
+        await routeConfig(page, {bot_transfer: false, webhook_transfer: false});
         await mount(<StoreHarness pluginState={open}><RequestHubModal/></StoreHarness>);
         await configLoaded(page);
         expect(await tiles(page)).not.toContain('Transfer or Retire');
     });
 
-    test('keeps transfer when only webhooks are on', async ({mount, page}) => {
+    test('keeps transfer when bot create is off but bot transfer is on', async ({mount, page}) => {
+        await routeConfig(page, {bot: false, webhook: false, webhook_transfer: false});
+        await mount(<StoreHarness pluginState={open}><RequestHubModal/></StoreHarness>);
+        await configLoaded(page);
+        expect(await tiles(page)).toContain('Transfer or Retire');
+        expect(await tiles(page)).not.toContain('Bot requests');
+    });
+
+    test('keeps transfer when only webhook transfer is on', async ({mount, page}) => {
         await routeConfig(page, {bot: false, bot_transfer: false});
         await mount(<StoreHarness pluginState={open}><RequestHubModal/></StoreHarness>);
         await configLoaded(page);
