@@ -231,8 +231,6 @@ export const isCurrentUserTeamAdmin = (state: GlobalState, teamId: string): bool
     if (isCurrentUserSystemAdmin(state)) {
         return true;
     }
-    const users = state?.entities?.users;
-    const currentUserId = users?.currentUserId ?? '';
     const myMember = teamId ? state.entities?.teams?.myMembers?.[teamId] : undefined;
     if (!myMember) {
         return false;
