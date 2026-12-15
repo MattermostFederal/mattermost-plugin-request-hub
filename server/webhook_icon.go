@@ -98,5 +98,6 @@ func (p *Plugin) handleWebhookIcon(w http.ResponseWriter, r *http.Request) {
 	}
 	w.Header().Set("Content-Type", ctype)
 	w.Header().Set("Cache-Control", "public, max-age=86400")
+	// #nosec G705 -- binary image response; Content-Type is sniffed/fixed above
 	_, _ = w.Write(data)
 }

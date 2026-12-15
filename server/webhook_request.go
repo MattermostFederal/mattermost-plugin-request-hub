@@ -32,7 +32,7 @@ type webhookRequest struct {
 	TeamID      string `json:"team_id"`
 	DisplayName string `json:"display_name"`
 	Description string `json:"description"`
-	Username    string `json:"username,omitempty"` // posts-as override
+	Username    string `json:"username,omitempty"`     // posts-as override
 	CallbackURL string `json:"callback_url,omitempty"` // outgoing only
 	// HasIcon is true when PNG/JPEG bytes were stored under webhook_icon_<id>.
 	HasIcon bool `json:"has_icon,omitempty"`

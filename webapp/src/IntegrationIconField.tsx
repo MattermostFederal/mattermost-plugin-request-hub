@@ -5,11 +5,13 @@ import {readIntegrationImage} from './integrationImage';
 const fieldStyle: React.CSSProperties = {marginBottom: 0};
 
 type IntegrationIconFieldProps = {
+
     /** Bot-attached hooks inherit; standalone hooks can upload. */
     mode: 'inherit' | 'upload';
     id: string;
     label?: string;
     disabled?: boolean;
+
     /** Data URL for upload mode. */
     value?: string;
     onChange?: (dataURL: string) => void;
