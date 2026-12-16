@@ -27,6 +27,12 @@ export function readSiblingSetting(props: SiblingProps, key: string): string {
 }
 
 export function readSiblingBool(props: SiblingProps, key: string): boolean {
+    return readSiblingBoolOr(props, key, false);
+}
+
+// readSiblingBoolOr is readSiblingBool with an explicit fallback when the
+// sibling was never written (neither live state nor saved config).
+export function readSiblingBoolOr(props: SiblingProps, key: string, whenUnset: boolean): boolean {
     const v = readRaw(props, key);
     if (typeof v === 'boolean') {
         return v;
@@ -34,7 +40,10 @@ export function readSiblingBool(props: SiblingProps, key: string): boolean {
     if (typeof v === 'string') {
         return v === 'true';
     }
-    return false;
+    if (v === undefined || v === null) {
+        return whenUnset;
+    }
+    return Boolean(v);
 }
 
 // siblingSettingId rewrites the trailing key of a

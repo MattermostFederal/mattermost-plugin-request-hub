@@ -201,7 +201,7 @@
                         "display_name": "Security approver user group",
                         "type": "custom",
                         "default": "security-approvers",
-                        "help_text": "Shown when the pool is User Groups. Mattermost user group whose members complete the security review (LDAP/plugin-synced, or a custom group when Allow custom approver groups is on). Required: System Admins do not cover this step. Default is security-approvers; with custom groups allowed, the plugin creates it if it does not exist yet."
+                        "help_text": "Shown when the pool is User Groups. Type a group name or pick an existing Mattermost user group. Members of that group complete the security review (LDAP/plugin-synced, or a custom group when Allow custom approver groups is on). For custom groups you can add or remove members here. Required: System Admins do not cover this step. Default is security-approvers; with custom groups allowed, the plugin creates it if it does not exist yet."
                     },
                     {
                         "key": "SecurityApproverAttribute",
