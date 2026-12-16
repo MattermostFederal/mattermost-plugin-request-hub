@@ -358,6 +358,7 @@ export const TwoStepApproverModeSetting: React.FC<Props> = (props) => {
 export const SecurityApproverGroupSetting: React.FC<Props> = (props) => {
     const {value, disabled} = props;
     const mode = normalizeMode(readSiblingSetting(props, 'TwoStepApproverMode'));
+
     // Schema default is true; treat an unset sibling as on so member editing
     // is available before the admin has ever toggled the setting.
     const allowCustom = readSiblingBoolOr(props, 'AllowCustomApproverGroups', true);
@@ -394,7 +395,7 @@ export const SecurityApproverGroupSetting: React.FC<Props> = (props) => {
         setLoading(true);
         reloadGroups().then(() => {
             if (cancelled) {
-                return;
+                // Ignore late responses after unmount / mode change.
             }
         });
         return () => {
@@ -570,52 +571,67 @@ export const SecurityApproverGroupSetting: React.FC<Props> = (props) => {
                     </div>
 
                     {!isCustom && (
-                        <p className='help-text' style={{marginTop: 0}}>
+                        <p
+                            className='help-text'
+                            style={{marginTop: 0}}
+                        >
                             {'Membership for LDAP/plugin-synced groups is managed outside this console. Listed below for reference.'}
                         </p>
                     )}
                     {isCustom && !allowCustom && (
-                        <p className='help-text' style={{marginTop: 0}}>
+                        <p
+                            className='help-text'
+                            style={{marginTop: 0}}
+                        >
                             {'Turn on Allow custom approver groups to use this custom group as the security pool and manage its members here.'}
                         </p>
                     )}
 
-                    {membersLoading ? (
-                        <p className='help-text'>{'Loading members…'}</p>
-                    ) : members.length === 0 ? (
-                        <p className='help-text' style={{marginTop: 0}}>
-                            {canEditMembers ? 'No members yet. Search below to add security approvers.' : 'No members found.'}
-                        </p>
-                    ) : (
-                        <ul style={{listStyle: 'none', margin: '0 0 10px', padding: 0}}>
-                            {members.map((m) => (
-                                <li
-                                    key={m.id}
-                                    style={{
-                                        display: 'flex',
-                                        alignItems: 'center',
-                                        justifyContent: 'space-between',
-                                        gap: 8,
-                                        padding: '4px 0',
-                                        borderBottom: '1px solid rgba(0,0,0,0.04)',
-                                    }}
+                    {(() => {
+                        if (membersLoading) {
+                            return <p className='help-text'>{'Loading members…'}</p>;
+                        }
+                        if (members.length === 0) {
+                            return (
+                                <p
+                                    className='help-text'
+                                    style={{marginTop: 0}}
                                 >
-                                    <span>{memberLabel(m)}</span>
-                                    {canEditMembers ? (
-                                        <button
-                                            type='button'
-                                            className='btn btn-link'
-                                            disabled={memberBusy}
-                                            onClick={() => removeUser(m.id)}
-                                            style={{padding: 0, fontSize: 13}}
-                                        >
-                                            {'Remove'}
-                                        </button>
-                                    ) : null}
-                                </li>
-                            ))}
-                        </ul>
-                    )}
+                                    {canEditMembers ? 'No members yet. Search below to add security approvers.' : 'No members found.'}
+                                </p>
+                            );
+                        }
+                        return (
+                            <ul style={{listStyle: 'none', margin: '0 0 10px', padding: 0}}>
+                                {members.map((m) => (
+                                    <li
+                                        key={m.id}
+                                        style={{
+                                            display: 'flex',
+                                            alignItems: 'center',
+                                            justifyContent: 'space-between',
+                                            gap: 8,
+                                            padding: '4px 0',
+                                            borderBottom: '1px solid rgba(0,0,0,0.04)',
+                                        }}
+                                    >
+                                        <span>{memberLabel(m)}</span>
+                                        {canEditMembers ? (
+                                            <button
+                                                type='button'
+                                                className='btn btn-link'
+                                                disabled={memberBusy}
+                                                onClick={() => removeUser(m.id)}
+                                                style={{padding: 0, fontSize: 13}}
+                                            >
+                                                {'Remove'}
+                                            </button>
+                                        ) : null}
+                                    </li>
+                                ))}
+                            </ul>
+                        );
+                    })()}
 
                     {canEditMembers ? (
                         <div>
@@ -632,7 +648,12 @@ export const SecurityApproverGroupSetting: React.FC<Props> = (props) => {
                                 autoComplete='off'
                             />
                             {userSearching && (
-                                <p className='help-text' style={{marginTop: 4}}>{'Searching…'}</p>
+                                <p
+                                    className='help-text'
+                                    style={{marginTop: 4}}
+                                >
+                                    {'Searching…'}
+                                </p>
                             )}
                             {userHits.length > 0 && (
                                 <ul style={{listStyle: 'none', margin: '6px 0 0', padding: 0, border: '1px solid rgba(0,0,0,0.1)', borderRadius: 4}}>
@@ -662,16 +683,22 @@ export const SecurityApproverGroupSetting: React.FC<Props> = (props) => {
                     ) : null}
 
                     {membersError ? (
-                        <p className='help-text' style={{color: 'var(--error-text, #d24b4e)', marginTop: 8}}>
+                        <p
+                            className='help-text'
+                            style={{color: 'var(--error-text, #d24b4e)', marginTop: 8}}
+                        >
                             {membersError}
                         </p>
                     ) : null}
                 </div>
             ) : (
-                <p className='help-text' style={{marginTop: 10}}>
-                    {allowCustom
-                        ? 'No matching group yet. Save plugin settings to create this custom group, then add members here.'
-                        : 'No matching group yet. Create an LDAP/plugin-synced group with this name, or turn on Allow custom approver groups.'}
+                <p
+                    className='help-text'
+                    style={{marginTop: 10}}
+                >
+                    {allowCustom ?
+                        'No matching group yet. Save plugin settings to create this custom group, then add members here.' :
+                        'No matching group yet. Create an LDAP/plugin-synced group with this name, or turn on Allow custom approver groups.'}
                 </p>
             )}
         </div>
