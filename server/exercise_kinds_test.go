@@ -510,6 +510,10 @@ func TestExercise_BotWebhooksAfterTeardownAreRemoved(t *testing.T) {
 	// Teardown finishes once the bot is recorded and before its webhooks.
 	f.override("AddChannelMember", mock.Anything, mock.Anything).Return(func(channelID, userID string) (*model.ChannelMember, *model.AppError) {
 		delete(f.kv, exerciseManifestKey(exerciseTeamID))
+		if f.channelMembers[channelID] == nil {
+			f.channelMembers[channelID] = map[string]string{}
+		}
+		f.channelMembers[channelID][userID] = "channel_user"
 		return &model.ChannelMember{ChannelId: channelID, UserId: userID}, nil
 	})
 

@@ -368,9 +368,9 @@ func TestBotExtrasReply_ShowsOutgoingWebhookNameAsTyped(t *testing.T) {
 		reply = args.Get(0).(*model.Post)
 	}).Return(&model.Post{Id: "reply1"}, nil)
 
-	p.sendBotExtrasReply(&botRequest{DMChannelID: "dm1", Username: "svcbot"}, "", 0, []createdBotWebhook{{
+	require.NoError(t, p.sendBotExtrasReply(&botRequest{DMChannelID: "dm1", Username: "svcbot"}, "", 0, []createdBotWebhook{{
 		Spec: botWebhookSpec{Type: webhookTypeOutgoing, ChannelID: "ch1", DisplayName: markupText},
-	}}, nil)
+	}}, nil))
 
 	require.NotNil(t, reply)
 	requireShownAsTyped(t, reply.Message)
@@ -452,10 +452,10 @@ func TestBotExtrasReply_TokenAndURLAreScheduledForDeletion(t *testing.T) {
 	api.On("GetChannel", "ch1").Return(&model.Channel{Id: "ch1", Name: "builds", DisplayName: "Builds", TeamId: "team1"}, nil).Maybe()
 	api.On("GetChannel", "ch2").Return(&model.Channel{Id: "ch2", Name: "relay", DisplayName: "Relay", TeamId: "team1"}, nil).Maybe()
 	api.On("GetTeam", "team1").Return(&model.Team{Id: "team1", DisplayName: "Ops"}, nil).Maybe()
-	p.sendBotExtrasReply(&botRequest{DMChannelID: "dm1", Username: "svcbot"}, "tok-value", 0, []createdBotWebhook{
+	require.NoError(t, p.sendBotExtrasReply(&botRequest{DMChannelID: "dm1", Username: "svcbot"}, "tok-value", 0, []createdBotWebhook{
 		{Spec: botWebhookSpec{Type: webhookTypeIncoming, ChannelID: "ch1", DisplayName: "Alerts"}, IncomingURL: "https://chat.example.com/hooks/h1", HookID: "h1"},
 		{Spec: botWebhookSpec{Type: webhookTypeOutgoing, ChannelID: "ch2"}, HookID: "out1"},
-	}, []string{"one thing failed"})
+	}, []string{"one thing failed"}))
 
 	require.NotNil(t, reply)
 	require.Contains(t, reply.Message, "tok-value")
@@ -482,7 +482,7 @@ func TestBotExtrasReply_TokenExpiryDate(t *testing.T) {
 			api.On("KVGet", tokenPostRegistryKey).Return(nil, nil)
 			api.On("KVCompareAndSet", tokenPostRegistryKey, []byte(nil), mock.Anything).Return(true, nil)
 
-			p.sendBotExtrasReply(&botRequest{DMChannelID: "dm1"}, "tok-value", tc.expiresAt, nil, nil)
+			require.NoError(t, p.sendBotExtrasReply(&botRequest{DMChannelID: "dm1"}, "tok-value", tc.expiresAt, nil, nil))
 
 			require.NotNil(t, reply)
 			if tc.want == "" {
@@ -498,7 +498,7 @@ func TestBotExtrasReply_NothingToSayPostsNothing(t *testing.T) {
 	api := &plugintest.API{}
 	p := newTestPlugin(api)
 
-	p.sendBotExtrasReply(&botRequest{DMChannelID: "dm1"}, "", 0, nil, nil)
+	require.NoError(t, p.sendBotExtrasReply(&botRequest{DMChannelID: "dm1"}, "", 0, nil, nil))
 
 	api.AssertNotCalled(t, "CreatePost", mock.Anything)
 }
@@ -510,7 +510,7 @@ func TestBotExtrasReply_PostFailureIsLogged(t *testing.T) {
 	api.On("CreatePost", mock.Anything).Return(nil, testAppErr("post failed"))
 	api.On("LogError", "failed to send bot extras reply", "user_id", "u_req", "error", mock.Anything).Once()
 
-	p.sendBotExtrasReply(&botRequest{RequesterID: "u_req", DMChannelID: "dm1"}, "tok-value", 0, nil, nil)
+	require.Error(t, p.sendBotExtrasReply(&botRequest{RequesterID: "u_req", DMChannelID: "dm1"}, "tok-value", 0, nil, nil))
 }
 
 func TestRequireWebhookTargetChannel_ChannelRequired(t *testing.T) {
