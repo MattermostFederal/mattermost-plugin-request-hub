@@ -376,10 +376,16 @@ func (p *Plugin) deleteBotIndexedWebhooks(botUserID, adminUserID string, channel
 			}
 		}
 		if delErr := p.deleteWebhook(w.Type, w.ID, adminUserID); delErr != nil {
-			// Incoming hook IDs are secret URL path segments — never put them
-			// in cards, DMs, or audit. Channel display is enough for operators.
+			// Incoming hook IDs are secret URL path segments, and Client4
+			// transport errors embed the ID in /hooks/incoming/<id>. Redact it
+			// so it never reaches cards, DMs, or audit. Channel display is
+			// enough for operators.
+			detail := delErr.Error()
+			if w.Type == webhookTypeIncoming {
+				detail = redactHookID(detail, w.ID)
+			}
 			partial = append(partial, fmt.Sprintf("could not delete %s webhook for %s: %s",
-				w.Type, p.channelDisplayRef(w.ChannelID), delErr.Error()))
+				w.Type, p.channelDisplayRef(w.ChannelID), detail))
 			kept = append(kept, w)
 			continue
 		}

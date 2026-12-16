@@ -377,3 +377,16 @@ func TestIsTeamAdminOfTeamID_RejectsSoftDeleted(t *testing.T) {
 	}, nil)
 	require.False(t, p.isTeamAdminOfTeamID("u1", "t1"))
 }
+
+func TestRedactHookID(t *testing.T) {
+	hookID := "abc123secret"
+	// Mirrors a Client4 transport failure, which embeds the hook ID in the URL.
+	transportErr := `Delete "http://localhost:8065/api/v4/hooks/incoming/` + hookID + `": dial tcp: connection refused`
+	redacted := redactHookID(transportErr, hookID)
+	require.NotContains(t, redacted, hookID)
+	require.Contains(t, redacted, "[redacted]")
+	require.Contains(t, redacted, "connection refused")
+
+	require.Equal(t, "no id here", redactHookID("no id here", ""))
+	require.Equal(t, "no id here", redactHookID("no id here", "   "))
+}
