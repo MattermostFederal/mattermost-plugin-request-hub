@@ -283,6 +283,26 @@ export const currentUserCanCreateChannelInTeam = (state: GlobalState, teamId: st
         haveITeamPermission(state, teamId, PERMISSION_CREATE_PRIVATE_CHANNEL);
 };
 
+// currentUserCanCreateAllChannelTypesInTeam is true only when the permission
+// scheme grants BOTH create_public_channel and create_private_channel for this
+// team (System Admins short-circuit). The "Request a Channel" tile hides only
+// in this case: a user who can make just one type (for example a scheme that
+// allows public channels but routes private ones through requests) still needs
+// the request flow for the other, so the tile must stay for them.
+export const currentUserCanCreateAllChannelTypesInTeam = (state: GlobalState, teamId: string): boolean => {
+    const users = state.entities?.users;
+    const currentUserId = users?.currentUserId ?? '';
+    const systemRoles = (currentUserId ? users?.profiles?.[currentUserId]?.roles : '') ?? '';
+    if (systemRoles.split(/\s+/).includes('system_admin')) {
+        return true;
+    }
+    if (!teamId) {
+        return false;
+    }
+    return haveITeamPermission(state, teamId, PERMISSION_CREATE_PUBLIC_CHANNEL) &&
+        haveITeamPermission(state, teamId, PERMISSION_CREATE_PRIVATE_CHANNEL);
+};
+
 export const getCurrentTeamId = (state: GlobalState): string => state.entities?.teams?.currentTeamId ?? '';
 
 // getCurrentTeamDisplayName returns the display name of the active team.

@@ -643,8 +643,9 @@ test.describe('approval', () => {
 });
 
 test('channel header menu "Request a Channel" opens the modal and submits', async ({hub, page}) => {
-    // Menu item is hidden when the scheme already grants create_public/private
-    // channel. Strip those from team_user so a regular member still sees it.
+    // Menu item is hidden only when the scheme grants BOTH create_public_channel
+    // and create_private_channel. Strip both from team_user so a regular member
+    // still sees it (stripping either one alone would also show it).
     const admin = await hub.client(ADMIN);
     const teamUser = await admin.getRoleByName('team_user');
     const withoutCreate = teamUser.permissions.filter(

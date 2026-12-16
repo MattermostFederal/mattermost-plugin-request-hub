@@ -11,7 +11,7 @@ import {
     getChannelType,
     getCurrentChannelId,
     getCurrentTeamId,
-    currentUserCanCreateChannelInTeam,
+    currentUserCanCreateAllChannelTypesInTeam,
     isCurrentUserChannelAdmin,
     isCurrentUserSystemAdmin,
     isCurrentUserTeamAdmin,
@@ -134,7 +134,7 @@ export const RequestHubModal = () => {
     const alreadyTeamAdmin = useSelector((state: GlobalState) => isCurrentUserTeamAdmin(state, teamId));
     const alreadyChannelAdmin = useSelector((state: GlobalState) => isCurrentUserChannelAdmin(state, channelId));
     const isSystemAdmin = useSelector((state: GlobalState) => isCurrentUserSystemAdmin(state));
-    const canCreateChannel = useSelector((state: GlobalState) => currentUserCanCreateChannelInTeam(state, teamId));
+    const canCreateChannel = useSelector((state: GlobalState) => currentUserCanCreateAllChannelTypesInTeam(state, teamId));
     const [enabled, setEnabled] = useState<EnabledRequestTypes>(defaultEnabled);
 
     // Hidden until the server says otherwise: System Admins get the audit
@@ -185,10 +185,10 @@ export const RequestHubModal = () => {
             action: openRequestModal,
             enabled: enabled.channel,
 
-            // Follow the permission scheme (same as the + menu override): hide
-            // when the user can already create a public/private channel here —
-            // Team Admins on this team, System Admins, or anyone else granted
-            // create_public_channel / create_private_channel.
+            // Hide only when the user can already create BOTH public and
+            // private channels here (System Admins, or a scheme that grants
+            // both). A user who can make just one type still needs the request
+            // flow for the other, so the tile stays for them.
             hidden: canCreateChannel,
         },
         {

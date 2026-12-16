@@ -31,7 +31,7 @@ import reducer, {
     getCurrentTeamId,
     getChannelType,
     getCurrentChannelId,
-    currentUserCanCreateChannelInTeam,
+    currentUserCanCreateAllChannelTypesInTeam,
     isCurrentUserChannelAdmin,
     isCurrentUserSystemAdmin,
     isCurrentUserTeamAdmin,
@@ -133,8 +133,9 @@ export default class Plugin {
 
         // "Request a Channel" sits with the other request items under More actions.
         // (Sidebar "+" and the Requests hub button are the other entry points.)
-        // Hidden when the permission scheme already lets the user create a
-        // channel on the current team (Team Admin, System Admin, or granted).
+        // Hidden only when the scheme already lets the user create BOTH public
+        // and private channels on this team (System Admin, or granted both); a
+        // user who can make just one type keeps the tile for the other.
         safe('channel-header menu: request channel', () => registry.registerChannelHeaderMenuAction(
             'Request a Channel',
             async () => {
@@ -146,7 +147,7 @@ export default class Plugin {
                 }
                 store.dispatch(openRequestModal());
             },
-            (state: GlobalState) => !currentUserCanCreateChannelInTeam(state, getCurrentTeamId(state)),
+            (state: GlobalState) => !currentUserCanCreateAllChannelTypesInTeam(state, getCurrentTeamId(state)),
         ));
 
         // Channel name dropdown menu item. Members who can't manage the channel
