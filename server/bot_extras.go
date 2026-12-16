@@ -252,7 +252,8 @@ func (p *Plugin) botWebhookApprovalLine(n int, w botWebhookSpec) string {
 // something to show — if all fields are empty it is a no-op.
 // The approval confirmation itself is handled by notifyRequesterInThreadCard.
 // If the reply contains a token it is scheduled for auto-deletion after 72 hours.
-func (p *Plugin) sendBotExtrasReply(req *botRequest, tokenValue string, tokenExpiresAt int64, created []createdBotWebhook, partialErrors []string) {
+// Returns an error when a non-empty reply could not be posted (empty or failed DM).
+func (p *Plugin) sendBotExtrasReply(req *botRequest, tokenValue string, tokenExpiresAt int64, created []createdBotWebhook, partialErrors []string) error {
 	var lines []string
 
 	if tokenValue != "" {
@@ -292,7 +293,11 @@ func (p *Plugin) sendBotExtrasReply(req *botRequest, tokenValue string, tokenExp
 	}
 
 	if len(lines) == 0 {
-		return
+		return nil
+	}
+
+	if strings.TrimSpace(req.DMChannelID) == "" {
+		return fmt.Errorf("no DM channel to deliver bot extras")
 	}
 
 	post, appErr := p.API.CreatePost(&model.Post{
@@ -303,7 +308,7 @@ func (p *Plugin) sendBotExtrasReply(req *botRequest, tokenValue string, tokenExp
 	})
 	if appErr != nil {
 		p.API.LogError("failed to send bot extras reply", "user_id", req.RequesterID, "error", appErr.Error())
-		return
+		return fmt.Errorf("send bot extras reply: %s", appErr.Error())
 	}
 
 	// Incoming webhook URLs are Mattermost-generated credentials and get the
@@ -311,6 +316,110 @@ func (p *Plugin) sendBotExtrasReply(req *botRequest, tokenValue string, tokenExp
 	if tokenValue != "" || hasSecretURL {
 		p.scheduleTokenPostDeletion(post.Id, req.ID)
 	}
+	return nil
+}
+
+// recordBotIndexWebhooks appends provisioned hook IDs onto the bot index so
+// later disable/remove/retire can delete them.
+func (p *Plugin) recordBotIndexWebhooks(botUserID string, created []createdBotWebhook) error {
+	if len(created) == 0 {
+		return nil
+	}
+	return p.mutateBotIndex(botUserID, func(e *botIndexEntry) error {
+		if e == nil {
+			return nil
+		}
+		for _, c := range created {
+			id := strings.TrimSpace(c.HookID)
+			if id == "" {
+				continue
+			}
+			dup := false
+			for _, existing := range e.Webhooks {
+				if existing.ID == id {
+					dup = true
+					break
+				}
+			}
+			if dup {
+				continue
+			}
+			e.Webhooks = append(e.Webhooks, botIndexedWebhook{
+				Type: c.Spec.Type, ID: id, ChannelID: c.Spec.ChannelID,
+			})
+			switch c.Spec.Type {
+			case webhookTypeIncoming:
+				e.HasIncomingWebhook = true
+			case webhookTypeOutgoing:
+				e.HasOutgoingWebhook = true
+			}
+		}
+		return nil
+	})
+}
+
+// deleteBotIndexedWebhooks deletes Mattermost hooks listed on the index.
+// When channelFilter is non-nil, only hooks whose ChannelID is in the set are
+// removed. Clears matching index rows and refreshes the Has* flags.
+func (p *Plugin) deleteBotIndexedWebhooks(botUserID, adminUserID string, channelFilter map[string]struct{}) []string {
+	index, err := p.loadBotIndex(botUserID)
+	if err != nil || index == nil || len(index.Webhooks) == 0 {
+		return nil
+	}
+	var kept []botIndexedWebhook
+	var partial []string
+	for _, w := range index.Webhooks {
+		if channelFilter != nil {
+			if _, ok := channelFilter[w.ChannelID]; !ok {
+				kept = append(kept, w)
+				continue
+			}
+		}
+		if delErr := p.deleteWebhook(w.Type, w.ID, adminUserID); delErr != nil {
+			partial = append(partial, fmt.Sprintf("could not delete %s webhook %s: %s", w.Type, w.ID, delErr.Error()))
+			kept = append(kept, w)
+			continue
+		}
+	}
+	_ = p.mutateBotIndex(botUserID, func(e *botIndexEntry) error {
+		if e == nil {
+			return nil
+		}
+		e.Webhooks = kept
+		e.HasIncomingWebhook = false
+		e.HasOutgoingWebhook = false
+		for _, w := range kept {
+			switch w.Type {
+			case webhookTypeIncoming:
+				e.HasIncomingWebhook = true
+			case webhookTypeOutgoing:
+				e.HasOutgoingWebhook = true
+			}
+		}
+		return nil
+	})
+	return partial
+}
+
+// ensureRequesterDM opens (or reuses) the plugin DM with the requester and
+// stores it on req when missing.
+func (p *Plugin) ensureRequesterDM(req *botRequest) {
+	if req == nil || strings.TrimSpace(req.DMChannelID) != "" || strings.TrimSpace(req.RequesterID) == "" {
+		return
+	}
+	dm, dmErr := p.API.GetDirectChannel(req.RequesterID, p.botUserID)
+	if dmErr != nil || dm == nil {
+		p.API.LogWarn("failed to open DM for bot extras delivery", "user_id", req.RequesterID, "error", errString(dmErr))
+		return
+	}
+	req.DMChannelID = dm.Id
+}
+
+func errString(appErr *model.AppError) string {
+	if appErr == nil {
+		return ""
+	}
+	return appErr.Error()
 }
 
 // scheduleTokenPostDeletion persists the post to a KV registry and fires a

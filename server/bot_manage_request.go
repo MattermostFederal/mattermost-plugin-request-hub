@@ -237,10 +237,10 @@ func (p *Plugin) submitBotManageRequest(requesterID string, in botManageInput) (
 	homeTeamID := strings.TrimSpace(in.HomeTeamID)
 	homeChannelID := strings.TrimSpace(in.HomeChannelID)
 	if disable {
-		// RH-created hooks stay live after disable until Transfer/Retire can
-		// delete them by Mattermost ID — refuse so we do not leave orphans.
-		if index.HasIncomingWebhook || index.HasOutgoingWebhook {
-			return "", errors.New("Disable bot: Transfer or Retire the bot's Request Hub webhooks first, then disable.")
+		// Legacy index rows may only have Has* flags (no hook IDs). Refuse
+		// those so we do not leave live RH webhooks after disable.
+		if (index.HasIncomingWebhook || index.HasOutgoingWebhook) && len(index.Webhooks) == 0 {
+			return "", errors.New("Disable bot: Transfer or Retire the bot's Request Hub webhooks first (hook IDs are not on this bot's index), then disable.")
 		}
 		in.Webhooks = nil
 		in.JoinTeamIDs = nil
@@ -316,11 +316,8 @@ func (p *Plugin) submitBotManageRequest(requesterID string, in botManageInput) (
 	if changingHome {
 		effectiveHome = homeChannelID
 	}
-	if len(removeChannels) > 0 && (index.HasIncomingWebhook || index.HasOutgoingWebhook) {
-		// Index only stores hook existence, not per-channel IDs — refuse any
-		// remove until Transfer/Retire clears RH webhooks so channel-locked
-		// incoming URLs cannot keep posting after membership is cut.
-		return "", errors.New("Remove membership: Transfer or Retire the bot's Request Hub webhooks first, then remove channels.")
+	if len(removeChannels) > 0 && (index.HasIncomingWebhook || index.HasOutgoingWebhook) && len(index.Webhooks) == 0 {
+		return "", errors.New("Remove membership: Transfer or Retire the bot's Request Hub webhooks first (hook IDs are not on this bot's index), then remove channels.")
 	}
 	for _, id := range removeChannels {
 		if id == effectiveHome {
@@ -702,6 +699,7 @@ func (p *Plugin) fulfillBotManageRequest(req *botManageRequest, actingUser, requ
 	}
 
 	if req.DisableBot && !req.DisableApplied {
+		partialErrors = append(partialErrors, p.deleteBotIndexedWebhooks(req.BotUserID, actingUser.Id, nil)...)
 		if disErr := p.disableBot(req.BotUserID, actingUser.Id); disErr != nil {
 			partialErrors = append(partialErrors, "disable bot failed: "+disErr.Error())
 		} else {
@@ -748,6 +746,13 @@ func (p *Plugin) fulfillBotManageRequest(req *botManageRequest, actingUser, requ
 		// Removals run only after joins/home succeed so a failed home change
 		// cannot leave the bot with no home while the old channel is gone.
 		if homeOK {
+			if len(req.RemoveChannelIDs) > 0 {
+				filter := map[string]struct{}{}
+				for _, id := range req.RemoveChannelIDs {
+					filter[id] = struct{}{}
+				}
+				partialErrors = append(partialErrors, p.deleteBotIndexedWebhooks(req.BotUserID, actingUser.Id, filter)...)
+			}
 			for _, channelID := range req.RemoveChannelIDs {
 				if remErr := p.API.DeleteChannelMember(channelID, req.BotUserID); remErr != nil {
 					membershipOK = false
@@ -762,6 +767,7 @@ func (p *Plugin) fulfillBotManageRequest(req *botManageRequest, actingUser, requ
 
 	var tokenValue string
 	var tokenExpiresAt int64
+	var issuedTokenID string
 	if req.IssueToken && !req.TokenIssued && !req.DisableBot {
 		tok, tokErr := p.createBotToken(req.BotUserID, fmt.Sprintf("Request Hub manage for @%s", req.BotUsername))
 		if tokErr != nil {
@@ -769,6 +775,7 @@ func (p *Plugin) fulfillBotManageRequest(req *botManageRequest, actingUser, requ
 		} else if tok != nil {
 			tokenValue = tok.Token
 			tokenExpiresAt = tok.ExpiresAt
+			issuedTokenID = tok.Id
 			p.trackBotTokenExpiry(tok, req.BotUsername, req.RequesterID, req.ID)
 			req.TokenIssued = true
 			_ = p.mutateBotIndex(req.BotUserID, func(e *botIndexEntry) error {
@@ -791,39 +798,37 @@ func (p *Plugin) fulfillBotManageRequest(req *botManageRequest, actingUser, requ
 		if authToken == "" {
 			partialErrors = append(partialErrors, "webhook extras were skipped because an admin session could not be created")
 		} else {
-			tmp := &botRequest{Username: req.BotUsername, Webhooks: wantedHooks, RequesterID: req.RequesterID, OwnerUserID: req.RequesterID}
-			createdHooks, stopErr = p.provisionBotWebhooks(authToken, req.BotUserID, tmp, func(exerciseWebhook) bool { return true })
-			if stopErr != nil {
-				orig := req.WebhooksOriginally
-				if orig == 0 {
-					orig = len(wantedHooks)
+			// Refuse to create hooks into channels the bot is not in (e.g. after
+			// a remove on this ticket or a concurrent leave).
+			var membershipBlocked []botWebhookSpec
+			var eligible []botWebhookSpec
+			for _, w := range wantedHooks {
+				if _, memErr := p.API.GetChannelMember(w.ChannelID, req.BotUserID); memErr != nil {
+					membershipBlocked = append(membershipBlocked, w)
+					continue
 				}
-				doneBefore := orig - len(wantedHooks)
-				k := doneBefore + len(createdHooks)
-				partialErrors = append(partialErrors, fmt.Sprintf("created %d of %d webhooks; stopped: %s", k, orig, stopErr.Error()))
+				eligible = append(eligible, w)
 			}
-			hasIn, hasOut := false, false
-			for _, c := range createdHooks {
-				switch c.Spec.Type {
-				case webhookTypeIncoming:
-					hasIn = true
-				case webhookTypeOutgoing:
-					hasOut = true
+			for _, w := range membershipBlocked {
+				partialErrors = append(partialErrors, fmt.Sprintf("skipped webhook %s: bot is not a member of that channel", webhookSpecLabel(w)))
+			}
+			wantedHooks = eligible
+			req.Webhooks = eligible
+			if len(eligible) > 0 {
+				tmp := &botRequest{Username: req.BotUsername, Webhooks: eligible, RequesterID: req.RequesterID, OwnerUserID: req.RequesterID}
+				createdHooks, stopErr = p.provisionBotWebhooks(authToken, req.BotUserID, tmp, func(exerciseWebhook) bool { return true })
+				if stopErr != nil {
+					orig := req.WebhooksOriginally
+					if orig == 0 {
+						orig = len(eligible) + len(membershipBlocked)
+					}
+					doneBefore := orig - len(eligible)
+					k := doneBefore + len(createdHooks)
+					partialErrors = append(partialErrors, fmt.Sprintf("created %d of %d webhooks; stopped: %s", k, orig, stopErr.Error()))
 				}
-			}
-			if hasIn || hasOut {
-				_ = p.mutateBotIndex(req.BotUserID, func(e *botIndexEntry) error {
-					if e == nil {
-						return nil
-					}
-					if hasIn {
-						e.HasIncomingWebhook = true
-					}
-					if hasOut {
-						e.HasOutgoingWebhook = true
-					}
-					return nil
-				})
+				if recErr := p.recordBotIndexWebhooks(req.BotUserID, createdHooks); recErr != nil {
+					partialErrors = append(partialErrors, "bot index webhook IDs could not be saved: "+recErr.Error())
+				}
 			}
 		}
 	}
@@ -848,7 +853,7 @@ func (p *Plugin) fulfillBotManageRequest(req *botManageRequest, actingUser, requ
 					done, orig, escapeMarkdown(failLabel), escapeMarkdown(stopErr.Error()), retryText(clicked))
 			}
 			p.approveFailed(cards, fmt.Sprintf("@%s gave final approval for bot update @%s; created %d of %d webhooks", actingUser.Username, req.BotUsername, done, orig), stopErr)
-			p.sendBotManageExtrasReply(req, tokenValue, tokenExpiresAt, createdHooks, partialErrors)
+			tokenValue, issuedTokenID, req.TokenIssued = p.deliverManageExtrasOrRevoke(req, tokenValue, tokenExpiresAt, issuedTokenID, createdHooks, &partialErrors)
 			result := p.repaintCards(cards, key, notice(clickedPostID != ""),
 				p.botManageRetryHeader(req.Exercise),
 				p.botManageApprovalAttachmentWithNotice(&parked, requester, notice(true)))
@@ -856,6 +861,9 @@ func (p *Plugin) fulfillBotManageRequest(req *botManageRequest, actingUser, requ
 			return result
 		}
 	}
+
+	tokenValue, issuedTokenID, req.TokenIssued = p.deliverManageExtrasOrRevoke(req, tokenValue, tokenExpiresAt, issuedTokenID, createdHooks, &partialErrors)
+	_ = issuedTokenID
 
 	p.releasePending(pendingKindBotManage, req.RequesterID, req.ID)
 
@@ -884,16 +892,50 @@ func (p *Plugin) fulfillBotManageRequest(req *botManageRequest, actingUser, requ
 		CardText:   cardText,
 		StatusLine: outcome,
 	})
-	p.sendBotManageExtrasReply(req, tokenValue, tokenExpiresAt, createdHooks, partialErrors)
 	return result
 }
 
-func (p *Plugin) sendBotManageExtrasReply(req *botManageRequest, tokenValue string, tokenExpiresAt int64, created []createdBotWebhook, partialErrors []string) {
+// deliverManageExtrasOrRevoke opens the requester DM if needed and posts the
+// token/webhook extras. When a newly issued token cannot be delivered, revoke
+// only that token (leave prior tokens alone) and clear TokenIssued.
+func (p *Plugin) deliverManageExtrasOrRevoke(
+	req *botManageRequest,
+	tokenValue string,
+	tokenExpiresAt int64,
+	issuedTokenID string,
+	created []createdBotWebhook,
+	partialErrors *[]string,
+) (deliveredToken string, keptTokenID string, tokenIssued bool) {
+	tokenIssued = req.TokenIssued
+	deliveredToken = tokenValue
+	keptTokenID = issuedTokenID
+	if err := p.sendBotManageExtrasReply(req, tokenValue, tokenExpiresAt, created, *partialErrors); err != nil {
+		*partialErrors = append(*partialErrors, "could not DM bot update details: "+err.Error())
+		if tokenValue != "" && issuedTokenID != "" {
+			if revErr := p.API.RevokeUserAccessToken(issuedTokenID); revErr != nil {
+				*partialErrors = append(*partialErrors, "undelivered token could not be revoked: "+revErr.Error())
+			} else {
+				*partialErrors = append(*partialErrors, "undelivered access token was revoked; ask the requester to open a new update ticket for a token")
+				deliveredToken = ""
+				keptTokenID = ""
+				tokenIssued = false
+				req.TokenIssued = false
+			}
+		}
+	}
+	return deliveredToken, keptTokenID, tokenIssued
+}
+
+func (p *Plugin) sendBotManageExtrasReply(req *botManageRequest, tokenValue string, tokenExpiresAt int64, created []createdBotWebhook, partialErrors []string) error {
 	tmp := &botRequest{
 		ID: req.ID, RequesterID: req.RequesterID, Username: req.BotUsername,
 		OwnerUserID: req.RequesterID, DMChannelID: req.DMChannelID, DMRootPostID: req.DMRootPostID,
 	}
-	p.sendBotExtrasReply(tmp, tokenValue, tokenExpiresAt, created, partialErrors)
+	p.ensureRequesterDM(tmp)
+	if tmp.DMChannelID != "" {
+		req.DMChannelID = tmp.DMChannelID
+	}
+	return p.sendBotExtrasReply(tmp, tokenValue, tokenExpiresAt, created, partialErrors)
 }
 
 // --- HTTP handlers ---
