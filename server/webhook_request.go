@@ -287,7 +287,9 @@ func (p *Plugin) createWebhookForRequest(req *webhookRequest, adminUserID string
 			if iconURL := p.publishedWebhookIconURL(req.ID); iconURL != "" {
 				hook.IconURL = iconURL
 				if _, _, updErr := client.UpdateIncomingWebhook(ctx, hook); updErr != nil {
-					p.API.LogWarn("failed to set webhook icon URL", "hook_id", hook.Id, "error", updErr.Error())
+					// An incoming hook's ID is its secret URL; keep it out of
+					// logs, including the Client4 transport error that embeds it.
+					p.API.LogWarn("failed to set incoming webhook icon URL", "request_id", req.ID, "channel_id", req.ChannelID, "error", redactHookID(updErr.Error(), hook.Id))
 				}
 			}
 		}
@@ -324,9 +326,18 @@ func (p *Plugin) createWebhookForRequest(req *webhookRequest, adminUserID string
 	}
 }
 
-// deleteWebhook removes a hook created by createWebhookForRequest. Used when
-// the requester DM fails after creation so we don't leave an unowned secret.
-// adminUserID is the approver whose session is used for the REST delete.
+// redactHookID removes a secret incoming-hook ID from a message. Client4
+// transport errors embed the ID in the request URL (/hooks/incoming/<id>),
+// and an incoming hook's ID is its secret, so scrub it before the text
+// reaches logs, cards, or DMs.
+func redactHookID(msg, hookID string) string {
+	hookID = strings.TrimSpace(hookID)
+	if hookID == "" {
+		return msg
+	}
+	return strings.ReplaceAll(msg, hookID, "[redacted]")
+}
+
 // hookIDFromPublicURL extracts the hook id from a SiteURL/hooks/<id> string.
 func hookIDFromPublicURL(publicURL string) string {
 	const marker = "/hooks/"
@@ -341,6 +352,9 @@ func hookIDFromPublicURL(publicURL string) string {
 	return id
 }
 
+// deleteWebhook removes a hook created by createWebhookForRequest. Used when
+// the requester DM fails after creation so we don't leave an unowned secret.
+// adminUserID is the approver whose session is used for the REST delete.
 func (p *Plugin) deleteWebhook(webhookType, hookID, adminUserID string) error {
 	if strings.TrimSpace(hookID) == "" {
 		return nil
