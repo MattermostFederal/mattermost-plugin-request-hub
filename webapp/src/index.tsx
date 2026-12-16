@@ -31,6 +31,9 @@ import reducer, {
     getCurrentTeamId,
     getChannelType,
     getCurrentChannelId,
+    currentUserCanCreateAllChannelTypesInTeam,
+    isCurrentUserChannelAdmin,
+    isCurrentUserSystemAdmin,
     isCurrentUserTeamAdmin,
     openAdminRequestModal,
     openBotRequestModal,
@@ -130,6 +133,9 @@ export default class Plugin {
 
         // "Request a Channel" sits with the other request items under More actions.
         // (Sidebar "+" and the Requests hub button are the other entry points.)
+        // Hidden only when the scheme already lets the user create BOTH public
+        // and private channels on this team (System Admin, or granted both); a
+        // user who can make just one type keeps the tile for the other.
         safe('channel-header menu: request channel', () => registry.registerChannelHeaderMenuAction(
             'Request a Channel',
             async () => {
@@ -141,24 +147,31 @@ export default class Plugin {
                 }
                 store.dispatch(openRequestModal());
             },
+            (state: GlobalState) => !currentUserCanCreateAllChannelTypesInTeam(state, getCurrentTeamId(state)),
         ));
 
         // Channel name dropdown menu item. Members who can't manage the channel
         // themselves can request that someone be made a Channel Admin; the
         // request goes to an admin for approval. Shown only in public/private
         // channels — DMs and group messages have no Channel Admin role, so the
-        // item is hidden there via shouldRender.
+        // item is hidden there via shouldRender. Hidden for existing Channel
+        // Admins and System Admins — they can manage members themselves.
         safe('channel-header menu: request channel admin', () => registry.registerChannelHeaderMenuAction(
             'Request Channel Admin',
             (channelId: string) => {
                 store.dispatch(openAdminRequestModal(channelId));
             },
             (state: GlobalState) => {
-                const type = getChannelType(state, getCurrentChannelId(state));
+                const channelId = getCurrentChannelId(state);
+                if (isCurrentUserChannelAdmin(state, channelId)) {
+                    return false;
+                }
+                const type = getChannelType(state, channelId);
                 return type === 'O' || type === 'P';
             },
         ));
 
+        // Hidden for System Admins — they create teams directly.
         safe('channel-header menu: request team', () => registry.registerChannelHeaderMenuAction(
             'Request a Team',
             async () => {
@@ -170,6 +183,7 @@ export default class Plugin {
                 }
                 store.dispatch(openTeamCreationModal());
             },
+            (state: GlobalState) => !isCurrentUserSystemAdmin(state),
         ));
 
         // Hidden for existing Team Admins — they don't need to request a role they already hold.
@@ -190,6 +204,8 @@ export default class Plugin {
             },
         ));
 
+        // Hidden for Team Admins on the current team (and System Admins) —
+        // they can add members without filing a request.
         safe('channel-header menu: request team members', () => registry.registerChannelHeaderMenuAction(
             'Request Team Members',
             async () => {
@@ -200,6 +216,10 @@ export default class Plugin {
                     return;
                 }
                 store.dispatch(openTeamMemberRequestModal());
+            },
+            (state: GlobalState) => {
+                const teamId = getCurrentTeamId(state);
+                return !isCurrentUserTeamAdmin(state, teamId);
             },
         ));
 

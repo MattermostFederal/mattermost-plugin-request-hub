@@ -11,6 +11,9 @@ import {
     getChannelType,
     getCurrentChannelId,
     getCurrentTeamId,
+    currentUserCanCreateAllChannelTypesInTeam,
+    isCurrentUserChannelAdmin,
+    isCurrentUserSystemAdmin,
     isCurrentUserTeamAdmin,
     isHubModalOpen,
     openAdminRequestModal,
@@ -129,6 +132,9 @@ export const RequestHubModal = () => {
     const channelType = useSelector((state: GlobalState) => getChannelType(state, channelId));
     const inTeamChannel = channelType === 'O' || channelType === 'P';
     const alreadyTeamAdmin = useSelector((state: GlobalState) => isCurrentUserTeamAdmin(state, teamId));
+    const alreadyChannelAdmin = useSelector((state: GlobalState) => isCurrentUserChannelAdmin(state, channelId));
+    const isSystemAdmin = useSelector((state: GlobalState) => isCurrentUserSystemAdmin(state));
+    const canCreateChannel = useSelector((state: GlobalState) => currentUserCanCreateAllChannelTypesInTeam(state, teamId));
     const [enabled, setEnabled] = useState<EnabledRequestTypes>(defaultEnabled);
 
     // Hidden until the server says otherwise: System Admins get the audit
@@ -178,6 +184,12 @@ export const RequestHubModal = () => {
             description: 'Ask for a new public or private channel to be created.',
             action: openRequestModal,
             enabled: enabled.channel,
+
+            // Hide only when the user can already create BOTH public and
+            // private channels here (System Admins, or a scheme that grants
+            // both). A user who can make just one type still needs the request
+            // flow for the other, so the tile stays for them.
+            hidden: canCreateChannel,
         },
         {
             icon: '⭐',
@@ -186,6 +198,9 @@ export const RequestHubModal = () => {
             action: () => openAdminRequestModal(channelId),
             enabled: enabled.channelAdmin,
             requiresTeamChannel: true,
+
+            // Channel Admins (and System Admins) can manage members themselves.
+            hidden: alreadyChannelAdmin,
         },
         {
             icon: '🏢',
@@ -193,6 +208,7 @@ export const RequestHubModal = () => {
             description: 'Ask for a new team to be created.',
             action: openTeamCreationModal,
             enabled: enabled.team,
+            hidden: isSystemAdmin,
         },
         {
             icon: '🔑',
@@ -208,6 +224,10 @@ export const RequestHubModal = () => {
             description: 'Ask to add existing users or bots to your current team.',
             action: openTeamMemberRequestModal,
             enabled: enabled.teamMember,
+
+            // Team Admins (and System Admins) can add members themselves on
+            // teams they administer — only hide for the current team.
+            hidden: alreadyTeamAdmin,
         },
         {
             icon: '✉️',

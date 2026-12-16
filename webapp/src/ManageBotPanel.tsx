@@ -46,7 +46,13 @@ function addChannelPlaceholder(hasTeams: boolean, loading: boolean): string {
     return 'Add a channel…';
 }
 
-type Props = {onClose: () => void};
+type Props = {
+    onClose: () => void;
+
+    // Fired once the update request is accepted so the parent can drop the
+    // create/manage mode radios and leave only Close.
+    onSubmitted?: () => void;
+};
 
 // ManageBotPanel is the "Update a bot I own" body of the bot request modal. The
 // picker lists only bots the caller owns (server-enforced, owner-only). Each
@@ -55,7 +61,7 @@ type Props = {onClose: () => void};
 // two-step approval as a new bot. Hooks can only target channels the bot is (or
 // will be) a member of, so the eligible set is its live membership plus any
 // channels added on this ticket, minus any removed.
-export const ManageBotPanel: React.FC<Props> = ({onClose}) => {
+export const ManageBotPanel: React.FC<Props> = ({onClose, onSubmitted}) => {
     const [ownedBots, setOwnedBots] = useState<OwnedBot[]>([]);
     const [ownedLoading, setOwnedLoading] = useState(true);
     const [ownedError, setOwnedError] = useState('');
@@ -248,6 +254,7 @@ export const ManageBotPanel: React.FC<Props> = ({onClose}) => {
                 return;
             }
             setSuccess(result.message || 'Your bot update request has been submitted for approval.');
+            onSubmitted?.();
         } catch {
             if (mountedRef.current) {
                 setError('Could not reach the server. Please check your connection and try again.');
