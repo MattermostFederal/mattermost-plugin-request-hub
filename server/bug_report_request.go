@@ -5,7 +5,9 @@ import (
 	"fmt"
 	"net/http"
 	"slices"
+	"strconv"
 	"strings"
+	"time"
 
 	"github.com/mattermost/mattermost/server/public/model"
 	"github.com/pkg/errors"
@@ -23,9 +25,41 @@ const (
 
 	// bugReportMigratingPrefix marks ApprovalPostID while a sweeper owns the
 	// move into Mattermost: Bug Reports. Empty→empty CAS would otherwise let
-	// two sweepers both post replacement cards.
+	// two sweepers both post replacement cards. The claim is stamped with the
+	// time it was taken (see newBugReportMigrateClaim) so a crash or restart
+	// between claim and commit cannot leave a record migrating forever.
 	bugReportMigratingPrefix = "__migrating__:"
+
+	// bugReportMigratingTTL is how long a migrating claim is honored before a
+	// later sweep treats the claiming sweeper as dead and reclaims it. The
+	// move itself is a handful of API calls, so a claim this old means the
+	// process that took it never finished.
+	bugReportMigratingTTL = 10 * time.Minute
 )
+
+// newBugReportMigrateClaim builds a migrating-claim token stamped with now
+// (Unix millis) and a nonce, so a later sweep can tell a live claim from one
+// a crashed sweeper left behind.
+func newBugReportMigrateClaim(now int64) string {
+	return fmt.Sprintf("%s%d:%s", bugReportMigratingPrefix, now, model.NewId())
+}
+
+// bugReportMigrateClaimStale reports whether a migrating-claim token is old
+// enough (or legacy / malformed) that the sweeper that set it is presumed
+// dead, so another sweep may reclaim the record. Legacy claims written before
+// the timestamp existed are always stale so they can never stick.
+func bugReportMigrateClaimStale(token string, now int64) bool {
+	rest, ok := strings.CutPrefix(token, bugReportMigratingPrefix)
+	if !ok {
+		return false
+	}
+	tsStr, _, hasSep := strings.Cut(rest, ":")
+	ts, err := strconv.ParseInt(tsStr, 10, 64)
+	if !hasSep || err != nil {
+		return true
+	}
+	return now-ts >= bugReportMigratingTTL.Milliseconds()
+}
 
 // bugReportRequest is a user's report about Request Hub itself. It posts into
 // Mattermost: Bug Reports for System Admins to Acknowledge (not approve/deny).
@@ -279,6 +313,42 @@ func (p *Plugin) openBugReportsOutsideBugChannel(keys []string, bugChannelID str
 	return false
 }
 
+// auditChannelHasOpenBugCards reports whether an open bug report card is
+// currently posted in the audit channel. That is the only state that is
+// unsafe to seed Team Admins into: a report DM'd to System Admins, or one
+// mid-migration (its channel is cleared under the migrating claim), is not in
+// the audit channel and must not hold seeding back. Read failures fail closed
+// so an unreadable record never silently exposes a card.
+func (p *Plugin) auditChannelHasOpenBugCards(auditChannelID string) bool {
+	if auditChannelID == "" {
+		return false
+	}
+	keys, err := p.listRequestKeys()
+	if err != nil {
+		p.API.LogWarn("bug report audit check: could not list open requests", "error", err.Error())
+		return true
+	}
+	for _, key := range keys {
+		if !strings.HasPrefix(key, kvBugReportRequestPrefix) {
+			continue
+		}
+		raw, appErr := p.API.KVGet(key)
+		if appErr != nil || raw == nil {
+			continue
+		}
+		var req bugReportRequest
+		if err := json.Unmarshal(raw, &req); err != nil {
+			p.API.LogWarn("bug report audit check: could not read record", "key", key, "error", err.Error())
+			return true
+		}
+		if req.ApprovalChannelID == auditChannelID && req.ApprovalPostID != "" &&
+			!strings.HasPrefix(req.ApprovalPostID, bugReportMigratingPrefix) {
+			return true
+		}
+	}
+	return false
+}
+
 // migrateBugReportCard re-posts one open bug report into Mattermost: Bug
 // Reports when it is not already there. CAS-claims with a unique migrating
 // token so concurrent sweepers cannot both post; deletes old cards, posts a
@@ -301,8 +371,9 @@ func (p *Plugin) migrateBugReportCard(key string, bugChannel *model.Channel) {
 		!strings.HasPrefix(req.ApprovalPostID, bugReportMigratingPrefix) {
 		return
 	}
-	if strings.HasPrefix(req.ApprovalPostID, bugReportMigratingPrefix) {
-		// Another sweeper owns the move; leave it alone.
+	migrating := strings.HasPrefix(req.ApprovalPostID, bugReportMigratingPrefix)
+	if migrating && !bugReportMigrateClaimStale(req.ApprovalPostID, model.GetMillis()) {
+		// Another sweeper owns the move and is still within the TTL; leave it.
 		return
 	}
 
@@ -311,11 +382,13 @@ func (p *Plugin) migrateBugReportCard(key string, bugChannel *model.Channel) {
 		p.API.LogWarn("bug report migration: could not load cards", "request_id", req.ID, "error", cardErr.Error())
 		return
 	}
-	if req.ApprovalPostID != "" && !slices.Contains(cards, req.ApprovalPostID) {
+	// A migrating token in ApprovalPostID is a claim, not a real post; only a
+	// genuine card ID should join the delete set.
+	if req.ApprovalPostID != "" && !migrating && !slices.Contains(cards, req.ApprovalPostID) {
 		cards = append(cards, req.ApprovalPostID)
 	}
 
-	claimToken := bugReportMigratingPrefix + model.NewId()
+	claimToken := newBugReportMigrateClaim(model.GetMillis())
 	claimedReq := req
 	claimedReq.ApprovalPostID = claimToken
 	claimedReq.ApprovalChannelID = ""
