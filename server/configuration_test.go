@@ -216,9 +216,20 @@ func TestOnConfigurationChange_PreservesLegacyDefaultsOnUpgrade(t *testing.T) {
 	api.On("KVGet", kvBotComplianceEnabledPreserveV1).Return([]byte("1"), nil)
 	api.On("KVGet", kvNewInstallDefaultsV1).Return(nil, nil).Once()
 	api.On("GetPluginConfig").Return(map[string]any{
-		"approvalteam":         "appteam",
-		"channelnameprefixes":  "ops-|Ops|32",
-		"allowchannelrequests": true,
+		"approvalteam":                 "appteam",
+		"channelnameprefixes":          "ops-|Ops|32",
+		"allowchannelrequests":         true,
+		"allowchanneladminrequests":    true,
+		"allowteamrequests":            true,
+		"allowteamadminrequests":       true,
+		"allowteammemberrequests":      true,
+		"allowbottokenrequests":        true,
+		"allowwebhookrequests":         true,
+		"allowbugreportrequests":       true,
+		"allowbottransferrequests":     true,
+		"allowwebhooktransferrequests": true,
+		"securityapprovergroup":        defaultSecurityApproverGroup,
+		"securityapproverattribute":    defaultSecurityApproverAttribute,
 		// the four re-pinned keys intentionally absent
 	}).Maybe()
 	api.On("KVSet", kvNewInstallDefaultsV1, []byte("1")).Return(nil).Once()
@@ -295,16 +306,32 @@ func TestApplyMissingSectionSchemaDefaults(t *testing.T) {
 	require.True(t, applyMissingSectionSchemaDefaults(pinned, map[string]any{"allowchannelrequests": false}))
 	require.False(t, pinned.AllowChannelRequests)
 
+	// Seeded ApprovalTeam (e2e / first console setup) still fills missing Allow*
+	// toggles, but leaves the preserveLegacySettingDefaults keys alone.
+	seeded := &configuration{}
+	require.True(t, applyMissingSectionSchemaDefaults(seeded, map[string]any{
+		"approvalteam":         "test",
+		"channelnameprefixes":  "proj-|Projects|32",
+		"botcomplianceenabled": false,
+	}))
+	require.True(t, seeded.AllowChannelRequests)
+	require.True(t, seeded.AllowTeamAdminRequests)
+	require.True(t, seeded.AllowBotTokenRequests)
+	require.Equal(t, defaultSecurityApproverGroup, seeded.SecurityApproverGroup)
+	require.False(t, seeded.AllowCustomApproverGroups)
+	require.Empty(t, seeded.TwoStepApproverMode)
+	require.Empty(t, seeded.MaxPendingRequestsPerUser)
+	require.Empty(t, seeded.AuditChannelDetail)
+
 	// All schema keys already persisted: no change.
 	allPersisted := map[string]any{
-		"allowchannelrequests":      true,
-		"allowchanneladminrequests": true, "allowteamrequests": true,
-		"allowteamadminrequests": true, "allowteammemberrequests": true,
-		"allowbottokenrequests": true, "allowwebhookrequests": true,
-		"allowbugreportrequests": true, "allowbottransferrequests": true,
-		"allowwebhooktransferrequests": true, "allowcustomapprovergroups": true,
-		"twostepapprovermode": "usergroup", "securityapprovergroup": "security-approvers",
-		"securityapproverattribute": "security_approver",
+		"allowchannelrequests": true, "allowchanneladminrequests": true,
+		"allowteamrequests": true, "allowteamadminrequests": true,
+		"allowteammemberrequests": true, "allowbottokenrequests": true,
+		"allowwebhookrequests": true, "allowbugreportrequests": true,
+		"allowbottransferrequests": true, "allowwebhooktransferrequests": true,
+		"allowcustomapprovergroups": true, "twostepapprovermode": "usergroup",
+		"securityapprovergroup": "security-approvers", "securityapproverattribute": "security_approver",
 		"maxpendingrequestsperuser": "10", "auditchanneldetail": "all",
 	}
 	require.False(t, applyMissingSectionSchemaDefaults(&configuration{}, allPersisted))
@@ -343,6 +370,44 @@ func TestOnConfigurationChange_AppliesSectionDefaultsOnFreshInstall(t *testing.T
 	require.True(t, p.getConfiguration().AllowChannelAdminRequests)
 	require.True(t, p.getConfiguration().AllowBotTokenRequests)
 	require.Equal(t, twoStepModeUserGroup, p.getConfiguration().TwoStepApproverMode)
+}
+
+func TestOnConfigurationChange_AppliesAllowDefaultsWhenApprovalTeamSeeded(t *testing.T) {
+	api := &plugintest.API{}
+	p := &Plugin{}
+	p.SetAPI(api)
+	defer api.AssertExpectations(t)
+
+	// e2e seeds approvalteam + prefixes before enable; that trips
+	// looksLikePriorPluginInstall but Allow* keys are still missing on 11.3.
+	api.On("LoadPluginConfiguration", mock.Anything).Run(func(args mock.Arguments) {
+		cfg := args.Get(0).(*configuration)
+		cfg.ApprovalTeam = "test"
+		cfg.ChannelNamePrefixes = "proj-|Projects|32"
+		cfg.AllowChannelRequests = false
+		cfg.AllowTeamAdminRequests = false
+		cfg.AllowBotTokenRequests = false
+	}).Return(nil)
+	api.On("KVGet", kvPrefixMaxLenV48).Return([]byte("1"), nil)
+	api.On("KVGet", kvBotComplianceStatementMigrated).Return([]byte("1"), nil)
+	api.On("KVGet", kvBotComplianceEnabledPreserveV1).Return([]byte("1"), nil)
+	api.On("KVGet", kvNewInstallDefaultsV1).Return([]byte("1"), nil)
+	api.On("GetPluginConfig").Return(map[string]any{
+		"approvalteam":        "test",
+		"channelnameprefixes": "proj-|Projects|32",
+	}).Maybe()
+	api.On("SavePluginConfig", mock.MatchedBy(func(m map[string]any) bool {
+		channel, _ := m["allowchannelrequests"].(bool)
+		teamAdmin, _ := m["allowteamadminrequests"].(bool)
+		bot, _ := m["allowbottokenrequests"].(bool)
+		return channel && teamAdmin && bot
+	})).Return(nil).Once()
+	stubLogLevels(api)
+
+	require.NoError(t, p.OnConfigurationChange())
+	require.True(t, p.getConfiguration().AllowChannelRequests)
+	require.True(t, p.getConfiguration().AllowTeamAdminRequests)
+	require.True(t, p.getConfiguration().AllowBotTokenRequests)
 }
 
 func TestPreserveLegacySettingDefaults(t *testing.T) {

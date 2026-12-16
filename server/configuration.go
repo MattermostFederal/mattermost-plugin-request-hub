@@ -535,20 +535,19 @@ func (p *Plugin) OnConfigurationChange() error {
 	// Mattermost servers that predate MM-68276 only apply schema defaults from
 	// top-level settings_schema.settings, not settings_schema.sections. With
 	// the console redesign every setting lives under sections, so bools that
-	// default true load as false on those servers (notably 11.3). Pin the
-	// missing defaults into the store on fresh installs so runtime and e2e
-	// withPluginConfig snapshots see the schema values.
-	if !looksLikePriorPluginInstall(storedPluginConfig) {
-		if applyMissingSectionSchemaDefaults(configuration, storedPluginConfig) {
-			if cfgMap, mapErr := configurationToMap(configuration); mapErr != nil {
-				p.API.LogWarn("channel-requests: failed to serialize config for section schema defaults",
-					"error", mapErr.Error())
-			} else if appErr := p.API.SavePluginConfig(cfgMap); appErr != nil {
-				p.API.LogWarn("channel-requests: failed to persist section schema defaults",
-					"error", appErr.Error())
-			} else {
-				p.API.LogInfo("channel-requests: applied settings_schema.sections defaults missing from server config")
-			}
+	// default true load as false on those servers (notably 11.3). Pin missing
+	// defaults into the store whenever those keys were never written — including
+	// when ApprovalTeam/prefixes are already seeded (e2e and first-time console
+	// setup), which looksLikePriorPluginInstall treats as an upgrade.
+	if applyMissingSectionSchemaDefaults(configuration, storedPluginConfig) {
+		if cfgMap, mapErr := configurationToMap(configuration); mapErr != nil {
+			p.API.LogWarn("channel-requests: failed to serialize config for section schema defaults",
+				"error", mapErr.Error())
+		} else if appErr := p.API.SavePluginConfig(cfgMap); appErr != nil {
+			p.API.LogWarn("channel-requests: failed to persist section schema defaults",
+				"error", appErr.Error())
+		} else {
+			p.API.LogInfo("channel-requests: applied settings_schema.sections defaults missing from server config")
 		}
 	}
 
@@ -835,6 +834,12 @@ func isEmptyPluginSetting(v any) bool {
 // settings_schema.settings (fixed in MM-68276). Mutates c; returns whether
 // anything changed. Callers should persist when true so later loads and
 // withPluginConfig snapshots see the values.
+//
+// Request-type Allow* toggles are always filled when missing — even if
+// ApprovalTeam/prefixes make looksLikePriorPluginInstall true (e2e seeds
+// those before enable). Settings that overlap preserveLegacySettingDefaults
+// only get the new schema defaults on blank first enables so upgrades keep
+// pre-0.8 values.
 func applyMissingSectionSchemaDefaults(c *configuration, stored map[string]any) bool {
 	changed := false
 	setBool := func(key string, dest *bool, def bool) {
@@ -870,10 +875,10 @@ func applyMissingSectionSchemaDefaults(c *configuration, stored map[string]any) 
 	}
 
 	// PerTeamApprovalChannels is intentionally omitted: pinning it true on
-	// every fresh OnConfigurationChange would kick ensureAllTeamApprovalChannels
-	// in unit tests and change install behavior beyond the MM-68276 gap that
-	// left request-type Allow* toggles false. Admins still get the schema
-	// default in System Console on servers that apply section defaults.
+	// every OnConfigurationChange would kick ensureAllTeamApprovalChannels in
+	// unit tests and change install behavior beyond the MM-68276 gap that left
+	// request-type Allow* toggles false. Admins still get the schema default
+	// in System Console on servers that apply section defaults.
 	setBool("AllowChannelRequests", &c.AllowChannelRequests, true)
 	setBool("AllowChannelAdminRequests", &c.AllowChannelAdminRequests, true)
 	setBool("AllowTeamRequests", &c.AllowTeamRequests, true)
@@ -884,13 +889,19 @@ func applyMissingSectionSchemaDefaults(c *configuration, stored map[string]any) 
 	setBool("AllowBugReportRequests", &c.AllowBugReportRequests, true)
 	setBool("AllowBotTransferRequests", &c.AllowBotTransferRequests, true)
 	setBool("AllowWebhookTransferRequests", &c.AllowWebhookTransferRequests, true)
-	setBool("AllowCustomApproverGroups", &c.AllowCustomApproverGroups, true)
 
-	setString("TwoStepApproverMode", &c.TwoStepApproverMode, twoStepModeUserGroup)
 	setString("SecurityApproverGroup", &c.SecurityApproverGroup, defaultSecurityApproverGroup)
 	setString("SecurityApproverAttribute", &c.SecurityApproverAttribute, defaultSecurityApproverAttribute)
-	setString("MaxPendingRequestsPerUser", &c.MaxPendingRequestsPerUser, "10")
-	setString("AuditChannelDetail", &c.AuditChannelDetail, "all")
+
+	// Fresh installs only: upgrades rely on preserveLegacySettingDefaults for
+	// these four so a missing key keeps the pre-0.8 value instead of the new
+	// schema default.
+	if !looksLikePriorPluginInstall(stored) {
+		setBool("AllowCustomApproverGroups", &c.AllowCustomApproverGroups, true)
+		setString("TwoStepApproverMode", &c.TwoStepApproverMode, twoStepModeUserGroup)
+		setString("MaxPendingRequestsPerUser", &c.MaxPendingRequestsPerUser, "10")
+		setString("AuditChannelDetail", &c.AuditChannelDetail, "all")
+	}
 
 	return changed
 }

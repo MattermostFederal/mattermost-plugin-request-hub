@@ -309,10 +309,22 @@ func TestOnConfigurationChange_SuffixMigrationSaveFailureRetriesLater(t *testing
 	api.On("LoadPluginConfiguration", mock.Anything).Run(func(args mock.Arguments) {
 		args.Get(0).(*configuration).ChannelNamePrefixes = "ops-|Ops|24"
 	}).Return(nil)
-	// Prior-install store so section-default pinning does not also SavePluginConfig.
+	// Persist section-default keys so applyMissingSectionSchemaDefaults does
+	// not also SavePluginConfig alongside the failing prefix migration.
 	api.On("GetPluginConfig").Return(map[string]any{
-		"channelnameprefixes":  "ops-|Ops|24",
-		"allowchannelrequests": true,
+		"channelnameprefixes":          "ops-|Ops|24",
+		"allowchannelrequests":         true,
+		"allowchanneladminrequests":    true,
+		"allowteamrequests":            true,
+		"allowteamadminrequests":       true,
+		"allowteammemberrequests":      true,
+		"allowbottokenrequests":        true,
+		"allowwebhookrequests":         true,
+		"allowbugreportrequests":       true,
+		"allowbottransferrequests":     true,
+		"allowwebhooktransferrequests": true,
+		"securityapprovergroup":        defaultSecurityApproverGroup,
+		"securityapproverattribute":    defaultSecurityApproverAttribute,
 	}).Maybe()
 	api.On("KVGet", kvPrefixMaxLenV48).Return(nil, nil)
 	api.On("KVSet", kvPrefixMaxLenV48, []byte("1")).Return(nil)
@@ -334,12 +346,23 @@ func TestOnConfigurationChange_NoLegacySuffixMaxJustMarksDone(t *testing.T) {
 	api.On("LoadPluginConfiguration", mock.Anything).Run(func(args mock.Arguments) {
 		args.Get(0).(*configuration).ChannelNamePrefixes = "ops-|Ops|32"
 	}).Return(nil)
-	// Prior-install markers so section-default pinning (fresh installs only)
-	// does not SavePluginConfig for the MM-68276 workaround. Registered
-	// before stubLogLevels so this GetPluginConfig wins over the empty one.
+	// Persist every key applyMissingSectionSchemaDefaults would fill so this
+	// test only asserts the prefix-max one-shot (no SavePluginConfig).
+	// Registered before stubLogLevels so this GetPluginConfig wins.
 	api.On("GetPluginConfig").Return(map[string]any{
-		"channelnameprefixes":  "ops-|Ops|32",
-		"allowchannelrequests": true,
+		"channelnameprefixes":          "ops-|Ops|32",
+		"allowchannelrequests":         true,
+		"allowchanneladminrequests":    true,
+		"allowteamrequests":            true,
+		"allowteamadminrequests":       true,
+		"allowteammemberrequests":      true,
+		"allowbottokenrequests":        true,
+		"allowwebhookrequests":         true,
+		"allowbugreportrequests":       true,
+		"allowbottransferrequests":     true,
+		"allowwebhooktransferrequests": true,
+		"securityapprovergroup":        defaultSecurityApproverGroup,
+		"securityapproverattribute":    defaultSecurityApproverAttribute,
 	}).Maybe()
 	api.On("KVGet", kvPrefixMaxLenV48).Return(nil, nil)
 	api.On("KVSet", kvPrefixMaxLenV48, []byte("1")).Return(nil)
