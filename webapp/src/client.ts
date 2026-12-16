@@ -380,6 +380,11 @@ export type BotRequestPayload = {
     /** Optional PNG/JPEG as a data URL or bare base64 payload. */
     profile_image?: string;
     request_token?: boolean;
+
+    /** Preferred multi-hook list (soft-capped server-side at 5). */
+    webhooks?: BotWebhookSpec[];
+
+    /** Legacy single-hook fields; still accepted when webhooks is empty. */
     incoming_webhook_channel_id?: string;
     incoming_webhook_display_name?: string;
     outgoing_webhook_channel_id?: string;
@@ -389,6 +394,15 @@ export type BotRequestPayload = {
     compliance_text_hash?: string;
     compliance_section_hashes?: Record<string, string>;
     questionnaire_id?: string;
+};
+
+export type BotWebhookSpec = {
+    type: 'incoming' | 'outgoing';
+    channel_id: string;
+    display_name?: string;
+    description?: string;
+    username?: string;
+    callback_url?: string;
 };
 
 export type BotHomeTeam = {
@@ -449,6 +463,50 @@ export async function fetchBotHomeChannels(teamId: string): Promise<BotHomeChann
     );
     if (!response.ok) {
         throw new Error(`Failed to load channels (${response.status})`);
+    }
+    const body = await response.json();
+    return Array.isArray(body) ? body : [];
+}
+
+// OwnedBot is one RH-managed bot the current user owns (owner only, never
+// backup owner), as returned by /api/v1/owned_bots for the "Update a bot I
+// own" mode. Only bots in the RH index are listed.
+export type OwnedBot = {
+    bot_user_id: string;
+    username: string;
+    display_name: string;
+    has_token: boolean;
+
+    // Current home, when the server knows it — prefills the "change home" picker.
+    home_team_id?: string;
+    home_channel_id?: string;
+};
+
+// fetchOwnedBots lists the bots the caller may manage. Throws on network or
+// server error so the modal can surface a retry.
+export async function fetchOwnedBots(): Promise<OwnedBot[]> {
+    const response = await fetch(`/plugins/${manifest.id}/api/v1/owned_bots`, {
+        method: 'GET',
+        credentials: 'same-origin',
+        headers: {'X-Requested-With': 'XMLHttpRequest'},
+    });
+    if (!response.ok) {
+        throw new Error(`Failed to load your bots (${response.status})`);
+    }
+    const body = await response.json();
+    return Array.isArray(body) ? body : [];
+}
+
+// fetchBotMembershipChannels lists the channels a bot is currently a member of
+// (live membership) for the manage webhook and remove-membership pickers. A
+// hook's channel must be one the bot is in. Throws on error.
+export async function fetchBotMembershipChannels(botUserId: string): Promise<BotHomeChannel[]> {
+    const response = await fetch(
+        `/plugins/${manifest.id}/api/v1/bot_membership_channels?bot_user_id=${encodeURIComponent(botUserId)}`,
+        {method: 'GET', credentials: 'same-origin', headers: {'X-Requested-With': 'XMLHttpRequest'}},
+    );
+    if (!response.ok) {
+        throw new Error(`Failed to load the bot's channels (${response.status})`);
     }
     const body = await response.json();
     return Array.isArray(body) ? body : [];
@@ -574,6 +632,8 @@ export type IncomingWebhookPayload = {
     channel_id: string;
     display_name: string;
     description?: string;
+    username?: string;
+    icon?: string;
 };
 
 export type OutgoingWebhookPayload = {
@@ -581,6 +641,8 @@ export type OutgoingWebhookPayload = {
     display_name: string;
     description?: string;
     callback_url: string;
+    username?: string;
+    icon?: string;
 };
 
 export async function submitBotRequest(payload: BotRequestPayload): Promise<ChannelRequestResult> {
@@ -604,6 +666,25 @@ export async function submitBotRequest(payload: BotRequestPayload): Promise<Chan
         return {error: `Request failed (${response.status}). Please try again.`};
     }
     return body;
+}
+
+// BotManagePayload is sent by "Update a bot I own". Every action is optional;
+// the server requires at least one and re-checks owner-only authorization
+// against the RH bot index before anything two-step runs.
+export type BotManagePayload = {
+    bot_user_id: string;
+    issue_token?: boolean;
+    webhooks?: BotWebhookSpec[];
+    join_team_ids?: string[];
+    join_channel_ids?: string[];
+    remove_channel_ids?: string[];
+    home_team_id?: string;
+    home_channel_id?: string;
+    disable_bot?: boolean;
+};
+
+export async function submitBotManageRequest(payload: BotManagePayload): Promise<ChannelRequestResult> {
+    return postJSON('/api/v1/submit_bot_manage_request', payload);
 }
 
 export async function submitIncomingWebhookRequest(payload: IncomingWebhookPayload): Promise<ChannelRequestResult> {

@@ -201,8 +201,8 @@ function injectRequestCards(store: Store, enabled: EnabledRequestTypes): void {
         },
         {
             kind: 'bot',
-            title: 'Request a Bot Account',
-            description: 'Ask to create a bot (optional token and webhooks).',
+            title: 'Bot requests',
+            description: 'Request a new bot, or manage a bot you own.',
             on: enabled.bot && !nativeTilePresent('bot'),
         },
     ];

@@ -350,7 +350,7 @@ func tokenExpiryDate(millis int64) string {
 }
 
 func tokenRenewalHint(botUsername string) string {
-	return fmt.Sprintf("To get a new token, ask a System Admin to create one for @%s under **Integrations > Bot Accounts**, or request a new bot with `/%s bot`.",
+	return fmt.Sprintf("To rotate it yourself, open **Bot requests**, choose **Update a bot I own**, pick **@%s**, and check **Issue/rotate access token**. You can also run `/%s bot`.",
 		botUsername, commandTrigger)
 }
 

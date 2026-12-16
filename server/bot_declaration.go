@@ -318,10 +318,14 @@ type botIndexEntry struct {
 	HomeChannelID      string `json:"home_channel_id,omitempty"`
 	// HasToken / HasIncomingWebhook / HasOutgoingWebhook record what was
 	// issued with the bot so inventory can name auth and webhook ownership.
-	HasToken           bool           `json:"has_token,omitempty"`
-	HasIncomingWebhook bool           `json:"has_incoming_webhook,omitempty"`
-	HasOutgoingWebhook bool           `json:"has_outgoing_webhook,omitempty"`
-	Compliance         *botCompliance `json:"compliance,omitempty"`
+	HasToken           bool `json:"has_token,omitempty"`
+	HasIncomingWebhook bool `json:"has_incoming_webhook,omitempty"`
+	HasOutgoingWebhook bool `json:"has_outgoing_webhook,omitempty"`
+	// Webhooks are RH-created Mattermost hook IDs (with channel) so manage
+	// disable/remove and Transfer/Retire can delete them instead of leaving
+	// orphans. Empty on bots indexed before this field existed.
+	Webhooks   []botIndexedWebhook `json:"webhooks,omitempty"`
+	Compliance *botCompliance      `json:"compliance,omitempty"`
 	// Questionnaire is the bot questionnaire's answers and
 	// QuestionnaireFileID the PDF posted with them; empty when none was
 	// attached.
@@ -332,6 +336,13 @@ type botIndexEntry struct {
 	// (rather than deleting the key) so the inventory still shows a retired
 	// bot and who retired it. Zero means live.
 	RetiredAt int64 `json:"retired_at,omitempty"`
+}
+
+// botIndexedWebhook is one Mattermost webhook RH created for a managed bot.
+type botIndexedWebhook struct {
+	Type      string `json:"type"`
+	ID        string `json:"id"`
+	ChannelID string `json:"channel_id,omitempty"`
 }
 
 // botIndexOwner is the bot's effective owner. Older index rows left owner

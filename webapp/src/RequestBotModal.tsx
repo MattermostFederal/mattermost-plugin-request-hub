@@ -1,6 +1,7 @@
 import React, {useEffect, useRef, useState} from 'react';
 import {useDispatch, useSelector} from 'react-redux';
 
+import {ChipMultiSelect} from './ChipMultiSelect';
 import {
     botQuestionnaireURL,
     fetchBotForm,
@@ -9,20 +10,20 @@ import {
     submitBotRequest,
     uploadBotQuestionnaire,
 } from './client';
-import type {BotForm, BotHomeChannel, BotHomeTeam} from './client';
+import type {BotForm, BotHomeChannel, BotHomeTeam, BotWebhookSpec} from './client';
 import {useDialogFocusTrap} from './dialogA11y';
+import {IntegrationIconField} from './IntegrationIconField';
+import {readBotProfileImage} from './integrationImage';
+import {ManageBotPanel} from './ManageBotPanel';
 import {MemberPicker} from './MemberPicker';
 import {
     closeBotRequestModal,
     isBotRequestModalOpen,
 } from './store';
+import {channelLabel, validateWebhookDrafts, WebhookBuilder} from './WebhookBuilder';
+import type {WebhookDraft} from './WebhookBuilder';
 
-/** Server cap is 512 KiB decoded; keep the data URL under that after resize. */
-const MAX_BOT_PROFILE_BYTES = 512 * 1024;
-const MAX_BOT_PROFILE_EDGE = 512;
-
-/** Reject giant originals before FileReader/decode freezes the tab. Canvas still shrinks typical phone photos. */
-const MAX_BOT_PROFILE_FILE_BYTES = 20 * 1024 * 1024;
+export {readBotProfileImage};
 
 /** Matches server maxBotJoinTeams / maxBotJoinChannels (extras beyond home). */
 const MAX_BOT_JOIN_TEAMS = 20;
@@ -104,227 +105,10 @@ const sectionStyle: React.CSSProperties = {
     marginTop: 8,
     marginBottom: 16,
 };
-const readOnlyFieldStyle: React.CSSProperties = {
-    padding: '6px 12px',
-    background: 'var(--center-channel-bg)',
-    border: '1px solid var(--center-channel-color-16, rgba(61,60,64,0.16))',
-    borderRadius: 4,
-    opacity: 0.7,
-};
-const subFieldStyle: React.CSSProperties = {marginTop: 12};
-
-const channelLabel = (ch: BotHomeChannel, teamName?: string) => {
-    const kind = ch.type === 'P' ? 'private' : 'public';
-    const base = `${ch.display_name || ch.name} (~${ch.name}, ${kind})`;
-    return teamName ? `${base} · ${teamName}` : base;
-};
-
-type ChipOption = {id: string; label: string; menuLabel?: string};
-
-type ChipMultiSelectProps = {
-    id: string;
-    label: string;
-    options: ChipOption[];
-    selectedIds: string[];
-    onChange: (ids: string[]) => void;
-    disabled?: boolean;
-    loading?: boolean;
-    placeholder?: string;
-    help?: string;
-};
-
-const chipWrapStyle: React.CSSProperties = {
-    display: 'flex',
-    flexWrap: 'wrap',
-    gap: 4,
-};
-
-const chipStyle: React.CSSProperties = {
-    display: 'inline-flex',
-    alignItems: 'center',
-    gap: 4,
-    padding: '2px 8px',
-    borderRadius: 12,
-    background: 'rgba(28, 88, 217, 0.12)',
-    fontSize: 13,
-};
-
-// A change this soon after a navigation key came from that key, not a pick.
-const SELECT_NAV_KEY_MS = 300;
 
 // questionnaireOutdatedMsg is shown when the form changed after the
 // questionnaire was attached: the attached copy no longer matches it.
 const questionnaireOutdatedMsg = 'You changed the form after attaching the questionnaire. Download it again, fill it in and attach the new copy.';
-
-// Space is left out: it opens the list, and a click in the open list is a
-// real pick.
-const isSelectNavKey = (key: string) => (key.length === 1 && key !== ' ') || ['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Home', 'End', 'PageUp', 'PageDown'].includes(key);
-
-const ChipMultiSelect = ({
-    id,
-    label,
-    options,
-    selectedIds,
-    onChange,
-    disabled,
-    loading,
-    placeholder,
-    help,
-}: ChipMultiSelectProps) => {
-    const selectRef = useRef<HTMLSelectElement>(null);
-    const navKeyAt = useRef(0);
-    const byId = new Map(options.map((o) => [o.id, o]));
-    const available = options.filter((o) => !selectedIds.includes(o.id));
-    return (
-        <div style={fieldStyle}>
-            <label htmlFor={id}>{label}</label>
-            <div
-                style={{
-                    ...chipWrapStyle,
-                    padding: selectedIds.length ? '6px 6px 2px' : 0,
-                    marginBottom: selectedIds.length ? 6 : 0,
-                }}
-            >
-                {selectedIds.map((sid) => {
-                    const opt = byId.get(sid);
-                    const chipLabel = opt?.label || sid;
-                    return (
-                        <span
-                            key={sid}
-                            style={chipStyle}
-                        >
-                            {chipLabel}
-                            <button
-                                type='button'
-                                aria-label={`Remove ${chipLabel}`}
-                                style={{
-                                    border: 'none',
-                                    background: 'transparent',
-                                    cursor: disabled ? 'not-allowed' : 'pointer',
-                                    padding: 0,
-                                    fontSize: 14,
-                                    lineHeight: 1,
-                                }}
-                                disabled={disabled}
-                                onClick={() => {
-                                    onChange(selectedIds.filter((x) => x !== sid));
-
-                                    // Keep focus in the picker after removing a chip.
-                                    window.setTimeout(() => selectRef.current?.focus(), 0);
-                                }}
-                            >
-                                {'×'}
-                            </button>
-                        </span>
-                    );
-                })}
-            </div>
-            <select
-                ref={selectRef}
-                id={id}
-                className='form-control'
-                value=''
-                disabled={disabled || loading || available.length === 0}
-                onKeyDown={(e) => {
-                    // Windows browsers change a closed <select> on arrow keys
-                    // and type-ahead. Remember when such a key was pressed so
-                    // the change it causes is not taken as a pick. Enter (or a
-                    // click) in an open list is a real pick.
-                    navKeyAt.current = isSelectNavKey(e.key) ? Date.now() : 0;
-                }}
-                onChange={(e) => {
-                    const next = e.target.value;
-                    e.target.value = '';
-                    const fromNavKey = Date.now() - navKeyAt.current < SELECT_NAV_KEY_MS;
-                    navKeyAt.current = 0;
-                    if (!next || fromNavKey) {
-                        return;
-                    }
-                    onChange(selectedIds.includes(next) ? selectedIds : [...selectedIds, next]);
-                }}
-            >
-                <option value=''>{loading ? 'Loading…' : (placeholder || 'Add…')}</option>
-                {available.map((o) => (
-                    <option
-                        key={o.id}
-                        value={o.id}
-                    >{o.menuLabel || o.label}</option>
-                ))}
-            </select>
-            {help ? <small style={{opacity: 0.6}}>{help}</small> : null}
-        </div>
-    );
-};
-
-/** Read a PNG/JPEG file, downscale if needed, and return a data URL under the size cap. */
-export const readBotProfileImage = (file: File): Promise<string> => {
-    return new Promise((resolve, reject) => {
-        if (!file.type.match(/^image\/(png|jpe?g)$/i)) {
-            reject(new Error('Profile image must be a PNG or JPEG file.'));
-            return;
-        }
-        if (file.size > MAX_BOT_PROFILE_FILE_BYTES) {
-            reject(new Error(`Profile image file is too large (max ${MAX_BOT_PROFILE_FILE_BYTES / (1024 * 1024)} MB before resize).`));
-            return;
-        }
-        const reader = new FileReader();
-        reader.onerror = () => reject(new Error('Could not read that image file.'));
-        reader.onload = () => {
-            const dataURL = typeof reader.result === 'string' ? reader.result : '';
-            if (!dataURL) {
-                reject(new Error('Could not read that image file.'));
-                return;
-            }
-            const img = new Image();
-            img.onerror = () => reject(new Error('Profile image could not be decoded. Try another PNG or JPEG.'));
-            img.onload = () => {
-                const scale = Math.min(1, MAX_BOT_PROFILE_EDGE / Math.max(img.width, img.height, 1));
-                const width = Math.max(1, Math.round(img.width * scale));
-                const height = Math.max(1, Math.round(img.height * scale));
-                const canvas = document.createElement('canvas');
-                canvas.width = width;
-                canvas.height = height;
-                const ctx = canvas.getContext('2d');
-                if (!ctx) {
-                    reject(new Error('Could not prepare the profile image.'));
-                    return;
-                }
-                const preferJPEG = file.type.toLowerCase().includes('jpeg') || file.type.toLowerCase().includes('jpg');
-                const paint = (asJPEG: boolean) => {
-                    if (asJPEG) {
-                        // JPEG has no alpha — fill white so transparent PNG areas are not black.
-                        ctx.fillStyle = '#ffffff';
-                        ctx.fillRect(0, 0, width, height);
-                    } else {
-                        ctx.clearRect(0, 0, width, height);
-                    }
-                    ctx.drawImage(img, 0, 0, width, height);
-                };
-                paint(preferJPEG);
-                let out = canvas.toDataURL(preferJPEG ? 'image/jpeg' : 'image/png', 0.9);
-
-                // If still oversized, force JPEG at lower quality.
-                const approxBytes = (s: string) => Math.floor((s.length - (s.indexOf(',') + 1)) * 0.75);
-                if (approxBytes(out) > MAX_BOT_PROFILE_BYTES) {
-                    paint(true);
-                    for (const q of [0.8, 0.65, 0.5, 0.35]) {
-                        out = canvas.toDataURL('image/jpeg', q);
-                        if (approxBytes(out) <= MAX_BOT_PROFILE_BYTES) {
-                            break;
-                        }
-                    }
-                }
-                if (approxBytes(out) > MAX_BOT_PROFILE_BYTES) {
-                    reject(new Error(`Profile image must be at most ${MAX_BOT_PROFILE_BYTES / 1024} KB after resize.`));
-                    return;
-                }
-                resolve(out);
-            };
-            img.src = dataURL;
-        };
-        reader.readAsDataURL(file);
-    });
-};
 
 const botFormLoading = 'loading';
 
@@ -354,6 +138,10 @@ const submitButtonLabel = (submitting: boolean, profileBusy: boolean, loadingCha
 export const RequestBotModal = () => {
     const dispatch = useDispatch();
     const isOpen = useSelector(isBotRequestModalOpen);
+
+    // Mode toggle: request a new bot (default), or update a bot the caller owns.
+    const [mode, setMode] = useState<'create' | 'manage'>('create');
+
     const [username, setUsername] = useState('');
     const [displayName, setDisplayName] = useState('');
     const [purpose, setPurpose] = useState('');
@@ -364,22 +152,13 @@ export const RequestBotModal = () => {
     const [teamIds, setTeamIds] = useState<string[]>([]);
     const [channelIds, setChannelIds] = useState<string[]>([]);
     const [profileImage, setProfileImage] = useState('');
-    const [profilePreview, setProfilePreview] = useState('');
     const [profileBusy, setProfileBusy] = useState(false);
-    const profileInputRef = useRef<HTMLInputElement>(null);
-    const profileSessionRef = useRef(0);
     const [loadingTeams, setLoadingTeams] = useState(false);
     const [loadingChannels, setLoadingChannels] = useState(false);
     const [homeLoadError, setHomeLoadError] = useState('');
 
     const [requestToken, setRequestToken] = useState(true);
-
-    const [requestIncomingWebhook, setRequestIncomingWebhook] = useState(false);
-    const [incomingWebhookName, setIncomingWebhookName] = useState('');
-
-    const [requestOutgoingWebhook, setRequestOutgoingWebhook] = useState(false);
-    const [outgoingWebhookName, setOutgoingWebhookName] = useState('');
-    const [outgoingCallbackURL, setOutgoingCallbackURL] = useState('');
+    const [webhooks, setWebhooks] = useState<WebhookDraft[]>([]);
 
     const [botForm, setBotForm] = useState<BotForm | null | typeof botFormLoading>(botFormLoading);
     const [termsOpen, setTermsOpen] = useState(false);
@@ -403,8 +182,11 @@ export const RequestBotModal = () => {
     const [error, setError] = useState('');
     const [success, setSuccess] = useState('');
 
+    // After create or manage submit, drop the mode radios so the dialog is
+    // success + Close only — another bot action means a new hub request.
+    const [submitted, setSubmitted] = useState(false);
+
     const reset = () => {
-        profileSessionRef.current += 1;
         setUsername('');
         setDisplayName('');
         setPurpose('');
@@ -414,18 +196,10 @@ export const RequestBotModal = () => {
         setTeamIds([]);
         setChannelIds([]);
         setProfileImage('');
-        setProfilePreview('');
         setProfileBusy(false);
-        if (profileInputRef.current) {
-            profileInputRef.current.value = '';
-        }
         setHomeLoadError('');
         setRequestToken(true);
-        setRequestIncomingWebhook(false);
-        setIncomingWebhookName('');
-        setRequestOutgoingWebhook(false);
-        setOutgoingWebhookName('');
-        setOutgoingCallbackURL('');
+        setWebhooks([]);
         setTermsOpen(false);
         setAcceptedSectionIds([]);
         setQuestionnaireFor('');
@@ -438,7 +212,9 @@ export const RequestBotModal = () => {
         questionnaireUpload.current++;
         setError('');
         setSuccess('');
+        setSubmitted(false);
         setSubmitting(false);
+        setMode('create');
     };
 
     const attachQuestionnaire = async (file: File | undefined) => {
@@ -490,7 +266,7 @@ export const RequestBotModal = () => {
     }, termsVisible);
 
     useEffect(() => {
-        if (!isOpen) {
+        if (!isOpen || mode !== 'create') {
             return undefined;
         }
         let live = true;
@@ -503,10 +279,10 @@ export const RequestBotModal = () => {
         return () => {
             live = false;
         };
-    }, [isOpen]);
+    }, [isOpen, mode]);
 
     useEffect(() => {
-        if (!isOpen) {
+        if (!isOpen || mode !== 'create') {
             return undefined;
         }
         let cancelled = false;
@@ -534,10 +310,10 @@ export const RequestBotModal = () => {
         return () => {
             cancelled = true;
         };
-    }, [isOpen]);
+    }, [isOpen, mode]);
 
     useEffect(() => {
-        if (!isOpen || teamIds.length === 0) {
+        if (!isOpen || mode !== 'create' || teamIds.length === 0) {
             setChannels([]);
             setChannelIds([]);
 
@@ -588,14 +364,17 @@ export const RequestBotModal = () => {
         return () => {
             cancelled = true;
         };
-    }, [isOpen, teamIds.join(',')]);
+    }, [isOpen, mode, teamIds.join(',')]);
 
     if (!isOpen) {
         return null;
     }
 
+    const membershipChannels = channelIds.
+        map((id) => channels.find((c) => c.id === id)).
+        filter((c): c is BotHomeChannel => Boolean(c));
+
     const primaryChannel = channels.find((c) => c.id === channelIds[0]);
-    const primaryChannelLabel = primaryChannel ? channelLabel(primaryChannel) : (channelIds[0] || 'Pick a channel above');
 
     // The home channel is the first channel chip; the home team is its team.
     const homeChannelId = channelIds[0] || '';
@@ -611,26 +390,12 @@ export const RequestBotModal = () => {
         channel_id: homeChannelId,
         backup_owner: backupOwner.trim(),
         token: requestToken,
-        incoming: requestIncomingWebhook,
-        outgoing: requestOutgoingWebhook,
+        incoming: webhooks.some((w) => w.type === 'incoming'),
+        outgoing: webhooks.some((w) => w.type === 'outgoing'),
     };
     const questionnaireKey = JSON.stringify(questionnaireValues);
     const questionnaireOutdated = Boolean(questionnaireId) && questionnaireAttachedFor !== questionnaireKey;
     const questionnaireReady = Boolean(username.trim() && purpose.trim() && homeTeamId && homeChannelId && backupOwner.trim());
-
-    const handleIncomingWebhookToggle = (checked: boolean) => {
-        setRequestIncomingWebhook(checked);
-        if (checked && !incomingWebhookName) {
-            setIncomingWebhookName(username.trim() ? username.trim() + ' incoming' : '');
-        }
-    };
-
-    const handleOutgoingWebhookToggle = (checked: boolean) => {
-        setRequestOutgoingWebhook(checked);
-        if (checked && !outgoingWebhookName) {
-            setOutgoingWebhookName(username.trim() ? username.trim() + ' outgoing' : '');
-        }
-    };
 
     const validateForm = (): string | null => {
         const u = username.trim().toLowerCase();
@@ -678,13 +443,9 @@ export const RequestBotModal = () => {
                 return questionnaireOutdatedMsg;
             }
         }
-        if (requestOutgoingWebhook) {
-            if (!outgoingCallbackURL.trim()) {
-                return 'A callback URL is required for the outgoing webhook.';
-            }
-            if (!outgoingCallbackURL.trim().startsWith('http://') && !outgoingCallbackURL.trim().startsWith('https://')) {
-                return 'Callback URL must start with http:// or https://.';
-            }
+        const webhookError = validateWebhookDrafts(webhooks, membershipChannels);
+        if (webhookError) {
+            return webhookError;
         }
         return null;
     };
@@ -698,15 +459,19 @@ export const RequestBotModal = () => {
         try {
             const extraTeamIds = teamIds.filter((id) => id && id !== homeTeamId);
             const extraChannelIds = channelIds.slice(1);
+            const webhookPayload: BotWebhookSpec[] = webhooks.map((row) => ({
+                type: row.type,
+                channel_id: row.channelId,
+                display_name: row.displayName.trim() || undefined,
+                description: row.description.trim() || undefined,
+                username: row.username.trim() || undefined,
+                callback_url: row.type === 'outgoing' ? row.callbackURL.trim() : undefined,
+            }));
             const result = await submitBotRequest({
                 username: username.trim(),
                 display_name: displayName.trim(),
                 request_token: requestToken,
-                incoming_webhook_channel_id: requestIncomingWebhook ? homeChannelId : undefined,
-                incoming_webhook_display_name: requestIncomingWebhook ? incomingWebhookName.trim() : undefined,
-                outgoing_webhook_channel_id: requestOutgoingWebhook ? homeChannelId : undefined,
-                outgoing_webhook_display_name: requestOutgoingWebhook ? outgoingWebhookName.trim() : undefined,
-                outgoing_webhook_callback_url: requestOutgoingWebhook ? outgoingCallbackURL.trim() : undefined,
+                webhooks: webhookPayload.length ? webhookPayload : undefined,
                 purpose: purpose.trim(),
                 backup_owner: backupOwner.trim(),
                 home_team_id: homeTeamId,
@@ -728,6 +493,7 @@ export const RequestBotModal = () => {
                 return;
             }
             setSuccess(result.message || 'Your bot account request has been submitted.');
+            setSubmitted(true);
         } catch {
             setError('Could not reach the server. Please check your connection and try again.');
         } finally {
@@ -778,12 +544,45 @@ export const RequestBotModal = () => {
                 <h3
                     id='rb-title'
                     style={{marginTop: 0}}
-                >{'Request a Bot Account'}</h3>
-                <p style={{opacity: 0.72}}>
-                    {'Bot account requests need a security approval and a system approval from two different people. The bot is always a regular Mattermost user (never Team Admin or System Admin). On approval it is joined to the home team and channel you pick.'}
-                </p>
+                >{mode === 'manage' ? 'Update a bot you own' : 'Request a Bot Account'}</h3>
+                {mode === 'create' ? (
+                    <p style={{opacity: 0.72}}>
+                        {'Bot account requests need a security approval and a system approval from two different people. The bot is always a regular Mattermost user (never Team Admin or System Admin). On approval it is joined to the home team and channel you pick.'}
+                    </p>
+                ) : null}
 
-                {success ? (
+                {!submitted && (
+                    <div style={{display: 'flex', gap: 16, flexWrap: 'wrap', marginBottom: 16}}>
+                        <label style={{display: 'inline-flex', alignItems: 'center', gap: 6, fontWeight: 600, cursor: 'pointer'}}>
+                            <input
+                                type='radio'
+                                name='bot-request-mode'
+                                checked={mode === 'create'}
+                                disabled={submitting}
+                                onChange={() => setMode('create')}
+                            />
+                            {'Request a new bot'}
+                        </label>
+                        <label style={{display: 'inline-flex', alignItems: 'center', gap: 6, fontWeight: 600, cursor: 'pointer'}}>
+                            <input
+                                type='radio'
+                                name='bot-request-mode'
+                                checked={mode === 'manage'}
+                                disabled={submitting}
+                                onChange={() => setMode('manage')}
+                            />
+                            {'Update a bot I own'}
+                        </label>
+                    </div>
+                )}
+
+                {mode === 'manage' && (
+                    <ManageBotPanel
+                        onClose={close}
+                        onSubmitted={() => setSubmitted(true)}
+                    />
+                )}
+                {mode === 'create' && success && (
                     <div>
                         <div
                             className='alert alert-success'
@@ -796,7 +595,8 @@ export const RequestBotModal = () => {
                             >{'Close'}</button>
                         </div>
                     </div>
-                ) : (
+                )}
+                {mode === 'create' && !success && (
                     <div>
                         <div style={fieldStyle}>
                             <label htmlFor='bot-username'>{'Bot username'}</label>
@@ -822,109 +622,17 @@ export const RequestBotModal = () => {
                             />
                         </div>
                         <div style={fieldStyle}>
-                            <label htmlFor='bot-profile-image'>{'Profile image (optional)'}</label>
-                            <div style={{display: 'flex', alignItems: 'center', gap: 12}}>
-                                <button
-                                    type='button'
-                                    data-testid='bot-profile-image-pick'
-                                    aria-label={profilePreview ? 'Change profile image' : 'Choose a profile image'}
-                                    title={profilePreview ? 'Change image' : 'Choose an image'}
-                                    disabled={submitting || profileBusy}
-                                    onClick={() => profileInputRef.current?.click()}
-                                    style={{
-                                        width: 64,
-                                        height: 64,
-                                        flex: '0 0 64px',
-                                        padding: 0,
-                                        borderRadius: '50%',
-                                        overflow: 'hidden',
-                                        cursor: submitting || profileBusy ? 'default' : 'pointer',
-                                        background: 'var(--center-channel-color-08, rgba(61,60,64,0.08))',
-                                        border: profilePreview ? '1px solid var(--center-channel-color-16, rgba(61,60,64,0.16))' : '1px dashed var(--center-channel-color-32, rgba(61,60,64,0.32))',
-                                        display: 'flex',
-                                        alignItems: 'center',
-                                        justifyContent: 'center',
-                                        fontSize: 24,
-                                        color: 'var(--center-channel-color-56, rgba(61,60,64,0.56))',
-                                    }}
-                                >
-                                    {profilePreview ? (
-                                        <img
-                                            src={profilePreview}
-                                            alt='Bot profile preview'
-                                            width={64}
-                                            height={64}
-                                            style={{objectFit: 'cover'}}
-                                        />
-                                    ) : '+'}
-                                </button>
-                                <div style={{flex: 1}}>
-                                    <input
-                                        ref={profileInputRef}
-                                        id='bot-profile-image'
-                                        type='file'
-                                        accept='image/png,image/jpeg'
-                                        style={{display: 'none'}}
-                                        disabled={submitting || profileBusy}
-                                        onChange={async (e) => {
-                                            const file = e.target.files?.[0];
-                                            if (!file) {
-                                                return;
-                                            }
-                                            const session = ++profileSessionRef.current;
-                                            setProfileBusy(true);
-                                            setError('');
-                                            try {
-                                                const dataURL = await readBotProfileImage(file);
-                                                if (session !== profileSessionRef.current) {
-                                                    return;
-                                                }
-                                                setProfileImage(dataURL);
-                                                setProfilePreview(dataURL);
-                                            } catch (err) {
-                                                if (session !== profileSessionRef.current) {
-                                                    return;
-                                                }
-                                                setProfileImage('');
-                                                setProfilePreview('');
-                                                if (profileInputRef.current) {
-                                                    profileInputRef.current.value = '';
-                                                }
-                                                setError(err instanceof Error ? err.message : 'Could not use that image.');
-                                            } finally {
-                                                if (session === profileSessionRef.current) {
-                                                    setProfileBusy(false);
-                                                }
-                                            }
-                                        }}
-                                    />
-                                    <button
-                                        type='button'
-                                        className='btn btn-link'
-                                        style={{paddingLeft: 0}}
-                                        disabled={submitting || profileBusy}
-                                        onClick={() => profileInputRef.current?.click()}
-                                    >{profilePreview ? 'Change image' : 'Upload image'}</button>
-                                    {profilePreview ? (
-                                        <button
-                                            type='button'
-                                            className='btn btn-link'
-                                            style={{marginLeft: 8}}
-                                            disabled={submitting || profileBusy}
-                                            onClick={() => {
-                                                setProfileImage('');
-                                                setProfilePreview('');
-                                                if (profileInputRef.current) {
-                                                    profileInputRef.current.value = '';
-                                                }
-                                            }}
-                                        >{'Remove image'}</button>
-                                    ) : null}
-                                    <div>
-                                        <small style={{opacity: 0.6}}>{profileBusy ? 'Preparing image…' : 'PNG or JPEG, resized to fit under 512 KB. Shown on the approval card and applied when the bot is created.'}</small>
-                                    </div>
-                                </div>
-                            </div>
+                            <IntegrationIconField
+                                mode='upload'
+                                id='bot-profile-image'
+                                label='Profile image'
+                                disabled={submitting}
+                                value={profileImage}
+                                onChange={setProfileImage}
+                                onBusyChange={setProfileBusy}
+                                onError={setError}
+                                uploadHelp='PNG or JPEG, resized to fit under 512 KB. Shown on the approval card and applied when the bot is created.'
+                            />
                         </div>
                         <div style={fieldStyle}>
                             <label htmlFor='bot-purpose'>{'Purpose'}</label>
@@ -1018,85 +726,14 @@ export const RequestBotModal = () => {
                             )}
                         </div>
 
-                        <div style={sectionStyle}>
-                            <label style={{display: 'flex', alignItems: 'center', gap: 8, cursor: 'pointer', fontWeight: 600}}>
-                                <input
-                                    type='checkbox'
-                                    checked={requestIncomingWebhook}
-                                    onChange={(e) => handleIncomingWebhookToggle(e.target.checked)}
-                                />
-                                {'Request an incoming webhook'}
-                            </label>
-                            {!requestIncomingWebhook && (
-                                <small style={{display: 'block', opacity: 0.6, marginTop: 6}}>
-                                    {'Posts messages into a channel from an external system via this bot.'}
-                                </small>
-                            )}
-                            {requestIncomingWebhook && (
-                                <div style={{marginTop: 12}}>
-                                    <div style={subFieldStyle}>
-                                        <label htmlFor='iwh-name'>{'Webhook display name'}</label>
-                                        <input
-                                            id='iwh-name'
-                                            className='form-control'
-                                            value={incomingWebhookName}
-                                            maxLength={64}
-                                            placeholder={username.trim() ? username.trim() + ' incoming' : 'my-bot incoming'}
-                                            onChange={(e) => setIncomingWebhookName(e.target.value)}
-                                        />
-                                    </div>
-                                    <div style={subFieldStyle}>
-                                        <label>{'Target channel'}</label>
-                                        <div style={readOnlyFieldStyle}>{primaryChannelLabel}</div>
-                                    </div>
-                                </div>
-                            )}
-                        </div>
-
-                        <div style={sectionStyle}>
-                            <label style={{display: 'flex', alignItems: 'center', gap: 8, cursor: 'pointer', fontWeight: 600}}>
-                                <input
-                                    type='checkbox'
-                                    checked={requestOutgoingWebhook}
-                                    onChange={(e) => handleOutgoingWebhookToggle(e.target.checked)}
-                                />
-                                {'Request an outgoing webhook'}
-                            </label>
-                            {!requestOutgoingWebhook && (
-                                <small style={{display: 'block', opacity: 0.6, marginTop: 6}}>
-                                    {'Sends channel messages to an external URL for this bot to process.'}
-                                </small>
-                            )}
-                            {requestOutgoingWebhook && (
-                                <div style={{marginTop: 12}}>
-                                    <div style={subFieldStyle}>
-                                        <label htmlFor='owh-name'>{'Webhook display name'}</label>
-                                        <input
-                                            id='owh-name'
-                                            className='form-control'
-                                            value={outgoingWebhookName}
-                                            maxLength={64}
-                                            placeholder={username.trim() ? username.trim() + ' outgoing' : 'my-bot outgoing'}
-                                            onChange={(e) => setOutgoingWebhookName(e.target.value)}
-                                        />
-                                    </div>
-                                    <div style={subFieldStyle}>
-                                        <label>{'Source channel'}</label>
-                                        <div style={readOnlyFieldStyle}>{primaryChannelLabel}</div>
-                                    </div>
-                                    <div style={subFieldStyle}>
-                                        <label htmlFor='owh-callback'>{'Callback URL'}</label>
-                                        <input
-                                            id='owh-callback'
-                                            className='form-control'
-                                            value={outgoingCallbackURL}
-                                            placeholder='https://your-service.example.com/webhook'
-                                            onChange={(e) => setOutgoingCallbackURL(e.target.value)}
-                                        />
-                                    </div>
-                                </div>
-                            )}
-                        </div>
+                        <WebhookBuilder
+                            webhooks={webhooks}
+                            onChange={setWebhooks}
+                            channelOptions={membershipChannels}
+                            disabled={submitting}
+                            usernameForPlaceholder={username}
+                            wrapperStyle={sectionStyle}
+                        />
 
                         {botForm !== botFormLoading && botForm?.questionnaire.enabled ? (
                             <div style={sectionStyle}>

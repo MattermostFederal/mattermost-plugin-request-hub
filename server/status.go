@@ -41,7 +41,7 @@ type requestSummary struct {
 // allPendingKinds is every request kind, in the order the views try them.
 var allPendingKinds = []string{
 	pendingKindChannel, pendingKindAdmin, pendingKindTeam, pendingKindTeamAdmin,
-	pendingKindTeamMember, pendingKindTeamGuest, pendingKindBot, pendingKindWebhook,
+	pendingKindTeamMember, pendingKindTeamGuest, pendingKindBot, pendingKindBotManage, pendingKindWebhook,
 	pendingKindBotTransfer, pendingKindWebhookTransfer,
 	pendingKindAuditExport, pendingKindBugReport,
 }
@@ -307,6 +307,8 @@ func (p *Plugin) summarize(config *configuration, kind string, rec storedRequest
 		s.Summary = fmt.Sprintf("Guest invite for **%s** to %s", escapeMarkdown(req.Email), escapeMarkdown(p.teamDisplayName(req.TeamID)))
 	case *botRequest:
 		s.Summary = fmt.Sprintf("Bot **@%s**%s", escapeMarkdown(req.Username), awaitingStep(req.twoStepState))
+	case *botManageRequest:
+		s.Summary = fmt.Sprintf("Bot update **@%s**%s", escapeMarkdown(req.BotUsername), awaitingStep(req.twoStepState))
 	case *webhookRequest:
 		s.Summary = fmt.Sprintf("%s webhook **%s** in %s%s", capitalize(req.WebhookType), escapeMarkdown(req.DisplayName), p.channelLabel(req.ChannelID), awaitingStep(req.twoStepState))
 	case *botTransferRequest:

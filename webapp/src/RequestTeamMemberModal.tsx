@@ -149,7 +149,7 @@ export const RequestTeamMemberModal = () => {
                             }}
                         >
                             <strong>{'Bots: '}</strong>
-                            {'To put an existing bot on this team, search for the bot username here and submit the same way. Create the bot first (Request a Bot) if it does not exist yet. This flow only adds accounts that already exist in Mattermost.'}
+                            {'To put an existing bot on this team, search for the bot username here and submit the same way. Create the bot first (Bot requests) if it does not exist yet. This flow only adds accounts that already exist in Mattermost.'}
                         </p>
                         <div style={fieldStyle}>
                             <label htmlFor='rtm-nominees'>{'Users or bots to add'}</label>

@@ -232,6 +232,7 @@ func scrubForensicExportURLs(fx *forensicExport) *forensicExport {
 		idx.IntegrationURL = inventoryEndpointCell(idx.IntegrationURL)
 		idx.ArchitectureURL = inventoryEndpointCell(idx.ArchitectureURL)
 		idx.Questionnaire = inventoryQuestionnaire(idx.Questionnaire)
+		idx.Webhooks = scrubForensicWebhookIDs(idx.Webhooks)
 		out.Index = &idx
 	}
 	if fx.History != nil {
@@ -240,6 +241,26 @@ func scrubForensicExportURLs(fx *forensicExport) *forensicExport {
 		out.History = &h
 	}
 	return &out
+}
+
+// scrubForensicWebhookIDs returns a copy of the indexed hooks with incoming
+// hook IDs blanked. An incoming webhook's ID is its secret URL path segment:
+// anyone holding it can post as the bot. The forensic export is DM'd to
+// approved requesters and returned on /audit/bot_forensic, so the ID must
+// never ship. Type and channel stay for traceability. Outgoing hook IDs are
+// not secrets (the token is), so they are kept.
+func scrubForensicWebhookIDs(hooks []botIndexedWebhook) []botIndexedWebhook {
+	if len(hooks) == 0 {
+		return hooks
+	}
+	out := make([]botIndexedWebhook, len(hooks))
+	copy(out, hooks)
+	for i := range out {
+		if out[i].Type == webhookTypeIncoming {
+			out[i].ID = ""
+		}
+	}
+	return out
 }
 
 // scrubExportURLFieldsInJSON rewrites integration_endpoint and

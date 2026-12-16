@@ -116,6 +116,58 @@ func TestAuditAccess(t *testing.T) {
 	require.False(t, view || request)
 }
 
+// TestAuditAccess_GroupDoesNotGrantOutsideUsergroupMode verifies the revert of
+// the e32bb59 widen: outside usergroup mode there is no security pool, so a
+// member of the (default-named) security-approvers group does not get Request
+// Audit Export. Only the usergroup/attribute pool, via canApproveStep, does.
+func TestAuditAccess_GroupDoesNotGrantOutsideUsergroupMode(t *testing.T) {
+	t.Run("system_admin mode", func(t *testing.T) {
+		p, api, _ := auditExportPlugin(t)
+		p.setConfiguration(&configuration{
+			TwoStepApproverMode:   twoStepModeSystemAdmin,
+			SecurityApproverGroup: "security-approvers",
+		})
+		stubSyncedGroup(api, "security-approvers", "g-sec")
+
+		view, request := p.auditAccess(&model.User{Id: "u_sec", Roles: model.SystemUserRoleId})
+		require.False(t, view)
+		require.False(t, request, "security-approvers group does not grant export in system_admin mode")
+	})
+
+	t.Run("attribute mode", func(t *testing.T) {
+		p, api, _ := auditExportPlugin(t)
+		p.setConfiguration(&configuration{
+			TwoStepApproverMode:       twoStepModeAttribute,
+			SecurityApproverAttribute: "security_approver",
+			SecurityApproverGroup:     "security-approvers",
+		})
+		stubSyncedGroup(api, "security-approvers", "g-sec")
+		mockApproverAttr(api, "security_approver", "u_sec", nil) // not an attribute holder
+
+		view, request := p.auditAccess(&model.User{Id: "u_sec", Roles: model.SystemUserRoleId})
+		require.False(t, view)
+		require.False(t, request, "security-approvers group does not grant export in attribute mode")
+	})
+}
+
+// TestAuditAccess_UsergroupModeDefaultGroupName proves canApproveStep covers
+// the default security-approvers name, so dropping the separate group fallback
+// does not regress the legitimate usergroup case with no explicit group set.
+func TestAuditAccess_UsergroupModeDefaultGroupName(t *testing.T) {
+	p, _, _ := auditExportPlugin(t)
+	p.setConfiguration(&configuration{
+		TwoStepApproverMode: twoStepModeUserGroup,
+	})
+
+	view, request := p.auditAccess(&model.User{Id: "u_sec", Roles: model.SystemUserRoleId})
+	require.False(t, view)
+	require.True(t, request, "a member of the default security-approvers group qualifies in usergroup mode")
+
+	view, request = p.auditAccess(&model.User{Id: "u_plain", Roles: model.SystemUserRoleId})
+	require.False(t, view)
+	require.False(t, request)
+}
+
 func TestSubmitAuditExportRequest_Refusals(t *testing.T) {
 	p, _, store := auditExportPlugin(t)
 	withDirectExport(p)

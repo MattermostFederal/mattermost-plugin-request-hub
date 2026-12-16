@@ -54,6 +54,7 @@ func TestPendingKeysForEveryType(t *testing.T) {
 		"team member": {&teamMemberRequest{TeamID: "t1", NomineeIDs: []string{"b", "a"}}, "t1/a,b"},
 		"team guest":  {&teamGuestRequest{TeamID: "t1", Email: "Guest@Example.com"}, "t1/guest@example.com"},
 		"bot":         {&botRequest{Username: "svcbot"}, "svcbot"},
+		"bot manage":  {&botManageRequest{BotUserID: "botid"}, "botid"},
 		"webhook":     {&webhookRequest{WebhookType: webhookTypeIncoming, ChannelID: "ch1", DisplayName: "Build Alerts"}, "incoming/ch1/build alerts"},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -74,6 +75,7 @@ func TestDuplicateRequestErrorForEveryType(t *testing.T) {
 		pendingKindWebhook:         {"outgoing/ch1/alerts", "you already have a pending outgoing webhook request with this name in this channel"},
 		pendingKindAuditExport:     {"csv/////", "you already have a pending request for this audit export"},
 		pendingKindBugReport:       {"id1", "you already have a pending bug or feedback report like this"},
+		pendingKindBotManage:       {"botid", "there's already a pending update ticket for this bot"},
 		pendingKindBotTransfer:     {"botid", "there's already a pending transfer/retire ticket for this bot"},
 		pendingKindWebhookTransfer: {"incoming/hook1", "there's already a pending transfer/retire ticket for this webhook"},
 	} {
@@ -81,7 +83,7 @@ func TestDuplicateRequestErrorForEveryType(t *testing.T) {
 			require.EqualError(t, duplicateRequestError(kind, tc.key), tc.want)
 		})
 	}
-	require.Len(t, pendingKinds, 12, "every request type has a duplicate message above")
+	require.Len(t, pendingKinds, 13, "every request type has a duplicate message above")
 }
 
 func TestPendingRequestExistsUnknownKind(t *testing.T) {
@@ -140,7 +142,7 @@ func typedSubmits() []typedSubmit {
 				api.On("GetChannelMember", "ch1", "u_req").Return(&model.ChannelMember{}, nil)
 			},
 			submit: func(p *Plugin) (string, error) {
-				return p.submitWebhookRequest("u_req", webhookTypeIncoming, " ch1 ", "Alerts", "", "")
+				return p.submitWebhookRequest("u_req", webhookTypeIncoming, " ch1 ", "Alerts", "", "", "", "")
 			},
 		},
 	)

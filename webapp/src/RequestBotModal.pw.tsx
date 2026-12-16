@@ -44,8 +44,14 @@ async function mockUsers(page: import('@playwright/test').Page) {
 }
 
 async function pickBackupOwner(page: import('@playwright/test').Page) {
-    await page.getByLabel('Backup owner').fill('pa');
-    await page.getByText('@pat').click();
+    const field = page.getByLabel('Backup owner');
+    await field.scrollIntoViewIfNeeded();
+    await field.fill('pa');
+
+    // Wait for the suggestion, then accept with Enter — avoids clicking a
+    // fixed dropdown that can sit outside the Playwright viewport.
+    await expect(page.getByText('@pat')).toBeVisible();
+    await field.press('Enter');
 }
 
 async function selectChipOption(page: import('@playwright/test').Page, label: string, value: string) {
@@ -64,6 +70,39 @@ async function fillRequired(page: import('@playwright/test').Page, username = 'h
     await page.getByLabel('Purpose').fill(purpose);
     await pickTeamAndChannel(page);
     await pickBackupOwner(page);
+}
+
+const ONE_BOT = [{bot_user_id: 'bot1', username: 'helper', display_name: 'Helper', has_token: true}];
+const TWO_BOTS = [...ONE_BOT, {bot_user_id: 'bot2', username: 'relay', display_name: 'Relay', has_token: false}];
+const MEMBERSHIP = [
+    {id: 'chan1', name: 'town-square', display_name: 'Town Square', type: 'O', team_id: 'team1'},
+    {id: 'chan2', name: 'ops', display_name: 'Ops', type: 'P', team_id: 'team1'},
+];
+
+async function stubOwnedBots(page: import('@playwright/test').Page, bots: unknown[] = ONE_BOT) {
+    await page.route(`${API}/owned_bots`, (route) => route.fulfill({contentType: 'application/json', body: JSON.stringify(bots)}));
+}
+
+async function stubMembership(page: import('@playwright/test').Page, channels: unknown[] = MEMBERSHIP) {
+    await page.route(
+        (url) => url.pathname.endsWith('/api/v1/bot_membership_channels'),
+        (route) => route.fulfill({contentType: 'application/json', body: JSON.stringify(channels)}),
+    );
+}
+
+// captureManageSubmit stubs the manage endpoint and returns a holder whose
+// .body is set to the posted JSON once a request lands.
+async function captureManageSubmit(page: import('@playwright/test').Page, response: unknown = {message: 'Update sent.'}) {
+    const holder: {body?: Record<string, unknown>} = {};
+    await page.route(`${API}/submit_bot_manage_request`, async (route) => {
+        holder.body = route.request().postDataJSON();
+        await route.fulfill({contentType: 'application/json', body: JSON.stringify(response)});
+    });
+    return holder;
+}
+
+async function enterManageMode(page: import('@playwright/test').Page) {
+    await page.getByLabel('Update a bot I own', {exact: true}).check();
 }
 
 test.describe('RequestBotModal', () => {
@@ -86,24 +125,16 @@ test.describe('RequestBotModal', () => {
 
     test('shows optional profile image upload', async ({mount, page}) => {
         await mount(<StoreHarness pluginState={open}><RequestBotModal/></StoreHarness>);
-        await expect(page.getByRole('button', {name: 'Choose a profile image'})).toBeVisible();
-        await expect(page.getByRole('button', {name: 'Upload image'})).toBeVisible();
+        const fileInput = page.locator('#bot-profile-image');
+        await expect(fileInput).toBeVisible();
         await expect(page.getByText('PNG or JPEG, resized to fit under 512 KB')).toBeVisible();
 
-        // Clicking the circle opens the file picker.
-        const chooser = page.waitForEvent('filechooser');
-        await page.getByTestId('bot-profile-image-pick').click();
-        const picker = await chooser;
-        expect(picker.isMultiple()).toBe(false);
-
-        // A picked image shows in the circle and can be changed or removed.
         const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8DwHwAFBQIAX8jx0gAAAABJRU5ErkJggg==', 'base64');
-        await picker.setFiles({name: 'bot.png', mimeType: 'image/png', buffer: png});
-        await expect(page.getByAltText('Bot profile preview')).toBeVisible();
-        await expect(page.getByRole('button', {name: 'Change image'})).toBeVisible();
+        await fileInput.setInputFiles({name: 'bot.png', mimeType: 'image/png', buffer: png});
+        await expect(page.getByAltText('Webhook icon preview')).toBeVisible();
         await page.getByRole('button', {name: 'Remove image'}).click();
-        await expect(page.getByAltText('Bot profile preview')).toHaveCount(0);
-        await expect(page.getByRole('button', {name: 'Choose a profile image'})).toBeVisible();
+        await expect(page.getByAltText('Webhook icon preview')).toHaveCount(0);
+        await expect(fileInput).toBeVisible();
     });
 
     test('requires a backup owner, searched among people on the home team', async ({mount, page}) => {
@@ -232,13 +263,13 @@ test.describe('RequestBotModal', () => {
     test('an outgoing webhook needs an http or https callback URL', async ({mount, page}) => {
         await mount(<StoreHarness pluginState={open}><RequestBotModal/></StoreHarness>);
         await fillRequired(page);
-        await page.getByLabel('Request an outgoing webhook').check();
+        await page.getByRole('button', {name: 'Add outgoing webhook'}).click();
         await page.getByRole('button', {name: 'Submit request'}).click();
-        await expect(page.getByRole('alert')).toHaveText('A callback URL is required for the outgoing webhook.');
+        await expect(page.getByRole('alert')).toHaveText('Webhook 1: a callback URL is required for outgoing webhooks.');
 
         await page.getByLabel('Callback URL').fill('ftp://example.com/hook');
         await page.getByRole('button', {name: 'Submit request'}).click();
-        await expect(page.getByRole('alert')).toHaveText('Callback URL must start with http:// or https://.');
+        await expect(page.getByRole('alert')).toHaveText('Webhook 1: callback URL must start with http:// or https://.');
     });
 
     test('sends both webhooks for the selected home channel', async ({mount, page}) => {
@@ -249,19 +280,23 @@ test.describe('RequestBotModal', () => {
         });
         await mount(<StoreHarness pluginState={open}><RequestBotModal/></StoreHarness>);
         await fillRequired(page, 'helper-bot', 'Helper Bot', 'Posts build results to the team channel');
-        await page.getByLabel('Request an incoming webhook').check();
-        await expect(page.locator('#iwh-name')).toHaveValue('helper-bot incoming');
-        await page.getByLabel('Request an outgoing webhook').check();
-        await page.locator('#owh-name').fill('Build relay');
-        await page.getByLabel('Callback URL').fill('https://example.com/hook');
+        await page.getByRole('button', {name: 'Add incoming webhook'}).click();
+        await expect(page.locator('#wh-name-0')).toHaveValue('helper-bot incoming');
+        await page.getByRole('button', {name: 'Add outgoing webhook'}).click();
+        await page.locator('#wh-name-1').fill('Build relay');
+        await page.locator('#wh-cb-1').fill('https://example.com/hook');
         await page.getByRole('button', {name: 'Submit request'}).click();
 
         await expect(page.getByText('Your bot account request has been submitted.')).toBeVisible();
+        await expect(page.getByLabel('Request a new bot', {exact: true})).toHaveCount(0);
+        await expect(page.getByLabel('Update a bot I own', {exact: true})).toHaveCount(0);
+        await expect(page.getByRole('button', {name: 'Close'})).toBeVisible();
         expect(sent).toMatchObject({
-            incoming_webhook_channel_id: 'chan1',
-            outgoing_webhook_channel_id: 'chan1',
-            outgoing_webhook_callback_url: 'https://example.com/hook',
             home_channel_id: 'chan1',
+            webhooks: [
+                {type: 'incoming', channel_id: 'chan1', display_name: 'helper-bot incoming'},
+                {type: 'outgoing', channel_id: 'chan1', display_name: 'Build relay', callback_url: 'https://example.com/hook'},
+            ],
         });
     });
 
@@ -277,13 +312,14 @@ test.describe('RequestBotModal', () => {
     test('Cancel closes and a reopened form starts empty', async ({mount, page}) => {
         await mount(<StoreHarness pluginState={open}><RequestBotModal/></StoreHarness>);
         await page.getByLabel('Bot username').fill('helper-bot');
-        await page.getByLabel('Request an incoming webhook').check();
+        await page.getByRole('button', {name: 'Add incoming webhook'}).click();
+        await expect(page.getByText('Webhook 1')).toBeVisible();
         await page.getByRole('button', {name: 'Cancel'}).click();
         await expect(page.getByText(TITLE)).toBeHidden();
 
         await page.getByRole('button', {name: 'harness: open bot'}).click();
         await expect(page.getByLabel('Bot username')).toHaveValue('');
-        await expect(page.getByLabel('Request an incoming webhook')).not.toBeChecked();
+        await expect(page.getByText('Webhook 1')).toBeHidden();
         await expect(page.getByLabel('Request an access token')).toBeChecked();
     });
 
@@ -304,7 +340,7 @@ test.describe('RequestBotModal', () => {
             await page.getByLabel('Purpose').fill('CI notifier for builds');
             await expect(wait).toBeVisible();
             await fillRequired(page);
-            await page.getByLabel('Request an incoming webhook').check();
+            await page.getByRole('button', {name: 'Add incoming webhook'}).click();
             const link = page.getByRole('link', {name: 'Download questionnaire'});
             const href = await link.getAttribute('href');
             expect(href).toContain('/api/v1/bot_questionnaire.pdf?');
@@ -416,6 +452,106 @@ test.describe('RequestBotModal', () => {
             await page.getByRole('button', {name: 'Submit request'}).click();
             await expect(page.getByText('Sent for approval.')).toBeVisible();
             expect(sent).not.toHaveProperty('questionnaire_id');
+        });
+    });
+
+    test.describe('manage mode', () => {
+        test('switches to the manage title and a single owned bot is preselected', async ({mount, page}) => {
+            await stubOwnedBots(page);
+            await stubMembership(page);
+            await mount(<StoreHarness pluginState={open}><RequestBotModal/></StoreHarness>);
+            await enterManageMode(page);
+            await expect(page.getByText('Update a bot you own')).toBeVisible();
+            await expect(page.getByLabel('Bot', {exact: true})).toHaveValue('bot1');
+        });
+
+        test('requires at least one change', async ({mount, page}) => {
+            await stubOwnedBots(page);
+            await stubMembership(page);
+            await mount(<StoreHarness pluginState={open}><RequestBotModal/></StoreHarness>);
+            await enterManageMode(page);
+            await expect(page.getByLabel('Bot', {exact: true})).toHaveValue('bot1');
+            await page.getByRole('button', {name: 'Submit request'}).click();
+            await expect(page.getByRole('alert')).toHaveText('Pick at least one change to request.');
+        });
+
+        test('issues a token for the owned bot', async ({mount, page}) => {
+            await stubOwnedBots(page);
+            await stubMembership(page);
+            const sent = await captureManageSubmit(page);
+            await mount(<StoreHarness pluginState={open}><RequestBotModal/></StoreHarness>);
+            await enterManageMode(page);
+            await expect(page.getByLabel('Bot', {exact: true})).toHaveValue('bot1');
+            await page.getByLabel('Issue / rotate access token', {exact: true}).check();
+            await page.getByRole('button', {name: 'Submit request'}).click();
+            await expect(page.getByText('Update sent.')).toBeVisible();
+            expect(sent.body).toMatchObject({bot_user_id: 'bot1', issue_token: true});
+        });
+
+        test('disabling a bot hides the other actions and sends only disable_bot', async ({mount, page}) => {
+            await stubOwnedBots(page);
+            await stubMembership(page);
+            const sent = await captureManageSubmit(page);
+            await mount(<StoreHarness pluginState={open}><RequestBotModal/></StoreHarness>);
+            await enterManageMode(page);
+            await expect(page.getByLabel('Bot', {exact: true})).toHaveValue('bot1');
+            await page.getByLabel('Disable this bot', {exact: true}).check();
+            await expect(page.getByLabel('Issue / rotate access token', {exact: true})).toBeHidden();
+            await page.getByRole('button', {name: 'Submit request'}).click();
+            await expect(page.getByText('Update sent.')).toBeVisible();
+            expect(sent.body).toMatchObject({bot_user_id: 'bot1', disable_bot: true});
+            expect(sent.body).not.toHaveProperty('issue_token');
+        });
+
+        test('picks a bot, adds a webhook on a current channel, and removes another', async ({mount, page}) => {
+            await stubOwnedBots(page, TWO_BOTS);
+            await stubMembership(page);
+            const sent = await captureManageSubmit(page, {});
+            await mount(<StoreHarness pluginState={open}><RequestBotModal/></StoreHarness>);
+            await enterManageMode(page);
+            await page.getByLabel('Bot', {exact: true}).selectOption('bot1');
+            await page.getByRole('button', {name: 'Add incoming webhook'}).click();
+            await expect(page.locator('#wh-name-0')).toHaveValue('helper incoming');
+            await expect(page.locator('#wh-ch-0')).toHaveValue('chan1');
+            await page.getByRole('button', {name: 'Add channel membership…'}).click();
+            await selectChipOption(page, 'Remove from channels', 'chan2');
+            await expect(page.getByRole('button', {name: 'Remove ~ops'})).toBeVisible();
+            await page.getByRole('button', {name: 'Submit request'}).click();
+            await expect(page.getByText('Your bot update request has been submitted for approval.')).toBeVisible();
+            await expect(page.getByLabel('Request a new bot', {exact: true})).toHaveCount(0);
+            await expect(page.getByLabel('Update a bot I own', {exact: true})).toHaveCount(0);
+            await expect(page.getByRole('button', {name: 'Close'})).toBeVisible();
+            expect(sent.body).toMatchObject({
+                bot_user_id: 'bot1',
+                webhooks: [{type: 'incoming', channel_id: 'chan1', display_name: 'helper incoming'}],
+                remove_channel_ids: ['chan2'],
+            });
+        });
+
+        test('adds a team and channel, then sets that channel as the new home', async ({mount, page}) => {
+            await stubOwnedBots(page);
+            await stubMembership(page, []);
+            const sent = await captureManageSubmit(page);
+            await mount(<StoreHarness pluginState={open}><RequestBotModal/></StoreHarness>);
+            await enterManageMode(page);
+            await expect(page.getByLabel('Bot', {exact: true})).toHaveValue('bot1');
+            await page.getByRole('button', {name: 'Add channel membership…'}).click();
+            await selectChipOption(page, 'Add to teams', 'team2');
+            await expect(page.getByRole('button', {name: 'Remove Crimson'})).toBeVisible();
+            await expect(page.getByLabel('Add to channels')).toBeEnabled();
+            await selectChipOption(page, 'Add to channels', 'chan9');
+            await expect(page.getByRole('button', {name: 'Remove ~alerts'})).toBeVisible();
+            await page.getByLabel('Change home channel', {exact: true}).check();
+            await page.getByLabel('New home channel').selectOption('chan9');
+            await page.getByRole('button', {name: 'Submit request'}).click();
+            await expect(page.getByText('Update sent.')).toBeVisible();
+            expect(sent.body).toMatchObject({
+                bot_user_id: 'bot1',
+                join_team_ids: ['team2'],
+                join_channel_ids: ['chan9'],
+                home_team_id: 'team2',
+                home_channel_id: 'chan9',
+            });
         });
     });
 });

@@ -1192,7 +1192,7 @@ var (
 		routeIncomingWebhookDialog, routeOutgoingWebhookDialog,
 		routeSubmitTeamCreationWebapp, routeSubmitTeamAdminWebapp,
 		routeSubmitTeamMemberWebapp, routeSubmitTeamGuestWebapp,
-		routeSubmitBotWebapp, routeSubmitIncomingWebhookWebapp,
+		routeSubmitBotWebapp, routeSubmitBotManageWebapp, routeSubmitIncomingWebhookWebapp,
 		routeSubmitOutgoingWebhookWebapp,
 		routeSubmitBugReportWebapp, routeBugReportDialog,
 		routeSubmitBotTransferWebapp, routeSubmitWebhookTransferWebapp,
@@ -1202,13 +1202,14 @@ var (
 	lookupRoutes          = []string{
 		routePrefixes, routeTeams, routeChannels, routeUserAutocomplete, routeBotAutocomplete,
 		routeSidebarCategories, routeConfig, routeBotForm, routeAuditExport, routeAuditRequests, routeAuditRequest, routeAuditBotForensic, routeAuditAccess,
-		routeMyRequests, routeTransferableAssets, routeBotQuestionnaire, routeBotQuestionnairePDF, routeQuestionnaireTemplate, routeQuestionnaireTemplatePDF,
+		routeMyRequests, routeTransferableAssets, routeOwnedBots, routeBotMembershipChannels, routeBotQuestionnaire, routeBotQuestionnairePDF, routeQuestionnaireTemplate, routeQuestionnaireTemplatePDF,
 	}
 	actionRoutes = []string{
 		routeApprove, routeDeny, routeWithdraw, routeApproveAdmin, routeDenyAdmin,
 		routeApproveTeam, routeDenyTeam, routeApproveTeamAdmin, routeDenyTeamAdmin,
 		routeApproveTeamMember, routeDenyTeamMember, routeApproveTeamGuest, routeDenyTeamGuest,
-		routeApproveBot, routeDenyBot, routeApproveWebhook, routeDenyWebhook,
+		routeApproveBot, routeDenyBot, routeApproveBotManage, routeDenyBotManage,
+		routeApproveWebhook, routeDenyWebhook,
 		routeApproveBotTransfer, routeDenyBotTransfer,
 		routeApproveWebhookTransfer, routeDenyWebhookTransfer,
 		routeApproveAuditExport, routeDenyAuditExport, routeAcknowledgeBugReport,

@@ -213,14 +213,22 @@ export const isWebhookTransferModalOpen = (state: GlobalState): boolean => {
     return Boolean(pluginState?.webhookTransferModalOpen);
 };
 
-// isCurrentUserTeamAdmin returns true when the logged-in user is already a
-// Team Admin (or System Admin) in the given team. Used to hide the
-// "Request Team Admin" menu item for users who already have that role.
-export const isCurrentUserTeamAdmin = (state: GlobalState, teamId: string): boolean => {
+// isCurrentUserSystemAdmin is true when the logged-in user holds system_admin.
+// Used to hide request tiles/menus that System Admins can already do themselves
+// (channel, channel admin, team, team members).
+export const isCurrentUserSystemAdmin = (state: GlobalState): boolean => {
     const users = state?.entities?.users;
     const currentUserId = users?.currentUserId ?? '';
     const systemRoles = (currentUserId ? users?.profiles?.[currentUserId]?.roles : '') ?? '';
-    if (systemRoles.split(' ').includes('system_admin')) {
+    return systemRoles.split(' ').includes('system_admin');
+};
+
+// isCurrentUserTeamAdmin returns true when the logged-in user is already a
+// Team Admin (or System Admin) in the given team. Used to hide the
+// "Request Team Admin" / "Request Team Members" affordances for users who
+// already have that authority on the current team.
+export const isCurrentUserTeamAdmin = (state: GlobalState, teamId: string): boolean => {
+    if (isCurrentUserSystemAdmin(state)) {
         return true;
     }
     const myMember = teamId ? state.entities?.teams?.myMembers?.[teamId] : undefined;
@@ -272,6 +280,26 @@ export const currentUserCanCreateChannelInTeam = (state: GlobalState, teamId: st
         return false;
     }
     return haveITeamPermission(state, teamId, PERMISSION_CREATE_PUBLIC_CHANNEL) ||
+        haveITeamPermission(state, teamId, PERMISSION_CREATE_PRIVATE_CHANNEL);
+};
+
+// currentUserCanCreateAllChannelTypesInTeam is true only when the permission
+// scheme grants BOTH create_public_channel and create_private_channel for this
+// team (System Admins short-circuit). The "Request a Channel" tile hides only
+// in this case: a user who can make just one type (for example a scheme that
+// allows public channels but routes private ones through requests) still needs
+// the request flow for the other, so the tile must stay for them.
+export const currentUserCanCreateAllChannelTypesInTeam = (state: GlobalState, teamId: string): boolean => {
+    const users = state.entities?.users;
+    const currentUserId = users?.currentUserId ?? '';
+    const systemRoles = (currentUserId ? users?.profiles?.[currentUserId]?.roles : '') ?? '';
+    if (systemRoles.split(/\s+/).includes('system_admin')) {
+        return true;
+    }
+    if (!teamId) {
+        return false;
+    }
+    return haveITeamPermission(state, teamId, PERMISSION_CREATE_PUBLIC_CHANNEL) &&
         haveITeamPermission(state, teamId, PERMISSION_CREATE_PRIVATE_CHANNEL);
 };
 

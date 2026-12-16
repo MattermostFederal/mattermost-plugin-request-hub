@@ -117,7 +117,7 @@
                 "display_name": "Allow bug and feedback reports",
                 "type": "bool",
                 "default": true,
-                "help_text": "When enabled, any user can file a bug or feedback report about Request Hub. Reports post to the audit channel for System Admins to acknowledge (not approve/deny)."
+                "help_text": "When enabled, any user can file a bug or feedback report about Request Hub. Reports post to Mattermost: Bug Reports (System Admins only) for acknowledge (not approve/deny). Thread replies relay both ways after acknowledge."
             },
             {
                 "key": "AllowBotTransferRequests",
