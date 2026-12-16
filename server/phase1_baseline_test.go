@@ -174,6 +174,7 @@ func TestOnConfigurationChange_NewApprovalTeamEnsuresEverySharedChannel(t *testi
 		"mattermost-webhook-requests",
 		"mattermost-team-requests",
 		"mattermost-audit-requests",
+		"mattermost-bug-reports",
 	}
 	var mu sync.Mutex
 	looked := map[string]bool{}
@@ -189,6 +190,7 @@ func TestOnConfigurationChange_NewApprovalTeamEnsuresEverySharedChannel(t *testi
 	api.On("GetUsers", mock.Anything).Return([]*model.User{}, nil).Maybe()
 	api.On("GetTeamMembers", "team-hq", mock.Anything, mock.Anything).Return([]*model.TeamMember{}, nil).Maybe()
 	api.On("KVGet", mock.Anything).Return(nil, nil).Maybe()
+	api.On("KVList", mock.Anything, mock.Anything).Return([]string{}, nil).Maybe()
 	api.On("GetChannelMembers", mock.Anything, mock.Anything, mock.Anything).Return(model.ChannelMembers{}, nil).Maybe()
 	done := make(chan struct{})
 	api.On("GetTeams").Run(func(mock.Arguments) { close(done) }).Return([]*model.Team{}, nil).Once()

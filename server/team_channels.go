@@ -170,6 +170,7 @@ func (p *Plugin) ensureRootApprovalChannel() *model.Channel {
 			"• Team creation / Team Admin → `mattermost-team-requests`\n" +
 			"• Bot accounts → `mattermost-bot-requests`\n" +
 			"• Webhooks → `mattermost-webhook-requests`\n" +
+			"• Bug / feedback reports → `mattermost-bug-reports`\n" +
 			"• Audit trail → `mattermost-audit-requests`\n\n" +
 			"Configure routing in **System Console → Plugins → Mattermost Request Hub**. " +
 			"Open the channel bookmark for the full admin guide.",
@@ -433,6 +434,22 @@ func (p *Plugin) ensureAuditChannel() *model.Channel {
 	)
 }
 
+// ensureBugReportChannel returns the dedicated System Admin channel for
+// Request Hub bug and feedback reports. Kept out of Team Admin visibility
+// seeding so only System Admins see reporter content. Forces the managed
+// "Mattermost: Request Hub" sidebar category like other ticket channels.
+func (p *Plugin) ensureBugReportChannel() *model.Channel {
+	ch := p.ensureNamedApprovalChannel(
+		"mattermost-bug-reports",
+		"Mattermost: Bug Reports",
+		"Bug and feedback reports about Request Hub — System Admins acknowledge (not approve/deny).",
+	)
+	if ch != nil {
+		p.forceTicketChannelCategory(ch)
+	}
+	return ch
+}
+
 // ensureTeamApprovalChannel returns the per-team approval channel, creating it
 // (and adding all current Team Admins as members) if it doesn't already exist.
 // Safe to call concurrently — if two calls race to create the same channel, the
@@ -679,6 +696,7 @@ func (p *Plugin) requestChannels() []*model.Channel {
 		p.ensureWebhookApprovalChannel,
 		p.ensureTeamCreationApprovalChannel,
 		p.ensureAuditChannel,
+		p.ensureBugReportChannel,
 	} {
 		if ch := ensure(); ch != nil {
 			channels = append(channels, ch)
@@ -755,6 +773,7 @@ func (p *Plugin) reconcileManagedSidebarCategoriesLight() {
 		"mattermost-webhook-requests",
 		"mattermost-team-requests",
 		"mattermost-audit-requests",
+		"mattermost-bug-reports",
 	}
 	for _, name := range names {
 		ch, appErr := p.API.GetChannelByName(team.Id, name, false)
@@ -875,6 +894,7 @@ func (p *Plugin) primaryTicketChannels() []*model.Channel {
 		p.ensureWebhookApprovalChannel,
 		p.ensureTeamCreationApprovalChannel,
 		p.ensureAuditChannel,
+		p.ensureBugReportChannel,
 	} {
 		if ch := ensure(); ch != nil {
 			out = append(out, ch)
@@ -893,6 +913,7 @@ func (p *Plugin) primaryTicketChannelsForVisibility() []*model.Channel {
 		p.ensureWebhookApprovalChannel,
 		p.ensureTeamCreationApprovalChannelForVisibility,
 		p.ensureAuditChannel,
+		p.ensureBugReportChannel,
 	} {
 		if ch := ensure(); ch != nil {
 			out = append(out, ch)
@@ -940,6 +961,7 @@ func (p *Plugin) primaryVisibilityChannels() []*model.Channel {
 		"mattermost-channel-requests",
 		"mattermost-team-requests",
 		"mattermost-audit-requests",
+		"mattermost-bug-reports",
 	})
 }
 
@@ -986,6 +1008,7 @@ func (p *Plugin) evictStalePrimaryVisibilityForNamedTeam(teamName string) {
 		"mattermost-channel-requests",
 		"mattermost-team-requests",
 		"mattermost-audit-requests",
+		"mattermost-bug-reports",
 	}) {
 		if ch == nil {
 			continue
@@ -1013,7 +1036,11 @@ func (p *Plugin) primaryTAVisibilityChannels() []*model.Channel {
 		}
 	}
 	if p.auditChannelMayIncludeTeamAdmins() {
-		if ch := p.ensureAuditChannel(); ch != nil {
+		// Hold back only the audit channel, and only while an open bug report
+		// card is actually sitting in it: seeding Team Admins there would
+		// expose a legacy card. Root / team-requests seeding is never blocked
+		// by bug reports. The periodic sync migrates those cards out.
+		if ch := p.ensureAuditChannel(); ch != nil && !p.auditChannelHasOpenBugCards(ch.Id) {
 			out = append(out, ch)
 		}
 	}
@@ -1109,9 +1136,11 @@ func (p *Plugin) syncPrimaryTeamAdminVisibility() {
 	if err != nil || team == nil {
 		return
 	}
-	// Before the members arrive, not after: reports filed while the audit
-	// channel was System Admin-only must not be sitting there when Team
-	// Admins are seeded into it.
+	// Migrate any open bug report cards out of the audit channel into
+	// Mattermost: Bug Reports before seeding. This no longer blocks seeding
+	// wholesale: primaryTAVisibilityChannels holds back only the audit
+	// channel, and only while a bug card is actually posted in it, so root /
+	// team / bot / webhook / channel-request seeding always proceeds.
 	p.redactBugReportAuditCards()
 	channels := p.primaryTAVisibilityChannels()
 	adminIDs := p.listTeamAdminIDs(team.Id)
@@ -1133,7 +1162,8 @@ func (p *Plugin) ensurePrimaryTeamAdminVisibilityForUser(userID string) {
 	if userID == "" || userID == p.botUserID || !p.isApprovalTeamAdmin(userID) {
 		return
 	}
-	p.redactBugReportAuditCards()
+	// primaryTAVisibilityChannels holds back the audit channel on its own while
+	// a bug card is still in it, so the other channels seed regardless.
 	for _, ch := range p.primaryTAVisibilityChannels() {
 		p.seedTAVisibility(ch, userID)
 	}
@@ -1172,7 +1202,8 @@ func (p *Plugin) reconcilePrimaryTeamAdminVisibilityForUser(user *model.User) {
 	if !isTeamAdminMember(member) {
 		return
 	}
-	p.redactBugReportAuditCards()
+	// primaryTAVisibilityChannels holds back the audit channel on its own while
+	// a bug card is still in it, so the other channels seed regardless.
 	for _, ch := range p.primaryTAVisibilityChannels() {
 		p.seedTAVisibility(ch, user.Id)
 	}
@@ -1304,6 +1335,9 @@ func (p *Plugin) keepSeededTeamAdminOnChannel(ch *model.Channel, approvalTeamID 
 		return cfg.AllowApprovalTeamAdminsForTeamRequests
 	case "mattermost-audit-requests":
 		return p.auditChannelMayIncludeTeamAdmins()
+	case "mattermost-bug-reports":
+		// Reporter content is System Admin-only; never seed Team Admins.
+		return false
 	case "mattermost-channel-requests":
 		if approvalTeamID != "" && ch.TeamId == approvalTeamID {
 			if cfg.PerTeamApprovalChannels {

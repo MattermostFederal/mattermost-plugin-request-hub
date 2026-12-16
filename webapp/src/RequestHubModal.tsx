@@ -11,6 +11,9 @@ import {
     getChannelType,
     getCurrentChannelId,
     getCurrentTeamId,
+    currentUserCanCreateAllChannelTypesInTeam,
+    isCurrentUserChannelAdmin,
+    isCurrentUserSystemAdmin,
     isCurrentUserTeamAdmin,
     isHubModalOpen,
     openAdminRequestModal,
@@ -20,7 +23,6 @@ import {
     openBotTransferModal,
     openIncomingWebhookModal,
     openBugReportModal,
-    openOutgoingWebhookModal,
     openRequestModal,
     openTeamAdminRequestModal,
     openTeamCreationModal,
@@ -130,6 +132,9 @@ export const RequestHubModal = () => {
     const channelType = useSelector((state: GlobalState) => getChannelType(state, channelId));
     const inTeamChannel = channelType === 'O' || channelType === 'P';
     const alreadyTeamAdmin = useSelector((state: GlobalState) => isCurrentUserTeamAdmin(state, teamId));
+    const alreadyChannelAdmin = useSelector((state: GlobalState) => isCurrentUserChannelAdmin(state, channelId));
+    const isSystemAdmin = useSelector((state: GlobalState) => isCurrentUserSystemAdmin(state));
+    const canCreateChannel = useSelector((state: GlobalState) => currentUserCanCreateAllChannelTypesInTeam(state, teamId));
     const [enabled, setEnabled] = useState<EnabledRequestTypes>(defaultEnabled);
 
     // Hidden until the server says otherwise: System Admins get the audit
@@ -179,6 +184,12 @@ export const RequestHubModal = () => {
             description: 'Ask for a new public or private channel to be created.',
             action: openRequestModal,
             enabled: enabled.channel,
+
+            // Hide only when the user can already create BOTH public and
+            // private channels here (System Admins, or a scheme that grants
+            // both). A user who can make just one type still needs the request
+            // flow for the other, so the tile stays for them.
+            hidden: canCreateChannel,
         },
         {
             icon: '⭐',
@@ -187,6 +198,9 @@ export const RequestHubModal = () => {
             action: () => openAdminRequestModal(channelId),
             enabled: enabled.channelAdmin,
             requiresTeamChannel: true,
+
+            // Channel Admins (and System Admins) can manage members themselves.
+            hidden: alreadyChannelAdmin,
         },
         {
             icon: '🏢',
@@ -194,6 +208,7 @@ export const RequestHubModal = () => {
             description: 'Ask for a new team to be created.',
             action: openTeamCreationModal,
             enabled: enabled.team,
+            hidden: isSystemAdmin,
         },
         {
             icon: '🔑',
@@ -209,6 +224,10 @@ export const RequestHubModal = () => {
             description: 'Ask to add existing users or bots to your current team.',
             action: openTeamMemberRequestModal,
             enabled: enabled.teamMember,
+
+            // Team Admins (and System Admins) can add members themselves on
+            // teams they administer — only hide for the current team.
+            hidden: alreadyTeamAdmin,
         },
         {
             icon: '✉️',
@@ -229,49 +248,28 @@ export const RequestHubModal = () => {
             iconFontSize: 16,
         },
         {
-            icon: '📥',
-            title: 'Request Incoming Webhook',
-            description: 'Post messages into a channel from an external system.',
+            icon: '🔗',
+            title: 'Request a Webhook',
+            description: 'Create an incoming or outgoing webhook for a channel.',
             action: openIncomingWebhookModal,
-            enabled: enabled.webhook,
 
             // Any team the user is on, not tied to the approval/primary team.
-            // A webhook belongs to a public or private channel, so the tile is
-            // hidden in DMs and group messages like the channel-header item.
+            // Incoming works in public or private channels; outgoing needs a
+            // public channel and is gated inside the form. Hide in DMs/GMs.
+            enabled: enabled.webhook,
             requiresTeam: true,
             requiresTeamChannel: true,
         },
         {
-            icon: '📤',
-            title: 'Request Outgoing Webhook',
-            description: 'Send channel messages to an external endpoint.',
-            action: openOutgoingWebhookModal,
-            enabled: enabled.webhook,
-
-            // Outgoing webhooks can only watch public channels.
-            requiresTeam: true,
-            requiresPublicChannel: true,
-        },
-        {
-            icon: '🐞',
-            title: 'Report a Bug or Feedback',
-            description: 'Tell System Admins about a Request Hub problem or suggestion.',
-            action: openBugReportModal,
-            enabled: enabled.bugReport,
-        },
-        {
             icon: '🔁',
-            title: 'Transfer or Retire a Bot',
-            description: 'Hand an RH-managed bot to a new owner, or retire it.',
-            action: openBotTransferModal,
-            enabled: enabled.botTransfer,
-        },
-        {
-            icon: '🔀',
-            title: 'Transfer or Retire a Webhook',
-            description: 'Reassign or retire a Request Hub-managed webhook.',
-            action: openWebhookTransferModal,
-            enabled: enabled.webhookTransfer,
+            title: 'Transfer or Retire',
+            description: 'Hand off or retire an RH-managed bot or webhook.',
+
+            // Transfer toggles alone gate this tile (server AllowBotTransfer /
+            // AllowWebhookTransfer). New bot/webhook create can be off while
+            // owners still hand off or retire what they already have.
+            action: () => (enabled.botTransfer ? openBotTransferModal() : openWebhookTransferModal()),
+            enabled: enabled.botTransfer || enabled.webhookTransfer,
         },
     ];
 
@@ -408,6 +406,31 @@ export const RequestHubModal = () => {
                         </span>
                     </span>
                 </a>
+
+                {enabled.bugReport ? (
+                    <button
+                        style={{...cardStyle, marginTop: 16, flexDirection: 'row', alignItems: 'center', gap: 14}}
+                        onClick={() => open(openBugReportModal)}
+                        onMouseEnter={(e) => {
+                            (e.currentTarget as HTMLButtonElement).style.background =
+                                'var(--center-channel-color-08, rgba(61,60,64,0.08))';
+                        }}
+                        onMouseLeave={(e) => {
+                            (e.currentTarget as HTMLButtonElement).style.background = 'transparent';
+                        }}
+                    >
+                        <span
+                            style={iconBoxStyle}
+                            aria-hidden={true}
+                        >{'🐞'}</span>
+                        <span style={{display: 'flex', flexDirection: 'column', gap: 4}}>
+                            <span style={{fontWeight: 600, fontSize: 14}}>{'Report a Bug or Feedback'}</span>
+                            <span style={{fontSize: 13, opacity: 0.7, lineHeight: 1.4}}>
+                                {'Tell System Admins about a Request Hub problem or suggestion.'}
+                            </span>
+                        </span>
+                    </button>
+                ) : null}
             </div>
         </div>
     );

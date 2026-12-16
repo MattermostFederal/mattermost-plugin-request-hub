@@ -1,11 +1,11 @@
 import type {Page} from '@playwright/test';
 import React from 'react';
 
-import {BotTransferModal, WebhookTransferModal} from './RequestTransferModal';
+import {BotTransferModal, TransferModal, WebhookTransferModal} from './RequestTransferModal';
 import {StoreHarness} from './StoreHarness';
 
 import {expect, test} from '../playwright/ct-coverage';
-import {API} from '../playwright/ct-helpers';
+import {API, configLoaded, routeConfig} from '../playwright/ct-helpers';
 
 const BOT_TITLE = 'Transfer or retire a bot';
 const WEBHOOK_TITLE = 'Transfer or retire a webhook';
@@ -42,6 +42,11 @@ async function pickAlice(page: Page) {
 }
 
 test.describe('BotTransferModal', () => {
+    test.beforeEach(async ({page}) => {
+        // Bot-only so these tests stay on the bot form without kind radios.
+        await routeConfig(page, {webhook: false, webhook_transfer: false});
+    });
+
     test('renders nothing while closed', async ({mount, page}) => {
         await mount(<StoreHarness><BotTransferModal/></StoreHarness>);
         await expect(page.getByText(BOT_TITLE)).toBeHidden();
@@ -160,6 +165,10 @@ test.describe('BotTransferModal', () => {
 });
 
 test.describe('WebhookTransferModal', () => {
+    test.beforeEach(async ({page}) => {
+        await routeConfig(page, {bot: false, bot_transfer: false});
+    });
+
     test('renders nothing while closed', async ({mount, page}) => {
         await mount(<StoreHarness><WebhookTransferModal/></StoreHarness>);
         await expect(page.getByText(WEBHOOK_TITLE)).toBeHidden();
@@ -205,5 +214,27 @@ test.describe('WebhookTransferModal', () => {
             new_owner_username: '',
             note: '',
         });
+    });
+});
+
+test.describe('TransferModal kind picker', () => {
+    test('shows bot/webhook radios when both areas are on, defaults to bot', async ({mount, page}) => {
+        await routeConfig(page);
+        await routeAssets(page, {...botsPayload, ...webhooksPayload, bots: botsPayload.bots, webhooks: webhooksPayload.webhooks});
+        await mount(<StoreHarness pluginState={botOpen}><TransferModal/></StoreHarness>);
+        await configLoaded(page);
+        await expect(page.getByRole('heading', {name: BOT_TITLE})).toBeVisible();
+        await expect(page.getByRole('radio', {name: 'Transfer or Retire a Bot'})).toBeChecked();
+        await page.getByRole('radio', {name: 'Transfer or Retire a Webhook'}).check();
+        await expect(page.getByRole('heading', {name: WEBHOOK_TITLE})).toBeVisible();
+        await expect(page.getByLabel('Webhook', {exact: true})).toBeVisible();
+    });
+
+    test('hides radios when only one area is on', async ({mount, page}) => {
+        await routeConfig(page, {webhook: false, webhook_transfer: false});
+        await routeAssets(page, botsPayload);
+        await mount(<StoreHarness pluginState={botOpen}><TransferModal/></StoreHarness>);
+        await configLoaded(page);
+        await expect(page.getByRole('radio', {name: /Transfer or Retire/})).toHaveCount(0);
     });
 });

@@ -17,12 +17,13 @@ const privateEntities = {
 test.describe('RequestOutgoingWebhookModal', () => {
     test('renders nothing while closed', async ({mount, page}) => {
         await mount(<StoreHarness><RequestOutgoingWebhookModal/></StoreHarness>);
-        await expect(page.getByText(TITLE)).toBeHidden();
+        await expect(page.getByRole('heading', {name: TITLE})).toBeHidden();
     });
 
     test('names the source channel and team', async ({mount, page}) => {
         await mount(<StoreHarness pluginState={open}><RequestOutgoingWebhookModal/></StoreHarness>);
         await expect(page.getByText('Town Square(Team: Team One)')).toBeVisible();
+        await expect(page.getByRole('radio', {name: 'Outgoing Webhook'})).toBeChecked();
     });
 
     test('shows the channel ID and no team when the names are unknown', async ({mount, page}) => {
@@ -81,8 +82,8 @@ test.describe('RequestOutgoingWebhookModal', () => {
         await expect(page.getByText('Sent for approval.')).toBeVisible();
         expect(sent).toEqual({channel_id: 'chan1', display_name: 'Alert relay', callback_url: 'http://example.com/hook', description: 'Forwards alerts.'});
 
-        await page.getByRole('button', {name: 'Close'}).click();
-        await expect(page.getByText(TITLE)).toBeHidden();
+        await page.locator('button.btn-primary', {hasText: 'Close'}).click();
+        await expect(page.getByRole('heading', {name: TITLE})).toBeHidden();
     });
 
     test('shows a default message and leaves out an empty description', async ({mount, page}) => {
@@ -132,7 +133,7 @@ test.describe('RequestOutgoingWebhookModal', () => {
         await page.getByLabel('Title').fill('Alert relay');
         await page.getByLabel('Callback URL').fill('https://example.com/hook');
         await page.getByRole('button', {name: 'Cancel'}).click();
-        await expect(page.getByText(TITLE)).toBeHidden();
+        await expect(page.getByRole('heading', {name: TITLE})).toBeHidden();
 
         await page.getByRole('button', {name: 'harness: open outgoing'}).click();
         await expect(page.getByLabel('Title')).toHaveValue('');
@@ -141,14 +142,14 @@ test.describe('RequestOutgoingWebhookModal', () => {
 
     test('Escape and the overlay close, clicking the dialog does not', async ({mount, page}) => {
         await mount(<StoreHarness pluginState={open}><RequestOutgoingWebhookModal/></StoreHarness>);
-        await page.getByText(TITLE).click();
-        await expect(page.getByText(TITLE)).toBeVisible();
+        await page.getByRole('heading', {name: TITLE}).click();
+        await expect(page.getByRole('heading', {name: TITLE})).toBeVisible();
         await page.mouse.click(5, 5);
-        await expect(page.getByText(TITLE)).toBeHidden();
+        await expect(page.getByRole('heading', {name: TITLE})).toBeHidden();
 
         await page.getByRole('button', {name: 'harness: open outgoing'}).click();
-        await expect(page.getByLabel('Title')).toBeFocused();
+        await expect(page.getByRole('button', {name: 'Close'})).toBeFocused();
         await page.keyboard.press('Escape');
-        await expect(page.getByText(TITLE)).toBeHidden();
+        await expect(page.getByRole('heading', {name: TITLE})).toBeHidden();
     });
 });

@@ -182,6 +182,10 @@ export const RequestBotModal = () => {
     const [error, setError] = useState('');
     const [success, setSuccess] = useState('');
 
+    // After create or manage submit, drop the mode radios so the dialog is
+    // success + Close only — another bot action means a new hub request.
+    const [submitted, setSubmitted] = useState(false);
+
     const reset = () => {
         setUsername('');
         setDisplayName('');
@@ -208,6 +212,7 @@ export const RequestBotModal = () => {
         questionnaireUpload.current++;
         setError('');
         setSuccess('');
+        setSubmitted(false);
         setSubmitting(false);
         setMode('create');
     };
@@ -488,6 +493,7 @@ export const RequestBotModal = () => {
                 return;
             }
             setSuccess(result.message || 'Your bot account request has been submitted.');
+            setSubmitted(true);
         } catch {
             setError('Could not reach the server. Please check your connection and try again.');
         } finally {
@@ -545,31 +551,36 @@ export const RequestBotModal = () => {
                     </p>
                 ) : null}
 
-                <div style={{display: 'flex', gap: 16, flexWrap: 'wrap', marginBottom: 16}}>
-                    <label style={{display: 'inline-flex', alignItems: 'center', gap: 6, fontWeight: 600, cursor: 'pointer'}}>
-                        <input
-                            type='radio'
-                            name='bot-request-mode'
-                            checked={mode === 'create'}
-                            disabled={submitting}
-                            onChange={() => setMode('create')}
-                        />
-                        {'Request a new bot'}
-                    </label>
-                    <label style={{display: 'inline-flex', alignItems: 'center', gap: 6, fontWeight: 600, cursor: 'pointer'}}>
-                        <input
-                            type='radio'
-                            name='bot-request-mode'
-                            checked={mode === 'manage'}
-                            disabled={submitting}
-                            onChange={() => setMode('manage')}
-                        />
-                        {'Update a bot I own'}
-                    </label>
-                </div>
+                {!submitted && (
+                    <div style={{display: 'flex', gap: 16, flexWrap: 'wrap', marginBottom: 16}}>
+                        <label style={{display: 'inline-flex', alignItems: 'center', gap: 6, fontWeight: 600, cursor: 'pointer'}}>
+                            <input
+                                type='radio'
+                                name='bot-request-mode'
+                                checked={mode === 'create'}
+                                disabled={submitting}
+                                onChange={() => setMode('create')}
+                            />
+                            {'Request a new bot'}
+                        </label>
+                        <label style={{display: 'inline-flex', alignItems: 'center', gap: 6, fontWeight: 600, cursor: 'pointer'}}>
+                            <input
+                                type='radio'
+                                name='bot-request-mode'
+                                checked={mode === 'manage'}
+                                disabled={submitting}
+                                onChange={() => setMode('manage')}
+                            />
+                            {'Update a bot I own'}
+                        </label>
+                    </div>
+                )}
 
                 {mode === 'manage' && (
-                    <ManageBotPanel onClose={close}/>
+                    <ManageBotPanel
+                        onClose={close}
+                        onSubmitted={() => setSubmitted(true)}
+                    />
                 )}
                 {mode === 'create' && success && (
                     <div>

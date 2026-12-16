@@ -569,11 +569,13 @@ func TestMigrateTicketChannelsToManagedCategory_PlacesEachChannelOnce(t *testing
 		Return(pluginChannelIn("hookch", "mattermost-webhook-requests", "t1"), nil)
 	api.On("GetChannelByName", "t1", "mattermost-team-requests", true).
 		Return(pluginChannelIn("teamch", "mattermost-team-requests", "t1"), nil)
+	api.On("GetChannelByName", "t1", "mattermost-bug-reports", true).
+		Return(pluginChannelIn("bugch", "mattermost-bug-reports", "t1"), nil)
 	// The audit name is held by someone else's channel, so it is left out.
 	api.On("GetChannelByName", "t1", "mattermost-audit-requests", true).Return(takenChannel("other"), nil)
 	stubRefuseAdopt(api, "other")
 	api.On("GetChannelByName", "t2", "mattermost-channel-requests", false).Return(nil, testAppErr("not found"))
-	// forceTicketChannelCategory for the team-requests channel: no System Admins.
+	// forceTicketChannelCategory for team-requests / bug-reports: no System Admins.
 	api.On("GetUsers", mock.Anything).Return([]*model.User{}, nil)
 
 	api.On("GetTeams").Return([]*model.Team{{Id: "t1"}, {Id: "t2"}}, nil)
@@ -583,11 +585,11 @@ func TestMigrateTicketChannelsToManagedCategory_PlacesEachChannelOnce(t *testing
 
 	p.migrateTicketChannelsToManagedCategory()
 
-	// root (also the t1 per-team channel), bot, webhook and team channels.
-	api.AssertNumberOfCalls(t, "GetUsersInChannel", 4)
+	// root (also the t1 per-team channel), bot, webhook, team and bug channels.
+	api.AssertNumberOfCalls(t, "GetUsersInChannel", 5)
 	api.AssertNotCalled(t, "GetChannelSidebarCategories", mock.Anything, mock.Anything)
 	api.AssertCalled(t, "LogInfo", "sidebar migration: ticket channels forced into Mattermost: Request Hub category",
-		"channels", 4, "member_placements", 0)
+		"channels", 5, "member_placements", 0)
 }
 
 // --- placeChannelMembersInManagedCategory ---
