@@ -65,12 +65,37 @@ func (p *Plugin) auditAccess(user *model.User) (canView, canRequest bool) {
 	if user.IsSystemAdmin() {
 		return true, !p.getConfiguration().AllowDirectAuditExport
 	}
-	isSecurity, err := p.canApproveStep(user, stepSecurity)
+	return false, p.canRequestAuditExport(user)
+}
+
+// canRequestAuditExport is true for the active two-step security pool and
+// for members of SecurityApproverGroup (default security-approvers).
+//
+// The group check runs even when TwoStepApproverMode is not usergroup, so
+// Request Audit Export stays available to that Mattermost group when mode
+// is system_admin or attribute (setup backup, or after a config-key wipe
+// that left the pool mode off usergroup while the group still exists).
+func (p *Plugin) canRequestAuditExport(user *model.User) bool {
+	if user == nil {
+		return false
+	}
+	ok, err := p.canApproveStep(user, stepSecurity)
 	if err != nil {
 		p.API.LogWarn("security approver check failed for the audit export", "user_id", user.Id, "error", err.Error())
-		return false, false
+		return false
 	}
-	return false, isSecurity
+	if ok {
+		return true
+	}
+	groupName := p.getConfiguration().approverGroupName(stepSecurity)
+	in, err := p.userInApproverGroup(user.Id, groupName)
+	if err != nil {
+		// Missing group or custom groups disallowed: not an audit requester
+		// via the group path. Do not Warn — hub opens call this often when
+		// the group simply is not the active two-step pool.
+		return false
+	}
+	return in
 }
 
 // checkExportFilter refuses a filter the export can't use.

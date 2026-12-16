@@ -116,6 +116,26 @@ func TestAuditAccess(t *testing.T) {
 	require.False(t, view || request)
 }
 
+// TestAuditAccess_SecurityGroupIndependentOfMode keeps Request Audit Export
+// on for security-approvers members when two-step mode is system_admin
+// (canApproveStep alone would refuse them).
+func TestAuditAccess_SecurityGroupIndependentOfMode(t *testing.T) {
+	p, api, _ := auditExportPlugin(t)
+	p.setConfiguration(&configuration{
+		TwoStepApproverMode:   twoStepModeSystemAdmin,
+		SecurityApproverGroup: "security-approvers",
+	})
+	stubSyncedGroup(api, "security-approvers", "g-sec")
+
+	view, request := p.auditAccess(&model.User{Id: "u_sec", Roles: model.SystemUserRoleId})
+	require.False(t, view)
+	require.True(t, request, "security-approvers members keep Request Audit Export outside usergroup mode")
+
+	view, request = p.auditAccess(&model.User{Id: "u_plain", Roles: model.SystemUserRoleId})
+	require.False(t, view)
+	require.False(t, request)
+}
+
 func TestSubmitAuditExportRequest_Refusals(t *testing.T) {
 	p, _, store := auditExportPlugin(t)
 	withDirectExport(p)
