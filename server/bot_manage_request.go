@@ -120,6 +120,9 @@ func (p *Plugin) listOwnedBotsForUser(userID string) ([]ownedBotDTO, error) {
 		}
 		username, display := e.Username, e.DisplayName
 		if bot, botErr := p.API.GetBot(e.BotUserID, true); botErr == nil && bot != nil {
+			if bot.DeleteAt != 0 {
+				continue
+			}
 			if bot.Username != "" {
 				username = bot.Username
 			}
@@ -225,12 +228,20 @@ func (p *Plugin) submitBotManageRequest(requesterID string, in botManageInput) (
 	if liveOwner != requesterID {
 		return "", errors.New("only the bot's owner can update it here")
 	}
+	if bot, botErr := p.API.GetBot(botUserID, true); botErr == nil && bot != nil && bot.DeleteAt != 0 {
+		return "", errors.New("that bot is disabled; enable it in the System Console before updating it here")
+	}
 
 	disable := in.DisableBot
 	issueToken := in.IssueToken && !disable
 	homeTeamID := strings.TrimSpace(in.HomeTeamID)
 	homeChannelID := strings.TrimSpace(in.HomeChannelID)
 	if disable {
+		// RH-created hooks stay live after disable until Transfer/Retire can
+		// delete them by Mattermost ID — refuse so we do not leave orphans.
+		if index.HasIncomingWebhook || index.HasOutgoingWebhook {
+			return "", errors.New("Disable bot: Transfer or Retire the bot's Request Hub webhooks first, then disable.")
+		}
 		in.Webhooks = nil
 		in.JoinTeamIDs = nil
 		in.JoinChannelIDs = nil
@@ -304,6 +315,12 @@ func (p *Plugin) submitBotManageRequest(requesterID string, in botManageInput) (
 	effectiveHome := index.HomeChannelID
 	if changingHome {
 		effectiveHome = homeChannelID
+	}
+	if len(removeChannels) > 0 && (index.HasIncomingWebhook || index.HasOutgoingWebhook) {
+		// Index only stores hook existence, not per-channel IDs — refuse any
+		// remove until Transfer/Retire clears RH webhooks so channel-locked
+		// incoming URLs cannot keep posting after membership is cut.
+		return "", errors.New("Remove membership: Transfer or Retire the bot's Request Hub webhooks first, then remove channels.")
 	}
 	for _, id := range removeChannels {
 		if id == effectiveHome {
@@ -497,7 +514,7 @@ func (p *Plugin) botManageApprovalAttachment(req *botManageRequest, requester *m
 	if len(req.Webhooks) > 0 {
 		var lines []string
 		for i, w := range req.Webhooks {
-			lines = append(lines, fmt.Sprintf("%d. **%s** (%s) → %s", i+1, escapeMarkdown(webhookSpecLabel(w)), w.Type, p.channelDisplayRef(w.ChannelID)))
+			lines = append(lines, p.botWebhookApprovalLine(i+1, w))
 		}
 		fields = append(fields, &model.MessageAttachmentField{
 			Title: fmt.Sprintf("Add webhooks (%d)", len(req.Webhooks)),
@@ -696,18 +713,24 @@ func (p *Plugin) fulfillBotManageRequest(req *botManageRequest, actingUser, requ
 	}
 
 	if !req.DisableBot && !req.MembershipApplied {
+		membershipOK := true
 		for _, teamID := range req.JoinTeamIDs {
 			if joinErr := p.ensureTeamMember(teamID, req.BotUserID); joinErr != nil {
+				membershipOK = false
 				partialErrors = append(partialErrors, fmt.Sprintf("adding the bot to a team failed: %s", joinErr.Error()))
 			}
 		}
 		for _, channelID := range req.JoinChannelIDs {
 			if joinErr := p.addBotToChannel(req.BotUserID, channelID); joinErr != nil {
+				membershipOK = false
 				partialErrors = append(partialErrors, fmt.Sprintf("adding the bot to a channel failed: %s", joinErr.Error()))
 			}
 		}
+		homeOK := true
 		if req.HomeChannelID != "" {
 			if joinErr := p.addBotToChannel(req.BotUserID, req.HomeChannelID); joinErr != nil {
+				homeOK = false
+				membershipOK = false
 				partialErrors = append(partialErrors, "adding the bot to its new home channel failed: "+joinErr.Error())
 			} else if idxErr := p.mutateBotIndex(req.BotUserID, func(e *botIndexEntry) error {
 				if e == nil {
@@ -717,15 +740,24 @@ func (p *Plugin) fulfillBotManageRequest(req *botManageRequest, actingUser, requ
 				e.HomeChannelID = req.HomeChannelID
 				return nil
 			}); idxErr != nil {
+				homeOK = false
+				membershipOK = false
 				partialErrors = append(partialErrors, "home update on index failed: "+idxErr.Error())
 			}
 		}
-		for _, channelID := range req.RemoveChannelIDs {
-			if remErr := p.API.DeleteChannelMember(channelID, req.BotUserID); remErr != nil {
-				partialErrors = append(partialErrors, fmt.Sprintf("removing the bot from a channel failed: %s", remErr.Error()))
+		// Removals run only after joins/home succeed so a failed home change
+		// cannot leave the bot with no home while the old channel is gone.
+		if homeOK {
+			for _, channelID := range req.RemoveChannelIDs {
+				if remErr := p.API.DeleteChannelMember(channelID, req.BotUserID); remErr != nil {
+					membershipOK = false
+					partialErrors = append(partialErrors, fmt.Sprintf("removing the bot from a channel failed: %s", remErr.Error()))
+				}
 			}
 		}
-		req.MembershipApplied = true
+		if membershipOK {
+			req.MembershipApplied = true
+		}
 	}
 
 	var tokenValue string
@@ -799,7 +831,7 @@ func (p *Plugin) fulfillBotManageRequest(req *botManageRequest, actingUser, requ
 	if stopErr != nil && len(createdHooks) < len(wantedHooks) {
 		remainder := wantedHooks[len(createdHooks):]
 		parked := *req
-		parked.MembershipApplied = true
+		parked.MembershipApplied = req.MembershipApplied
 		parked.TokenIssued = req.TokenIssued || tokenValue != ""
 		parked.Webhooks = remainder
 		if parked.WebhooksOriginally == 0 {
