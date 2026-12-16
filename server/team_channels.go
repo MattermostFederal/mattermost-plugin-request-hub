@@ -1134,8 +1134,13 @@ func (p *Plugin) syncPrimaryTeamAdminVisibility() {
 	}
 	// Before the members arrive, not after: reports filed while the audit
 	// channel was System Admin-only must not be sitting there when Team
-	// Admins are seeded into it.
-	p.redactBugReportAuditCards()
+	// Admins are seeded into it. Hold all TA seeding when migration cannot
+	// finish (Bug Reports channel missing or cards still outside it).
+	if !p.redactBugReportAuditCards() {
+		p.API.LogWarn("primary team admin visibility: skipping Team Admin seed until bug reports leave the audit channel")
+		p.evictStalePrimaryTeamAdminChannelMembers()
+		return
+	}
 	channels := p.primaryTAVisibilityChannels()
 	adminIDs := p.listTeamAdminIDs(team.Id)
 	if len(channels) > 0 {
@@ -1156,7 +1161,11 @@ func (p *Plugin) ensurePrimaryTeamAdminVisibilityForUser(userID string) {
 	if userID == "" || userID == p.botUserID || !p.isApprovalTeamAdmin(userID) {
 		return
 	}
-	p.redactBugReportAuditCards()
+	if !p.redactBugReportAuditCards() {
+		p.API.LogWarn("primary team admin visibility: skipping per-user Team Admin seed until bug reports leave the audit channel",
+			"user_id", userID)
+		return
+	}
 	for _, ch := range p.primaryTAVisibilityChannels() {
 		p.seedTAVisibility(ch, userID)
 	}
@@ -1195,7 +1204,11 @@ func (p *Plugin) reconcilePrimaryTeamAdminVisibilityForUser(user *model.User) {
 	if !isTeamAdminMember(member) {
 		return
 	}
-	p.redactBugReportAuditCards()
+	if !p.redactBugReportAuditCards() {
+		p.API.LogWarn("primary team admin visibility: skipping login Team Admin seed until bug reports leave the audit channel",
+			"user_id", user.Id)
+		return
+	}
 	for _, ch := range p.primaryTAVisibilityChannels() {
 		p.seedTAVisibility(ch, user.Id)
 	}

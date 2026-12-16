@@ -82,7 +82,7 @@ func TestRedactBugReportAuditCards_MovesChannelCardsToBugReports(t *testing.T) {
 		return &model.Post{Id: "bug-card", ChannelId: post.ChannelId}, nil
 	}).Maybe()
 
-	p.redactBugReportAuditCards()
+	require.True(t, p.redactBugReportAuditCards())
 
 	require.Equal(t, []string{"card1"}, deleted, "the audit copy goes")
 	require.Contains(t, postedChannels, "bugch")
@@ -93,7 +93,7 @@ func TestRedactBugReportAuditCards_MovesChannelCardsToBugReports(t *testing.T) {
 	require.Equal(t, "bug-card", moved.ApprovalPostID)
 
 	deleted, postedChannels = nil, nil
-	p.redactBugReportAuditCards()
+	require.True(t, p.redactBugReportAuditCards())
 	require.Empty(t, deleted)
 	require.Empty(t, postedChannels)
 }
@@ -113,13 +113,87 @@ func TestRedactBugReportAuditCards_LeavesCardsAlreadyInBugReports(t *testing.T) 
 	store[kvApprovalCardsPrefix+req.ID] = recordJSON(t, []string{"card1"})
 	store[kvOpenRequestIndex] = recordJSON(t, []string{kvBugReportRequestPrefix + req.ID})
 
-	p.redactBugReportAuditCards()
+	require.True(t, p.redactBugReportAuditCards())
 
 	api.AssertNotCalled(t, "DeletePost", mock.Anything)
 	var kept bugReportRequest
 	require.NoError(t, json.Unmarshal(store[kvBugReportRequestPrefix+req.ID], &kept))
 	require.Equal(t, "bugch", kept.ApprovalChannelID)
 	require.Equal(t, "card1", kept.ApprovalPostID)
+}
+
+// Without Mattermost: Bug Reports, redact fails closed so Team Admin seeding
+// into audit does not expose legacy bug cards.
+func TestRedactBugReportAuditCards_FailsClosedWhenBugChannelMissing(t *testing.T) {
+	p, api, store := bugReportPlugin(t)
+	cfg := *p.getConfiguration()
+	cfg.ApprovalTeam = "appteam"
+	p.setConfiguration(&cfg)
+	api.On("GetTeamByName", "appteam").Return(&model.Team{Id: "appteam-id", Name: "appteam"}, nil).Maybe()
+	api.On("GetChannelByName", "appteam-id", "mattermost-bug-reports", true).
+		Return(nil, &model.AppError{StatusCode: http.StatusNotFound}).Maybe()
+	api.On("CreateChannel", mock.Anything).Return(nil, &model.AppError{Message: "no create"}).Maybe()
+
+	req := storedBugReport(t, store)
+	store[kvOpenRequestIndex] = recordJSON(t, []string{kvBugReportRequestPrefix + req.ID})
+
+	require.False(t, p.redactBugReportAuditCards())
+	var kept bugReportRequest
+	require.NoError(t, json.Unmarshal(store[kvBugReportRequestPrefix+req.ID], &kept))
+	require.Equal(t, "auditch", kept.ApprovalChannelID)
+	require.Equal(t, "card1", kept.ApprovalPostID)
+}
+
+// A migrating claim blocks a second sweeper from posting another card.
+func TestMigrateBugReportCard_SkipsInFlightMigratingClaim(t *testing.T) {
+	p, api, store := bugReportPlugin(t)
+	cfg := *p.getConfiguration()
+	cfg.ApprovalTeam = "appteam"
+	p.setConfiguration(&cfg)
+	stubBugReportChannel(api)
+
+	req := storedBugReport(t, store)
+	req.ApprovalPostID = bugReportMigratingPrefix + "other-sweeper"
+	req.ApprovalChannelID = ""
+	store[kvBugReportRequestPrefix+req.ID] = recordJSON(t, req)
+	store[kvOpenRequestIndex] = recordJSON(t, []string{kvBugReportRequestPrefix + req.ID})
+
+	api.On("CreatePost", mock.Anything).Return(&model.Post{Id: "should-not-post"}, nil).Maybe()
+	api.On("DeletePost", mock.Anything).Return(nil).Maybe()
+
+	require.False(t, p.redactBugReportAuditCards(), "in-flight migrate still counts as outside the bug channel")
+	api.AssertNotCalled(t, "CreatePost", mock.Anything)
+}
+
+// When the final CAS loses (ack deleted the record), the replacement card is removed.
+func TestMigrateBugReportCard_DeletesOrphanWhenFinalCASLoses(t *testing.T) {
+	p, api, store := bugReportPlugin(t)
+	cfg := *p.getConfiguration()
+	cfg.ApprovalTeam = "appteam"
+	p.setConfiguration(&cfg)
+	stubBugReportChannel(api)
+
+	req := storedBugReport(t, store)
+	key := kvBugReportRequestPrefix + req.ID
+	store[kvApprovalCardsPrefix+req.ID] = recordJSON(t, []string{"card1"})
+	store[kvOpenRequestIndex] = recordJSON(t, []string{key})
+
+	var deleted []string
+	api.On("DeletePost", mock.Anything).Return(func(id string) *model.AppError {
+		deleted = append(deleted, id)
+		return nil
+	}).Maybe()
+	api.On("CreatePost", mock.Anything).Return(func(post *model.Post) (*model.Post, *model.AppError) {
+		// Ack wins: record gone before the migrating claim is committed.
+		delete(store, key)
+		return &model.Post{Id: "orphan-card", ChannelId: post.ChannelId}, nil
+	}).Maybe()
+
+	p.migrateBugReportCard(key, pluginChannel("bugch", "mattermost-bug-reports"))
+
+	require.Contains(t, deleted, "orphan-card")
+	_, stillOpen := store[key]
+	require.False(t, stillOpen)
 }
 
 func TestSubmitBugReportRequest_PostsToBugReportsChannel(t *testing.T) {

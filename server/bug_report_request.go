@@ -20,6 +20,11 @@ const (
 	bugReportAboutGeneral = "general"
 
 	bugReportRequestsDisabledMsg = "Bug and feedback reports are currently disabled by an administrator."
+
+	// bugReportMigratingPrefix marks ApprovalPostID while a sweeper owns the
+	// move into Mattermost: Bug Reports. Empty→empty CAS would otherwise let
+	// two sweepers both post replacement cards.
+	bugReportMigratingPrefix = "__migrating__:"
 )
 
 // bugReportRequest is a user's report about Request Hub itself. It posts into
@@ -223,11 +228,14 @@ func (p *Plugin) submitBugReportRequest(requesterID, category, aboutKind, aboutO
 // redactBugReportAuditCards moves every open bug report that still lives in
 // the audit channel or was DM'd to System Admins into Mattermost: Bug Reports
 // so review stays System Admin-only with a working bidirectional thread.
-func (p *Plugin) redactBugReportAuditCards() {
+// Returns false when Mattermost: Bug Reports could not be ensured while open
+// reports still need moving — callers must not seed Team Admins into audit
+// until this returns true (legacy cards would otherwise leak to TAs).
+func (p *Plugin) redactBugReportAuditCards() bool {
 	keys, err := p.listRequestKeys()
 	if err != nil {
 		p.API.LogWarn("bug report migration: could not list open requests", "error", err.Error())
-		return
+		return false
 	}
 	var bugKeys []string
 	for _, key := range keys {
@@ -236,21 +244,46 @@ func (p *Plugin) redactBugReportAuditCards() {
 		}
 	}
 	if len(bugKeys) == 0 {
-		return
+		return true
 	}
 	bugChannel := p.ensureBugReportChannel()
 	if bugChannel == nil {
-		return
+		p.API.LogWarn("bug report migration: Mattermost: Bug Reports unavailable; holding Team Admin audit seeding")
+		return false
 	}
 	for _, key := range bugKeys {
 		p.migrateBugReportCard(key, bugChannel)
 	}
+	return !p.openBugReportsOutsideBugChannel(bugKeys, bugChannel.Id)
+}
+
+// openBugReportsOutsideBugChannel is true when any listed report is still
+// parked outside Mattermost: Bug Reports (including an in-flight migrate lock).
+func (p *Plugin) openBugReportsOutsideBugChannel(keys []string, bugChannelID string) bool {
+	for _, key := range keys {
+		raw, appErr := p.API.KVGet(key)
+		if appErr != nil || raw == nil {
+			continue
+		}
+		var req bugReportRequest
+		if err := json.Unmarshal(raw, &req); err != nil {
+			return true
+		}
+		if strings.HasPrefix(req.ApprovalPostID, bugReportMigratingPrefix) {
+			return true
+		}
+		if req.ApprovalChannelID != bugChannelID || req.ApprovalPostID == "" {
+			return true
+		}
+	}
+	return false
 }
 
 // migrateBugReportCard re-posts one open bug report into Mattermost: Bug
-// Reports when it is not already there. CAS-clears the old approval post
-// fields first so only one sweeper owns the move; then deletes the old
-// cards and posts a fresh card so thread relay has a single channel root.
+// Reports when it is not already there. CAS-claims with a unique migrating
+// token so concurrent sweepers cannot both post; deletes old cards, posts a
+// fresh root, then CAS-commits the new IDs. A failed final CAS deletes the
+// replacement post this attempt created.
 func (p *Plugin) migrateBugReportCard(key string, bugChannel *model.Channel) {
 	if bugChannel == nil {
 		return
@@ -264,7 +297,12 @@ func (p *Plugin) migrateBugReportCard(key string, bugChannel *model.Channel) {
 		p.API.LogWarn("bug report migration: could not read record", "key", key, "error", err.Error())
 		return
 	}
-	if req.ApprovalChannelID == bugChannel.Id && req.ApprovalPostID != "" {
+	if req.ApprovalChannelID == bugChannel.Id && req.ApprovalPostID != "" &&
+		!strings.HasPrefix(req.ApprovalPostID, bugReportMigratingPrefix) {
+		return
+	}
+	if strings.HasPrefix(req.ApprovalPostID, bugReportMigratingPrefix) {
+		// Another sweeper owns the move; leave it alone.
 		return
 	}
 
@@ -277,10 +315,11 @@ func (p *Plugin) migrateBugReportCard(key string, bugChannel *model.Channel) {
 		cards = append(cards, req.ApprovalPostID)
 	}
 
-	cleared := req
-	cleared.ApprovalPostID = ""
-	cleared.ApprovalChannelID = ""
-	data, marshalErr := json.Marshal(&cleared)
+	claimToken := bugReportMigratingPrefix + model.NewId()
+	claimedReq := req
+	claimedReq.ApprovalPostID = claimToken
+	claimedReq.ApprovalChannelID = ""
+	data, marshalErr := json.Marshal(&claimedReq)
 	if marshalErr != nil {
 		p.API.LogWarn("bug report migration: could not rewrite record", "request_id", req.ID, "error", marshalErr.Error())
 		return
@@ -302,31 +341,50 @@ func (p *Plugin) migrateBugReportCard(key string, bugChannel *model.Channel) {
 	msg := mention + " — @" + requesterUsername(requester, req.RequesterID) + " filed a Request Hub " +
 		strings.ToLower(bugReportCategoryLabel(req.Category)) + " report."
 	postID, channelID, postErr := p.postApprovalAttachment(req.ID,
-		p.bugReportAttachment(&cleared, requesterOrPlaceholder(requester, req.RequesterID)),
+		p.bugReportAttachment(&claimedReq, requesterOrPlaceholder(requester, req.RequesterID)),
 		msg, bugChannel)
 	if postErr != nil {
 		p.API.LogWarn("bug report migration: could not post to Mattermost: Bug Reports",
 			"request_id", req.ID, "error", postErr.Error())
+		// Release the claim so a later sweep can retry.
+		released := req
+		released.ApprovalPostID = ""
+		released.ApprovalChannelID = ""
+		if releasedData, err := json.Marshal(&released); err == nil {
+			_, _ = p.API.KVCompareAndSet(key, data, releasedData)
+		}
 		return
 	}
 
-	moved := cleared
+	moved := claimedReq
 	moved.ApprovalPostID = postID
 	moved.ApprovalChannelID = channelID
 	movedData, movedErr := json.Marshal(&moved)
 	if movedErr != nil {
 		p.API.LogWarn("bug report migration: could not store new card IDs", "request_id", req.ID, "error", movedErr.Error())
+		if delErr := p.API.DeletePost(postID); delErr != nil {
+			p.API.LogWarn("bug report migration: could not delete orphan replacement card",
+				"request_id", req.ID, "post_id", postID, "error", delErr.Error())
+		}
 		return
 	}
-	// CAS against the claimed (cleared) blob so an acknowledge that deleted
-	// the record between claim and save cannot resurrect it via plain KVSet.
+	// CAS against the migrating claim so an acknowledge that deleted the
+	// record between claim and save cannot resurrect it via plain KVSet.
 	saved, saveErr := p.API.KVCompareAndSet(key, data, movedData)
 	if saveErr != nil {
 		p.API.LogWarn("bug report migration: could not save migrated record", "request_id", req.ID, "error", saveErr.Error())
+		if delErr := p.API.DeletePost(postID); delErr != nil {
+			p.API.LogWarn("bug report migration: could not delete orphan replacement card",
+				"request_id", req.ID, "post_id", postID, "error", delErr.Error())
+		}
 		return
 	}
 	if !saved {
-		p.API.LogWarn("bug report migration: record changed during move; leaving as-is", "request_id", req.ID)
+		p.API.LogWarn("bug report migration: record changed during move; deleting this attempt's card", "request_id", req.ID)
+		if delErr := p.API.DeletePost(postID); delErr != nil {
+			p.API.LogWarn("bug report migration: could not delete orphan replacement card",
+				"request_id", req.ID, "post_id", postID, "error", delErr.Error())
+		}
 		return
 	}
 	p.registerTicketThread(ticketThread{
