@@ -527,16 +527,7 @@ func (p *Plugin) botApprovalAttachment(req *botRequest, requester *model.User) *
 	if hooks := effectiveBotWebhooks(req); len(hooks) > 0 {
 		var lines []string
 		for i, w := range hooks {
-			name := webhookSpecLabel(w)
-			line := fmt.Sprintf("%d. **%s** (%s) → %s", i+1, escapeMarkdown(name), w.Type, p.channelDisplayRef(w.ChannelID))
-			if w.Type == webhookTypeOutgoing && w.CallbackURL != "" {
-				callback := escapeMarkdown(w.CallbackURL)
-				if checkSecureHTTPSURL("URL", w.CallbackURL, maxBotURLLen) == nil {
-					callback = markdownHTTPSLink(w.CallbackURL)
-				}
-				line += "\nCallback: " + callback
-			}
-			lines = append(lines, line)
+			lines = append(lines, p.botWebhookApprovalLine(i+1, w))
 		}
 		fields = append(fields, &model.MessageAttachmentField{
 			Title: fmt.Sprintf("Webhooks (%d)", len(hooks)),

@@ -553,6 +553,9 @@ func (p *Plugin) webhookApprovalAttachment(req *webhookRequest, requester *model
 	if req.CallbackURL != "" {
 		details = append(details, fmt.Sprintf("**Callback URL:** %s", escapeMarkdown(req.CallbackURL)))
 	}
+	if uname := strings.TrimSpace(req.Username); uname != "" {
+		details = append(details, fmt.Sprintf("**Posts as:** @%s", escapeMarkdown(uname)))
+	}
 
 	siteURL := "/plugins/" + manifest.Id
 	return &model.MessageAttachment{
