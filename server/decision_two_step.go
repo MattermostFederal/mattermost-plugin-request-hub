@@ -518,17 +518,39 @@ func (p *Plugin) fulfillBotRequest(req *botRequest, bot *model.Bot, actingUser, 
 	// must slice from that count, not the post-cleanup length.
 	provisionedCount := 0
 	if len(wantedHooks) > 0 && authToken != "" && siteURL != "" {
-		createdHooks, stopErr = p.provisionBotWebhooks(authToken, bot.UserId, req, recordHook)
-		provisionedCount = len(createdHooks)
-		if stopErr != nil {
-			orig := req.WebhooksOriginally
-			if orig == 0 {
-				orig = len(wantedHooks)
+		// Remainder retry (bot already exists): require current membership and
+		// do not re-add a bot that left since the first approval. First create
+		// still lets provisionBotWebhooks join for incoming hooks; outgoing
+		// hooks do not require membership at create time.
+		if strings.TrimSpace(req.CreatedBotUserID) != "" {
+			var membershipBlocked []botWebhookSpec
+			var eligible []botWebhookSpec
+			for _, w := range wantedHooks {
+				if _, memErr := p.API.GetChannelMember(w.ChannelID, bot.UserId); memErr != nil {
+					membershipBlocked = append(membershipBlocked, w)
+					continue
+				}
+				eligible = append(eligible, w)
 			}
-			doneBefore := orig - len(wantedHooks)
-			k := doneBefore + len(createdHooks)
-			partialErrors = append(partialErrors, fmt.Sprintf("created %d of %d webhooks; stopped: %s", k, orig, stopErr.Error()))
-			p.API.LogError("stopped bot webhook provisioning after failure", "created", k, "wanted", orig, "error", stopErr.Error())
+			for _, w := range membershipBlocked {
+				partialErrors = append(partialErrors, fmt.Sprintf("skipped webhook %s: bot is not a member of that channel", webhookSpecLabel(w)))
+			}
+			wantedHooks = eligible
+			req.Webhooks = eligible
+		}
+		if len(wantedHooks) > 0 {
+			createdHooks, stopErr = p.provisionBotWebhooks(authToken, bot.UserId, req, recordHook)
+			provisionedCount = len(createdHooks)
+			if stopErr != nil {
+				orig := req.WebhooksOriginally
+				if orig == 0 {
+					orig = len(wantedHooks)
+				}
+				doneBefore := orig - len(wantedHooks)
+				k := doneBefore + len(createdHooks)
+				partialErrors = append(partialErrors, fmt.Sprintf("created %d of %d webhooks; stopped: %s", k, orig, stopErr.Error()))
+				p.API.LogError("stopped bot webhook provisioning after failure", "created", k, "wanted", orig, "error", stopErr.Error())
+			}
 		}
 	}
 
