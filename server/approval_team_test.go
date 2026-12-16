@@ -248,10 +248,7 @@ func stubLoadConfiguration(api *plugintest.API, cfg configuration) {
 	api.On("KVGet", kvPrefixMaxLenV48).Return([]byte("1"), nil)
 	api.On("KVGet", kvBotComplianceStatementMigrated).Return([]byte("1"), nil)
 	api.On("KVGet", kvBotComplianceEnabledPreserveV1).Return([]byte("1"), nil)
-<<<<<<< HEAD
 	api.On("GetPluginConfig").Return(map[string]any{}).Maybe()
-=======
->>>>>>> 2a1a751 (Fix #128 review: manage approve rechecks, opaque webhook icons.)
 }
 
 func TestOnConfigurationChange_NewApprovalTeamForgetsRecord(t *testing.T) {
