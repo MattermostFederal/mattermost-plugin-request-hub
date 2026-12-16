@@ -184,6 +184,7 @@ func manageApprovalFixture(t *testing.T, hooks *flakyOutgoingHooks) (*Plugin, ma
 	for _, id := range []string{"ch1", "ch2"} {
 		api.On("GetChannel", id).Return(&model.Channel{Id: id, Name: id, TeamId: "team1", Type: model.ChannelTypeOpen}, nil)
 		api.On("GetChannelMember", id, "u_req").Return(&model.ChannelMember{}, nil)
+		api.On("GetChannelMember", id, manageTestBotID).Return(&model.ChannelMember{}, nil)
 	}
 
 	store[kvBotIndexPrefix+manageTestBotID] = mustJSON(t, botIndexEntry{BotUserID: manageTestBotID, Username: "svc", OwnerUserID: "u_req"})
