@@ -47,14 +47,25 @@ func storedBugReport(t *testing.T, store map[string][]byte) *bugReportRequest {
 	return req
 }
 
-// Turning a Team Admin toggle on seeds Team Admins into the audit channel,
-// so reports already sitting there have to be taken out and re-sent as
-// System Admin DMs before the new members arrive.
-func TestRedactBugReportAuditCards_MovesChannelCardsToSystemAdminDMs(t *testing.T) {
+func stubBugReportChannel(api *plugintest.API) {
+	api.On("GetTeamByName", "appteam").Return(&model.Team{Id: "appteam-id", Name: "appteam"}, nil).Maybe()
+	api.On("GetChannelByName", "appteam-id", "mattermost-bug-reports", true).
+		Return(pluginChannel("bugch", "mattermost-bug-reports"), nil).Maybe()
+	api.On("GetUsers", mock.Anything).Return([]*model.User{sysadmin("admin1")}, nil).Maybe()
+	api.On("GetChannelMember", "bugch", mock.Anything).Return(&model.ChannelMember{}, nil).Maybe()
+	api.On("GetSidebarCategories", mock.Anything, "appteam-id").Return(&model.OrderedSidebarCategories{}, nil).Maybe()
+	api.On("CreateSidebarCategory", mock.Anything, "appteam-id", mock.Anything).
+		Return(&model.SidebarCategoryWithChannels{Id: "cat1"}, nil).Maybe()
+	api.On("UpdateSidebarCategories", mock.Anything, "appteam-id", mock.Anything).Return(nil, nil).Maybe()
+}
+
+// Open cards still in the audit channel (or SA DMs) move into Mattermost: Bug Reports.
+func TestRedactBugReportAuditCards_MovesChannelCardsToBugReports(t *testing.T) {
 	p, api, store := bugReportPlugin(t)
 	cfg := *p.getConfiguration()
-	cfg.AllowTeamAdminApprovers = true
+	cfg.ApprovalTeam = "appteam"
 	p.setConfiguration(&cfg)
+	stubBugReportChannel(api)
 
 	req := storedBugReport(t, store)
 	store[kvApprovalCardsPrefix+req.ID] = recordJSON(t, []string{"card1"})
@@ -65,61 +76,206 @@ func TestRedactBugReportAuditCards_MovesChannelCardsToSystemAdminDMs(t *testing.
 		deleted = append(deleted, id)
 		return nil
 	}).Maybe()
-	api.On("GetUsers", mock.Anything).Return([]*model.User{sysadmin("admin1")}, nil).Maybe()
-	api.On("GetDirectChannel", "admin1", "bot-user-id").Return(&model.Channel{Id: "dm-admin"}, nil).Maybe()
-	var dmChannels []string
+	var postedChannels []string
 	api.On("CreatePost", mock.Anything).Return(func(post *model.Post) (*model.Post, *model.AppError) {
-		dmChannels = append(dmChannels, post.ChannelId)
-		return &model.Post{Id: "dm-card"}, nil
+		postedChannels = append(postedChannels, post.ChannelId)
+		return &model.Post{Id: "bug-card", ChannelId: post.ChannelId}, nil
 	}).Maybe()
 
-	p.redactBugReportAuditCards()
+	require.True(t, p.redactBugReportAuditCards())
 
-	require.Equal(t, []string{"card1"}, deleted, "the channel copy goes")
-	require.Equal(t, []string{"dm-admin"}, dmChannels, "Acknowledge is still reachable, by DM")
+	require.Equal(t, []string{"card1"}, deleted, "the audit copy goes")
+	require.Contains(t, postedChannels, "bugch")
 
 	var moved bugReportRequest
 	require.NoError(t, json.Unmarshal(store[kvBugReportRequestPrefix+req.ID], &moved))
-	require.Empty(t, moved.ApprovalChannelID)
-	require.Empty(t, moved.ApprovalPostID)
+	require.Equal(t, "bugch", moved.ApprovalChannelID)
+	require.Equal(t, "bug-card", moved.ApprovalPostID)
 
-	// Idempotent: a second sweep has nothing left to move.
-	deleted, dmChannels = nil, nil
-	p.redactBugReportAuditCards()
+	deleted, postedChannels = nil, nil
+	require.True(t, p.redactBugReportAuditCards())
 	require.Empty(t, deleted)
-	require.Empty(t, dmChannels)
+	require.Empty(t, postedChannels)
 }
 
-// With both toggles off the audit channel is System Admins only, which is
-// the audience the report was promised. Nothing moves.
-func TestRedactBugReportAuditCards_LeavesCardsAloneWhileTheChannelIsAdminOnly(t *testing.T) {
-	p, api, store := bugReportPlugin(t)
-	req := storedBugReport(t, store)
-	store[kvApprovalCardsPrefix+req.ID] = recordJSON(t, []string{"card1"})
-	store[kvOpenRequestIndex] = recordJSON(t, []string{kvBugReportRequestPrefix + req.ID})
-
-	p.redactBugReportAuditCards()
-
-	api.AssertNotCalled(t, "DeletePost", mock.Anything)
-	require.NotEmpty(t, store[kvBugReportRequestPrefix+req.ID])
-}
-
-func TestSubmitBugReportRequest_PostsToAuditChannel(t *testing.T) {
+// Cards already in Mattermost: Bug Reports are left alone.
+func TestRedactBugReportAuditCards_LeavesCardsAlreadyInBugReports(t *testing.T) {
 	p, api, store := bugReportPlugin(t)
 	cfg := *p.getConfiguration()
 	cfg.ApprovalTeam = "appteam"
 	p.setConfiguration(&cfg)
-	api.On("GetTeamByName", "appteam").Return(&model.Team{Id: "appteam-id", Name: "appteam"}, nil)
-	api.On("GetChannelByName", "appteam-id", "mattermost-audit-requests", true).
-		Return(pluginChannel("auditch", "mattermost-audit-requests"), nil)
-	api.On("GetUsers", mock.Anything).Return([]*model.User{sysadmin("admin1")}, nil).Maybe()
-	api.On("CreatePost", mock.AnythingOfType("*model.Post")).Return(&model.Post{Id: "card1", ChannelId: "auditch"}, nil)
+	stubBugReportChannel(api)
+
+	req := storedBugReport(t, store)
+	req.ApprovalChannelID = "bugch"
+	req.ApprovalPostID = "card1"
+	store[kvBugReportRequestPrefix+req.ID] = recordJSON(t, req)
+	store[kvApprovalCardsPrefix+req.ID] = recordJSON(t, []string{"card1"})
+	store[kvOpenRequestIndex] = recordJSON(t, []string{kvBugReportRequestPrefix + req.ID})
+
+	require.True(t, p.redactBugReportAuditCards())
+
+	api.AssertNotCalled(t, "DeletePost", mock.Anything)
+	var kept bugReportRequest
+	require.NoError(t, json.Unmarshal(store[kvBugReportRequestPrefix+req.ID], &kept))
+	require.Equal(t, "bugch", kept.ApprovalChannelID)
+	require.Equal(t, "card1", kept.ApprovalPostID)
+}
+
+// Without Mattermost: Bug Reports, redact fails closed so Team Admin seeding
+// into audit does not expose legacy bug cards.
+func TestRedactBugReportAuditCards_FailsClosedWhenBugChannelMissing(t *testing.T) {
+	p, api, store := bugReportPlugin(t)
+	cfg := *p.getConfiguration()
+	cfg.ApprovalTeam = "appteam"
+	p.setConfiguration(&cfg)
+	api.On("GetTeamByName", "appteam").Return(&model.Team{Id: "appteam-id", Name: "appteam"}, nil).Maybe()
+	api.On("GetChannelByName", "appteam-id", "mattermost-bug-reports", true).
+		Return(nil, &model.AppError{StatusCode: http.StatusNotFound}).Maybe()
+	api.On("CreateChannel", mock.Anything).Return(nil, &model.AppError{Message: "no create"}).Maybe()
+
+	req := storedBugReport(t, store)
+	store[kvOpenRequestIndex] = recordJSON(t, []string{kvBugReportRequestPrefix + req.ID})
+
+	require.False(t, p.redactBugReportAuditCards())
+	var kept bugReportRequest
+	require.NoError(t, json.Unmarshal(store[kvBugReportRequestPrefix+req.ID], &kept))
+	require.Equal(t, "auditch", kept.ApprovalChannelID)
+	require.Equal(t, "card1", kept.ApprovalPostID)
+}
+
+// A fresh migrating claim blocks a second sweeper from posting another card.
+func TestMigrateBugReportCard_SkipsInFlightMigratingClaim(t *testing.T) {
+	p, api, store := bugReportPlugin(t)
+	cfg := *p.getConfiguration()
+	cfg.ApprovalTeam = "appteam"
+	p.setConfiguration(&cfg)
+	stubBugReportChannel(api)
+
+	req := storedBugReport(t, store)
+	req.ApprovalPostID = newBugReportMigrateClaim(model.GetMillis())
+	req.ApprovalChannelID = ""
+	store[kvBugReportRequestPrefix+req.ID] = recordJSON(t, req)
+	store[kvOpenRequestIndex] = recordJSON(t, []string{kvBugReportRequestPrefix + req.ID})
+
+	api.On("CreatePost", mock.Anything).Return(&model.Post{Id: "should-not-post"}, nil).Maybe()
+	api.On("DeletePost", mock.Anything).Return(nil).Maybe()
+
+	require.False(t, p.redactBugReportAuditCards(), "in-flight migrate still counts as outside the bug channel")
+	api.AssertNotCalled(t, "CreatePost", mock.Anything)
+}
+
+// A migrating claim left by a crashed sweeper expires and is reclaimed so the
+// record cannot stay parked outside Mattermost: Bug Reports forever.
+func TestMigrateBugReportCard_ReclaimsStaleMigratingClaim(t *testing.T) {
+	p, api, store := bugReportPlugin(t)
+	cfg := *p.getConfiguration()
+	cfg.ApprovalTeam = "appteam"
+	p.setConfiguration(&cfg)
+	stubBugReportChannel(api)
+
+	req := storedBugReport(t, store)
+	staleAt := model.GetMillis() - bugReportMigratingTTL.Milliseconds() - 1
+	req.ApprovalPostID = newBugReportMigrateClaim(staleAt)
+	req.ApprovalChannelID = ""
+	store[kvBugReportRequestPrefix+req.ID] = recordJSON(t, req)
+	store[kvApprovalCardsPrefix+req.ID] = recordJSON(t, []string{"card1"})
+	store[kvOpenRequestIndex] = recordJSON(t, []string{kvBugReportRequestPrefix + req.ID})
+
+	var postedChannels []string
+	api.On("DeletePost", mock.Anything).Return(nil).Maybe()
+	api.On("CreatePost", mock.Anything).Return(func(post *model.Post) (*model.Post, *model.AppError) {
+		postedChannels = append(postedChannels, post.ChannelId)
+		return &model.Post{Id: "bug-card", ChannelId: post.ChannelId}, nil
+	}).Maybe()
+
+	require.True(t, p.redactBugReportAuditCards(), "a stale claim is reclaimed and the card migrates")
+	require.Contains(t, postedChannels, "bugch")
+
+	var moved bugReportRequest
+	require.NoError(t, json.Unmarshal(store[kvBugReportRequestPrefix+req.ID], &moved))
+	require.Equal(t, "bugch", moved.ApprovalChannelID)
+	require.Equal(t, "bug-card", moved.ApprovalPostID)
+}
+
+// A stale migrating claim parses as stale; a fresh one does not.
+func TestBugReportMigrateClaimStale(t *testing.T) {
+	now := model.GetMillis()
+	require.False(t, bugReportMigrateClaimStale(newBugReportMigrateClaim(now), now))
+	require.True(t, bugReportMigrateClaimStale(newBugReportMigrateClaim(now-bugReportMigratingTTL.Milliseconds()-1), now))
+	// Legacy claim written before the timestamp existed is always stale.
+	require.True(t, bugReportMigrateClaimStale(bugReportMigratingPrefix+"legacy-nonce", now))
+	// A non-claim string is never a stale claim.
+	require.False(t, bugReportMigrateClaimStale("card1", now))
+}
+
+// Only a bug card actually posted in the audit channel holds the audit channel
+// back; a DM'd report or one mid-migration does not.
+func TestAuditChannelHasOpenBugCards(t *testing.T) {
+	p, _, store := bugReportPlugin(t)
+	req := storedBugReport(t, store) // default: ApprovalChannelID "auditch", ApprovalPostID "card1"
+	store[kvOpenRequestIndex] = recordJSON(t, []string{kvBugReportRequestPrefix + req.ID})
+
+	require.True(t, p.auditChannelHasOpenBugCards("auditch"))
+	require.False(t, p.auditChannelHasOpenBugCards("some-other-channel"))
+	require.False(t, p.auditChannelHasOpenBugCards(""))
+
+	// DM'd to System Admins: not in the audit channel, so no hold.
+	req.ApprovalChannelID = "dm-channel"
+	store[kvBugReportRequestPrefix+req.ID] = recordJSON(t, req)
+	require.False(t, p.auditChannelHasOpenBugCards("auditch"))
+
+	// Mid-migration (claim set, channel cleared): not in the audit channel.
+	req.ApprovalChannelID = ""
+	req.ApprovalPostID = newBugReportMigrateClaim(model.GetMillis())
+	store[kvBugReportRequestPrefix+req.ID] = recordJSON(t, req)
+	require.False(t, p.auditChannelHasOpenBugCards("auditch"))
+}
+
+// When the final CAS loses (ack deleted the record), the replacement card is removed.
+func TestMigrateBugReportCard_DeletesOrphanWhenFinalCASLoses(t *testing.T) {
+	p, api, store := bugReportPlugin(t)
+	cfg := *p.getConfiguration()
+	cfg.ApprovalTeam = "appteam"
+	p.setConfiguration(&cfg)
+	stubBugReportChannel(api)
+
+	req := storedBugReport(t, store)
+	key := kvBugReportRequestPrefix + req.ID
+	store[kvApprovalCardsPrefix+req.ID] = recordJSON(t, []string{"card1"})
+	store[kvOpenRequestIndex] = recordJSON(t, []string{key})
+
+	var deleted []string
+	api.On("DeletePost", mock.Anything).Return(func(id string) *model.AppError {
+		deleted = append(deleted, id)
+		return nil
+	}).Maybe()
+	api.On("CreatePost", mock.Anything).Return(func(post *model.Post) (*model.Post, *model.AppError) {
+		// Ack wins: record gone before the migrating claim is committed.
+		delete(store, key)
+		return &model.Post{Id: "orphan-card", ChannelId: post.ChannelId}, nil
+	}).Maybe()
+
+	p.migrateBugReportCard(key, pluginChannel("bugch", "mattermost-bug-reports"))
+
+	require.Contains(t, deleted, "orphan-card")
+	_, stillOpen := store[key]
+	require.False(t, stillOpen)
+}
+
+func TestSubmitBugReportRequest_PostsToBugReportsChannel(t *testing.T) {
+	p, api, store := bugReportPlugin(t)
+	cfg := *p.getConfiguration()
+	cfg.ApprovalTeam = "appteam"
+	p.setConfiguration(&cfg)
+	stubBugReportChannel(api)
+	api.On("CreatePost", mock.AnythingOfType("*model.Post")).Return(&model.Post{Id: "card1", ChannelId: "bugch"}, nil)
 	api.On("GetDirectChannel", "u_req", "bot-user-id").Return(&model.Channel{Id: "dm1"}, nil)
 	api.On("GetConfig").Return(&model.Config{}).Maybe()
 
 	msg, err := p.submitBugReportRequest("u_req", "bug", "channel", "prefix ops-", "", "Buttons do nothing on mobile")
 	require.NoError(t, err)
-	require.Contains(t, msg, "audit channel")
+	require.Contains(t, msg, "Bug Reports")
 
 	var id string
 	for key := range store {
@@ -134,15 +290,15 @@ func TestSubmitBugReportRequest_PostsToAuditChannel(t *testing.T) {
 	require.Equal(t, bugReportCategoryBug, req.Category)
 	require.Equal(t, pendingKindChannel, req.AboutKind)
 	require.Equal(t, "prefix ops-", req.AboutOptions)
+	require.Equal(t, "bugch", req.ApprovalChannelID)
 
 	h := storedHistory(t, store, id)
 	require.Equal(t, historyPending, h.Status)
 }
 
-// The reporter writes for System Admins. Team Admins are seeded into the
-// audit channel whenever either approver toggle is on, so the card has to
-// leave that channel alone and go out as DMs instead.
-func TestSubmitBugReportRequest_KeepsTheReportOutOfAChannelTeamAdminsCanRead(t *testing.T) {
+// Team Admin toggles must not push reports into audit or SA DMs — Bug Reports
+// is System Admin-only and keeps a single channel thread for relay.
+func TestSubmitBugReportRequest_StaysInBugReportsWhenTeamAdminsCanSeeAudit(t *testing.T) {
 	for name, apply := range map[string]func(*configuration){
 		"team admin approvers":     func(c *configuration) { c.AllowTeamAdminApprovers = true },
 		"team admins on team reqs": func(c *configuration) { c.AllowApprovalTeamAdminsForTeamRequests = true },
@@ -153,10 +309,9 @@ func TestSubmitBugReportRequest_KeepsTheReportOutOfAChannelTeamAdminsCanRead(t *
 			cfg.ApprovalTeam = "appteam"
 			apply(&cfg)
 			p.setConfiguration(&cfg)
-			api.On("GetTeamByName", "appteam").Return(&model.Team{Id: "appteam-id", Name: "appteam"}, nil).Maybe()
+			stubBugReportChannel(api)
 			api.On("GetChannelByName", "appteam-id", "mattermost-audit-requests", true).
 				Return(pluginChannel("auditch", "mattermost-audit-requests"), nil).Maybe()
-			api.On("GetUsers", mock.Anything).Return([]*model.User{sysadmin("admin1")}, nil).Maybe()
 			api.On("GetDirectChannel", mock.Anything, mock.Anything).Return(&model.Channel{Id: "dm1"}, nil).Maybe()
 			api.On("GetConfig").Return(&model.Config{}).Maybe()
 
@@ -168,8 +323,9 @@ func TestSubmitBugReportRequest_KeepsTheReportOutOfAChannelTeamAdminsCanRead(t *
 
 			msg, err := p.submitBugReportRequest("u_req", "bug", "channel", "prefix ops-", "", "Buttons do nothing on mobile")
 			require.NoError(t, err)
-			require.NotContains(t, msg, "audit channel")
-			require.NotContains(t, channels, "auditch", "the report carries the reporter's own words")
+			require.Contains(t, msg, "Bug Reports")
+			require.NotContains(t, channels, "auditch")
+			require.Contains(t, channels, "bugch")
 		})
 	}
 }

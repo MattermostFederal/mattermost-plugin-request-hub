@@ -105,7 +105,9 @@ Earlier versions had a system approver attribute and group. They are no longer r
 
 ### Locking down native channel creation
 
-The plugin intercepts the sidebar UI for non-admins, but it can't veto the native Mattermost channel creation API. To fully route members through the request flow, remove the **Create Public/Private Channel** permission from the System User role in **System Console → User Management → Permissions → System Scheme**.
+The **+** menu follows the Mattermost permission scheme. If the current user has **Create Public Channel** or **Create Private Channel** on the current team (for example a Team Admin whose role still grants create), Request Hub leaves native **Create new channel** alone. Users without those permissions get **Request new channel** instead (while channel requests are ready).
+
+The plugin still cannot veto the native Mattermost channel creation API. To fully route ordinary members through the request flow, remove **Create Public/Private Channel** from the member roles (typically **System User** / team user) in **System Console → User Management → Permissions → System Scheme**, and leave those permissions on **Team Admin** only if Team Admins should keep creating freely in their teams.
 
 The sidebar is only intercepted while a channel request can actually be submitted: **Allow channel requests** is on and at least one **channel domain prefix** is configured. Until then, members keep the native **Create new channel** item, so enabling the plugin before configuring prefixes doesn't leave them with a request that can only fail. A session that's already open checks again the first time it opens the **+** menu after its last check is more than a minute old, so a settings change reaches it without a reload.
 
@@ -117,7 +119,7 @@ Team Admins can promote their own team's members in Mattermost directly, without
 
 ## Approval channels
 
-The plugin creates and manages five dedicated private channels in the configured approval team. They're created when the plugin activates and again as soon as **Approval team** is set or changed, so they're ready before the first request. System Admins who are members of the approval team are added to these channels when each channel is created and again whenever the plugin activates or the approval team changes; the security pool is added to the bot and webhook channels at the same time. The plugin doesn't add anyone to the approval team itself, except two-step approvers (see [Who sees and approves what](#who-sees-and-approves-what)).
+The plugin creates and manages six dedicated private channels in the configured approval team. They're created when the plugin activates and again as soon as **Approval team** is set or changed, so they're ready before the first request. System Admins who are members of the approval team are added to these channels when each channel is created and again whenever the plugin activates or the approval team changes; the security pool is added to the bot and webhook channels at the same time. The plugin doesn't add anyone to the approval team itself, except two-step approvers (see [Who sees and approves what](#who-sees-and-approves-what)).
 
 | Channel | What routes here |
 |---------|-----------------|
@@ -125,6 +127,7 @@ The plugin creates and manages five dedicated private channels in the configured
 | `mattermost-team-requests` | Team creation, Team Admin, team member add, guest invite |
 | `mattermost-bot-requests` | Bot account requests (including associated tokens and webhooks) |
 | `mattermost-webhook-requests` | Standalone incoming and outgoing webhook requests |
+| `mattermost-bug-reports` | Bug and feedback reports about Request Hub (System Admins acknowledge) |
 | `mattermost-audit-requests` | Audit cards (see [Audit trail](#audit-trail)) |
 
 Each channel gets a **Request Hub docs** bookmark that links to the built-in guide. The plugin bot joins the channel to add it. Channels that existed before the upgrade get the bookmark once, on the next activation that has **Site URL** set. If you remove the bookmark, the plugin doesn't add it back.
@@ -137,7 +140,7 @@ If one of these channels is archived, the plugin doesn't recreate it: the archiv
 
 ### Who is in each channel
 
-- **Approval team channels** (root `mattermost-channel-requests`, `mattermost-team-requests`, `mattermost-bot-requests`, `mattermost-webhook-requests`, `mattermost-audit-requests`): private channels created by the plugin's bot. System Admins on the approval team are added when a channel is created and on every activation.
+- **Approval team channels** (root `mattermost-channel-requests`, `mattermost-team-requests`, `mattermost-bot-requests`, `mattermost-webhook-requests`, `mattermost-bug-reports`, `mattermost-audit-requests`): private channels created by the plugin's bot. System Admins on the approval team are added when a channel is created and on every activation. Team Admins are never seeded into `mattermost-bug-reports`.
 - **Two-step approvers:** in User Attributes or User Groups mode, members of the security pool are added to the approval team and to the bot and webhook channels. This is kept in step on activation, when the pool settings change, at login and every few minutes. Someone who leaves a pool is removed from those two channels, unless they are a System Admin or a Team Admin of the approval team. Pool listing for channel seeding is capped at **75** members so a misconfigured LDAP sync cannot expand into a runaway scan. Members past that cap can still approve (authz still checks the pool), but are not pre-seeded into bot/webhook from the pool listing. They are added when they interact with Request Hub (login, DM, or slash command).
 - **Per-team channels** (`mattermost-channel-requests` in other teams, when **Per-team approval channels** is on): created in each team that has a Team Admin or a System Admin member, and seeded with those people. A user who joins the team later as an admin is added when they join; someone promoted to Team Admin in Mattermost itself (not through a Request Hub request) is added the next time they join the team. Existing per-team channels aren't reseeded on activation. In the approval team, the per-team channel and the root channel are the same channel.
 - **Channel names:** the root channel is **Mattermost: Channel Requests**. Each per-team channel adds its team's display name, for example **Mattermost: Channel Requests (Engineering)**, so someone on several teams can tell them apart (a long team name is shortened to fit Mattermost's 64-character limit). The plugin updates the names when it activates and when **Approval team** changes, which swaps which channel is the root one. A channel you rename by hand keeps your name. Mattermost doesn't tell plugins about team renames, so a renamed team's channel picks up the new name at the next plugin restart.
@@ -149,6 +152,7 @@ People who aren't members of a channel can't see its cards. The requester gets t
 - **Channel and Channel Admin:** the per-team channel of the request's team. If that team has no Team Admin or System Admin, the card goes to the root channel labeled `For Team: …`. With **Per-team approval channels** off, every card goes to the root channel.
 - **Team, Team Admin, team member and guest:** `mattermost-team-requests`.
 - **Bot:** `mattermost-bot-requests`. **Webhook:** `mattermost-webhook-requests`.
+- **Bug / feedback reports:** `mattermost-bug-reports` (System Admins acknowledge; thread replies keep working after acknowledge).
 - **No channel available** (for example, **Approval team** is blank, missing or archived): the card is DM'd to every System Admin instead, and the message relay isn't available for that request. The requester sees an error only if no System Admin could be reached.
 
 The Approve and Deny buttons work only on the cards the plugin posted for that request. Approvers can also use `/mattermost-request-hub approve <request ID>` or `deny <request ID>` from any channel, for every request type, with the same checks as the buttons. `/mattermost-request-hub list approvals` lists the requests they can approve, with their IDs.

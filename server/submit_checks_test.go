@@ -175,7 +175,7 @@ func TestSystemAdminWebhookRequestQueues(t *testing.T) {
 	api.On("GetChannel", "ch1").Return(&model.Channel{Id: "ch1", Name: "alerts", TeamId: "team1", Type: model.ChannelTypeOpen}, nil)
 	api.On("GetTeam", "team1").Return(&model.Team{Id: "team1", DisplayName: "Ops"}, nil).Maybe()
 
-	msg, err := p.submitWebhookRequest(testSysAdminID, webhookTypeIncoming, "ch1", "Alerts", "", "")
+	msg, err := p.submitWebhookRequest(testSysAdminID, webhookTypeIncoming, "ch1", "Alerts", "", "", "", "")
 
 	require.NoError(t, err)
 	require.Contains(t, msg, "two-step approval")
@@ -657,21 +657,38 @@ func TestSubmitBotRequest_Refusals(t *testing.T) {
 			api.On("GetUserByUsername", "svcbot").Return(nil, testAppErr("db down"))
 		}, wantErr: "could not check whether that name is free"}, ok},
 		{submitCase{name: "display name too long", wantErr: "Display name must be"}, with(func(in *botRequestInput) { in.DisplayName = long })},
-		{submitCase{name: "incoming hook name too long", wantErr: "Incoming webhook name must be"}, with(func(in *botRequestInput) { in.IncomingWebhookDisplayName = long })},
-		{submitCase{name: "outgoing hook name too long", wantErr: "Outgoing webhook name must be"}, with(func(in *botRequestInput) { in.OutgoingWebhookDisplayName = long })},
-		{submitCase{name: "hook name too many bytes", wantErr: "Incoming webhook name must be 64 bytes or fewer"}, with(func(in *botRequestInput) {
+		{submitCase{name: "incoming hook name too long", wantErr: "Webhook 1 name must be"}, with(func(in *botRequestInput) {
+			in.IncomingWebhookChannelID = testHomeChannelID
+			in.IncomingWebhookDisplayName = long
+		})},
+		{submitCase{name: "outgoing hook name too long", wantErr: "Webhook 1 name must be"}, with(func(in *botRequestInput) {
+			in.OutgoingWebhookChannelID = testHomeChannelID
+			in.OutgoingWebhookDisplayName = long
+			in.OutgoingWebhookCallbackURL = "https://hooks.example.com/out"
+		})},
+		{submitCase{name: "hook name too many bytes", wantErr: "Webhook 1 name must be 64 bytes or fewer"}, with(func(in *botRequestInput) {
+			in.IncomingWebhookChannelID = testHomeChannelID
 			in.IncomingWebhookDisplayName = strings.Repeat("é", maxWebhookNameBytes/2+1)
 		})},
 		{submitCase{name: "outgoing channel private", setup: func(api *plugintest.API) {
 			stubRequester(api)
-			api.On("GetChannel", "ch-out").Return(&model.Channel{Id: "ch-out", Type: model.ChannelTypePrivate}, nil)
-		}, wantErr: "outgoing webhook channel: outgoing webhooks can only use public channels"}, with(func(in *botRequestInput) {
+			stubBotHome(api)
+			api.On("GetChannel", "ch-out").Return(&model.Channel{Id: "ch-out", Name: "secret", TeamId: "team1", Type: model.ChannelTypePrivate}, nil)
+			api.On("GetChannelMember", "ch-out", "u_req").Return(&model.ChannelMember{}, nil)
+		}, wantErr: "webhook 1 channel: outgoing webhooks can only use public channels"}, with(func(in *botRequestInput) {
+			in.JoinChannelIDs = []string{"ch-out"}
 			in.OutgoingWebhookChannelID = "ch-out"
 			in.OutgoingWebhookCallbackURL = "https://hooks.example.com/out"
 		})},
 		{submitCase{name: "outgoing hook without http callback", wantErr: "http or https"}, with(func(in *botRequestInput) {
-			in.OutgoingWebhookChannelID = "ch1"
+			in.OutgoingWebhookChannelID = testHomeChannelID
 			in.OutgoingWebhookCallbackURL = "mailto:ops@example.com"
+		})},
+		{submitCase{name: "webhook channel not in membership", setup: func(api *plugintest.API) {
+			stubRequester(api)
+			stubBotHome(api)
+		}, wantErr: "the bot must be a member of that channel"}, with(func(in *botRequestInput) {
+			in.IncomingWebhookChannelID = "ch-other"
 		})},
 		{submitCase{name: "requester not loaded", setup: func(api *plugintest.API) {
 			api.On("GetUser", "u_req").Return(nil, testAppErr("no user"))
@@ -679,8 +696,14 @@ func TestSubmitBotRequest_Refusals(t *testing.T) {
 		{submitCase{name: "owner not an ID", setup: stubRequester, wantErr: "bot owner must be picked"}, with(func(in *botRequestInput) { in.OwnerUserID = "alice" })},
 		{submitCase{name: "incoming channel archived", setup: func(api *plugintest.API) {
 			stubRequester(api)
-			api.On("GetChannel", "ch-in").Return(&model.Channel{Id: "ch-in", Type: model.ChannelTypeOpen, DeleteAt: 1}, nil)
-		}, wantErr: "incoming webhook channel: webhooks can't target an archived channel"}, with(func(in *botRequestInput) { in.IncomingWebhookChannelID = "ch-in" })},
+			stubBotHome(api)
+			api.On("GetChannel", "ch-in").Return(&model.Channel{Id: "ch-in", Name: "old", TeamId: "team1", Type: model.ChannelTypeOpen, DeleteAt: 1}, nil)
+			api.On("GetChannelMember", "ch-in", "u_req").Return(&model.ChannelMember{}, nil)
+		}, wantErr: "is archived"}, with(func(in *botRequestInput) {
+			// Join validation rejects archived channels before webhook checks.
+			in.JoinChannelIDs = []string{"ch-in"}
+			in.IncomingWebhookChannelID = "ch-in"
+		})},
 		{submitCase{name: "no purpose", wantErr: "purpose is required"}, with(func(in *botRequestInput) { in.Purpose = "  " })},
 		{submitCase{name: "purpose too long", wantErr: "Purpose must be"}, with(func(in *botRequestInput) { in.Purpose = strings.Repeat("p", maxBotPurposeLen+1) })},
 		{submitCase{name: "no backup owner", setup: stubRequester, wantErr: "Pick a backup owner"}, with(func(in *botRequestInput) { in.BackupOwnerUserID = " " })},
@@ -744,8 +767,11 @@ func TestSubmitBotRequest_Refusals(t *testing.T) {
 		}, wantErr: "home team is archived"}, ok},
 		{submitCase{name: "outgoing channel not found", setup: func(api *plugintest.API) {
 			stubRequester(api)
+			stubBotHome(api)
 			api.On("GetChannel", "ch-out").Return(nil, testAppErr("no channel"))
-		}, wantErr: "outgoing webhook channel: could not find the target channel"}, with(func(in *botRequestInput) {
+		}, wantErr: "could not be found"}, with(func(in *botRequestInput) {
+			// Join list fails first when the channel cannot be loaded.
+			in.JoinChannelIDs = []string{"ch-out"}
 			in.OutgoingWebhookChannelID = "ch-out"
 			in.OutgoingWebhookCallbackURL = "https://hooks.example.com/out"
 		})},
@@ -798,7 +824,7 @@ func TestSubmitWebhookRequest_Refusals(t *testing.T) {
 	for _, tc := range cases {
 		in := tc.in
 		runSubmitCases(t, []submitCase{tc.submitCase}, func(p *Plugin) error {
-			_, err := p.submitWebhookRequest("u_req", in.hookType, in.channelID, in.displayName, in.description, in.callbackURL)
+			_, err := p.submitWebhookRequest("u_req", in.hookType, in.channelID, in.displayName, in.description, in.callbackURL, "", "")
 			return err
 		})
 	}

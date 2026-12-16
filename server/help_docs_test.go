@@ -214,6 +214,9 @@ func TestDocsUseNoEmDash(t *testing.T) {
 	require.NoError(t, err)
 	require.NotEmpty(t, guides)
 	files = append(files, guides...)
+	designGuides, err := filepath.Glob("../docs/design/*.md")
+	require.NoError(t, err)
+	files = append(files, designGuides...)
 
 	for _, file := range files {
 		// #nosec G304 -- fixed, repo-relative paths

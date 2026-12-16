@@ -44,12 +44,15 @@ const (
 	requestTypeTeamGuest    = "team_guest"
 	requestTypeWebhook      = "webhook"
 	requestTypeBot          = "bot"
+	// requestTypeBotManage is an owner update to an RH-indexed bot (token,
+	// webhooks, membership, home, disable). Uses the same AllowBotTokenRequests toggle.
+	requestTypeBotManage = "bot_manage"
 	// requestTypeAuditExport is a security approver's request for a copy
 	// of the audit history. It has no toggle: who may ask is set by the
 	// security approver pool.
 	requestTypeAuditExport = "audit_export"
 	// requestTypeBugReport is a user report about Request Hub (bug or
-	// feedback) posted to the audit channel for System Admin acknowledge.
+	// feedback) posted to Mattermost: Bug Reports for System Admin acknowledge.
 	requestTypeBugReport = "bug_report"
 	// requestTypeBotTransfer transfers or retires an RH-managed bot. It
 	// needs the same two-step (security + system) approval as a bot request.
@@ -336,7 +339,7 @@ func (c *configuration) RequestEnabled(requestType string) bool {
 		return c.AllowTeamGuestRequests
 	case requestTypeWebhook:
 		return c.AllowWebhookRequests
-	case requestTypeBot:
+	case requestTypeBot, requestTypeBotManage:
 		return c.AllowBotTokenRequests
 	case requestTypeBugReport:
 		return c.AllowBugReportRequests
@@ -555,7 +558,7 @@ func (p *Plugin) OnConfigurationChange() error {
 			}
 			if newTeam != "" && p.botUserID != "" {
 				// Set the new Approval team up now rather than on the first
-				// request or the next restart: all five shared channels,
+				// request or the next restart: all shared ticket channels,
 				// System Admins in each, and the security pool in bot and
 				// webhook channels, whatever the Team Admin toggles say.
 				for _, ch := range p.primaryTicketChannels() {

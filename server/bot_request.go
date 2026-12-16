@@ -76,13 +76,26 @@ type botRequest struct {
 	HasProfileImage bool `json:"has_profile_image,omitempty"`
 
 	// Optional extras — requested alongside the bot account in the same ticket.
-	// All three are created at approve-time using the approver's session token.
-	RequestToken               bool   `json:"request_token,omitempty"`
+	// Created at approve-time using the approver's session token.
+	RequestToken bool `json:"request_token,omitempty"`
+	// Webhooks is the multi-hook list (preferred). Soft-capped; each channel
+	// must be in HomeChannelID ∪ JoinChannelIDs. On a parked remainder retry
+	// this holds only the hooks still to create.
+	Webhooks []botWebhookSpec `json:"webhooks,omitempty"`
+	// Legacy single-hook fields: kept in sync from Webhooks for older readers.
 	IncomingWebhookChannelID   string `json:"incoming_webhook_channel_id,omitempty"`
 	IncomingWebhookDisplayName string `json:"incoming_webhook_display_name,omitempty"`
 	OutgoingWebhookChannelID   string `json:"outgoing_webhook_channel_id,omitempty"`
 	OutgoingWebhookDisplayName string `json:"outgoing_webhook_display_name,omitempty"`
 	OutgoingWebhookCallbackURL string `json:"outgoing_webhook_callback_url,omitempty"`
+	// CreatedBotUserID is set when the bot already exists but webhook
+	// provisioning stopped mid-list (P2 remainder retry).
+	CreatedBotUserID string `json:"created_bot_user_id,omitempty"`
+	// MembershipApplied / TokenIssued skip those steps on remainder retry.
+	MembershipApplied bool `json:"membership_applied,omitempty"`
+	TokenIssued       bool `json:"token_issued,omitempty"`
+	// WebhooksOriginally is the hook count before any remainder slicing (for K of N).
+	WebhooksOriginally int `json:"webhooks_originally,omitempty"`
 	// CreatedAt is when the request was submitted, in milliseconds.
 	// Requests saved by older versions get it from migratePendingRequests.
 	CreatedAt int64 `json:"created_at,omitempty"`
@@ -117,8 +130,11 @@ type botRequestInput struct {
 	JoinTeamIDs       []string
 	JoinChannelIDs    []string
 	// ProfileImage is optional base64 or data-URL PNG/JPEG for the bot avatar.
-	ProfileImage               string
-	RequestToken               bool
+	ProfileImage string
+	RequestToken bool
+	// Webhooks is the preferred multi-hook list. When empty, legacy single
+	// incoming/outgoing fields below are still accepted.
+	Webhooks                   []botWebhookSpec
 	IncomingWebhookChannelID   string
 	IncomingWebhookDisplayName string
 	OutgoingWebhookChannelID   string
@@ -167,19 +183,12 @@ func (p *Plugin) submitBotRequest(requesterID string, input botRequestInput) (su
 	if err := p.nameFree(appErr, fmt.Sprintf("The username @%s is taken.", username), "@"+username); err != nil {
 		return "", err
 	}
-	for _, check := range []error{
-		checkTextLen("Display name", input.DisplayName, maxDisplayNameLen),
-		checkByteLen("Incoming webhook name", input.IncomingWebhookDisplayName, maxWebhookNameBytes),
-		checkByteLen("Outgoing webhook name", input.OutgoingWebhookDisplayName, maxWebhookNameBytes),
-	} {
-		if check != nil {
-			return "", check
-		}
+	if err := checkTextLen("Display name", input.DisplayName, maxDisplayNameLen); err != nil {
+		return "", err
 	}
-	if strings.TrimSpace(input.OutgoingWebhookChannelID) != "" {
-		if err := checkCallbackURL(input.OutgoingWebhookCallbackURL); err != nil {
-			return "", err
-		}
+	webhooks, webhookErr := normalizeBotWebhooks(input)
+	if webhookErr != nil {
+		return "", webhookErr
 	}
 	declared, declErr := checkBotDeclaration(p.getConfiguration(), botDeclaration{Purpose: input.Purpose})
 	if declErr != nil {
@@ -207,18 +216,6 @@ func (p *Plugin) submitBotRequest(requesterID string, input botRequestInput) (su
 		return "", err
 	}
 
-	incomingChID := strings.TrimSpace(input.IncomingWebhookChannelID)
-	outgoingChID := strings.TrimSpace(input.OutgoingWebhookChannelID)
-	if incomingChID != "" {
-		if _, err := p.requireWebhookTargetChannel(requester, incomingChID, webhookTypeIncoming); err != nil {
-			return "", errors.Wrap(err, "incoming webhook channel")
-		}
-	}
-	if outgoingChID != "" {
-		if _, err := p.requireWebhookTargetChannel(requester, outgoingChID, webhookTypeOutgoing); err != nil {
-			return "", errors.Wrap(err, "outgoing webhook channel")
-		}
-	}
 	homeTeamID := strings.TrimSpace(input.HomeTeamID)
 	homeChannelID := strings.TrimSpace(input.HomeChannelID)
 	if err := p.requireBotHome(requester, homeTeamID, homeChannelID); err != nil {
@@ -235,6 +232,15 @@ func (p *Plugin) submitBotRequest(requesterID string, input botRequestInput) (su
 	if joinErr != nil {
 		return "", joinErr
 	}
+	members := botMembershipChannelSet(homeChannelID, joinChannelIDs)
+	for i, w := range webhooks {
+		if _, ok := members[w.ChannelID]; !ok {
+			return "", errors.Errorf("Webhook %d: the bot must be a member of that channel. Add it under channels to join, or pick a channel the bot will join.", i+1)
+		}
+		if _, err := p.requireWebhookTargetChannel(requester, w.ChannelID, w.Type); err != nil {
+			return "", errors.Wrapf(err, "webhook %d channel", i+1)
+		}
+	}
 	profileImage, _, imgErr := decodeBotProfileImageInput(input.ProfileImage)
 	if imgErr != nil {
 		return "", imgErr
@@ -243,31 +249,28 @@ func (p *Plugin) submitBotRequest(requesterID string, input botRequestInput) (su
 	// Purpose is the required declaration text and also becomes the Mattermost
 	// bot profile description.
 	req := &botRequest{
-		ID:                         model.NewId(),
-		RequesterID:                requesterID,
-		Username:                   username,
-		DisplayName:                strings.TrimSpace(input.DisplayName),
-		Description:                declared.Purpose,
-		OwnerUserID:                strings.TrimSpace(input.OwnerUserID),
-		BackupOwnerUserID:          backupOwnerID,
-		Compliance:                 compliance,
-		Purpose:                    declared.Purpose,
-		PrivilegeLevel:             declared.PrivilegeLevel,
-		MMPrivilege:                declared.MMPrivilege,
-		DataIngestion:              declared.DataIngestion,
-		HomeTeamID:                 homeTeamID,
-		HomeChannelID:              homeChannelID,
-		JoinTeamIDs:                joinTeamIDs,
-		JoinChannelIDs:             joinChannelIDs,
-		HasProfileImage:            len(profileImage) > 0,
-		RequestToken:               input.RequestToken,
-		IncomingWebhookChannelID:   incomingChID,
-		IncomingWebhookDisplayName: strings.TrimSpace(input.IncomingWebhookDisplayName),
-		OutgoingWebhookChannelID:   outgoingChID,
-		OutgoingWebhookDisplayName: strings.TrimSpace(input.OutgoingWebhookDisplayName),
-		OutgoingWebhookCallbackURL: strings.TrimSpace(input.OutgoingWebhookCallbackURL),
-		CreatedAt:                  model.GetMillis(),
+		ID:                model.NewId(),
+		RequesterID:       requesterID,
+		Username:          username,
+		DisplayName:       strings.TrimSpace(input.DisplayName),
+		Description:       declared.Purpose,
+		OwnerUserID:       strings.TrimSpace(input.OwnerUserID),
+		BackupOwnerUserID: backupOwnerID,
+		Compliance:        compliance,
+		Purpose:           declared.Purpose,
+		PrivilegeLevel:    declared.PrivilegeLevel,
+		MMPrivilege:       declared.MMPrivilege,
+		DataIngestion:     declared.DataIngestion,
+		HomeTeamID:        homeTeamID,
+		HomeChannelID:     homeChannelID,
+		JoinTeamIDs:       joinTeamIDs,
+		JoinChannelIDs:    joinChannelIDs,
+		HasProfileImage:   len(profileImage) > 0,
+		RequestToken:      input.RequestToken,
+		Webhooks:          webhooks,
+		CreatedAt:         model.GetMillis(),
 	}
+	syncLegacyWebhookFields(req)
 	if questionnaire != nil {
 		req.Questionnaire = questionnaire.Answers
 		req.fillFromQuestionnaire()
@@ -521,33 +524,16 @@ func (p *Plugin) botApprovalAttachment(req *botRequest, requester *model.User) *
 			Title: "Token", Value: "requested (created on approve, sent in DM)", Short: true,
 		})
 	}
-	if req.IncomingWebhookChannelID != "" {
-		name := req.IncomingWebhookDisplayName
-		if name == "" {
-			name = "incoming webhook"
+	if hooks := effectiveBotWebhooks(req); len(hooks) > 0 {
+		var lines []string
+		for i, w := range hooks {
+			lines = append(lines, p.botWebhookApprovalLine(i+1, w))
 		}
 		fields = append(fields, &model.MessageAttachmentField{
-			Title: "Incoming webhook",
-			Value: fmt.Sprintf("%s → %s", escapeMarkdown(name), p.channelDisplayRef(req.IncomingWebhookChannelID)),
+			Title: fmt.Sprintf("Webhooks (%d)", len(hooks)),
+			Value: strings.Join(lines, "\n"),
 			Short: false,
 		})
-	}
-	if req.OutgoingWebhookChannelID != "" {
-		name := req.OutgoingWebhookDisplayName
-		if name == "" {
-			name = "outgoing webhook"
-		}
-		callback := escapeMarkdown(req.OutgoingWebhookCallbackURL)
-		if checkSecureHTTPSURL("URL", req.OutgoingWebhookCallbackURL, maxBotURLLen) == nil {
-			callback = markdownHTTPSLink(req.OutgoingWebhookCallbackURL)
-		}
-		fields = append(fields, &model.MessageAttachmentField{
-			Title: "Outgoing webhook",
-			Value: fmt.Sprintf("%s → %s\nCallback: %s", escapeMarkdown(name), p.channelDisplayRef(req.OutgoingWebhookChannelID), callback),
-			Short: false,
-		})
-	}
-	if req.IncomingWebhookChannelID != "" || req.OutgoingWebhookChannelID != "" {
 		fields = append(fields, &model.MessageAttachmentField{
 			Title: "Webhook owner", Value: p.botWebhookOwnerLabel(req), Short: false,
 		})
