@@ -235,12 +235,18 @@ func TestForgetApprovalTeam_FailureIsLogged(t *testing.T) {
 }
 
 // stubLoadConfiguration makes LoadPluginConfiguration fill in cfg and skips
-// the one-time prefix migration.
+// the one-time prefix migration. GetPluginConfig mirrors the loaded settings
+// so applyMissingSectionSchemaDefaults treats them as already persisted
+// (avoids SavePluginConfig + accidental AllowCustomApproverGroups flips).
 func stubLoadConfiguration(api *plugintest.API, cfg configuration) {
 	// Tests that omit TwoStepApproverMode would otherwise flip to usergroup
 	// mode and background-reseed group lookups against an unstubbed mock.
 	if strings.TrimSpace(cfg.TwoStepApproverMode) == "" {
 		cfg.TwoStepApproverMode = twoStepModeSystemAdmin
+	}
+	stored, err := configurationToMap(&cfg)
+	if err != nil {
+		panic(err)
 	}
 	api.On("LoadPluginConfiguration", mock.Anything).Run(func(args mock.Arguments) {
 		*args.Get(0).(*configuration) = cfg
@@ -249,7 +255,8 @@ func stubLoadConfiguration(api *plugintest.API, cfg configuration) {
 	api.On("KVGet", kvBotComplianceStatementMigrated).Return([]byte("1"), nil)
 	api.On("KVGet", kvBotComplianceEnabledPreserveV1).Return([]byte("1"), nil)
 	api.On("KVGet", kvNewInstallDefaultsV1).Return([]byte("1"), nil)
-	api.On("GetPluginConfig").Return(map[string]any{}).Maybe()
+	api.On("GetPluginConfig").Return(stored).Maybe()
+	api.On("SavePluginConfig", mock.Anything).Return(nil).Maybe()
 }
 
 func TestOnConfigurationChange_NewApprovalTeamForgetsRecord(t *testing.T) {

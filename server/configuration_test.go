@@ -258,6 +258,13 @@ func TestOnConfigurationChange_FreshInstallKeepsNewDefaults(t *testing.T) {
 	api.On("KVGet", kvNewInstallDefaultsV1).Return(nil, nil).Once()
 	api.On("GetPluginConfig").Return(map[string]any{}).Maybe()
 	api.On("KVSet", kvNewInstallDefaultsV1, []byte("1")).Return(nil).Once()
+	// Fresh installs on servers that skip section defaults also persist the
+	// schema pins so later withPluginConfig snapshots see them.
+	api.On("SavePluginConfig", mock.MatchedBy(func(m map[string]any) bool {
+		channel, _ := m["allowchannelrequests"].(bool)
+		mode, _ := m["twostepapprovermode"].(string)
+		return channel && mode == twoStepModeUserGroup
+	})).Return(nil).Once()
 	stubLogLevels(api)
 
 	require.NoError(t, p.OnConfigurationChange())
@@ -266,6 +273,76 @@ func TestOnConfigurationChange_FreshInstallKeepsNewDefaults(t *testing.T) {
 	require.True(t, cfg.AllowCustomApproverGroups)
 	require.Equal(t, "10", cfg.MaxPendingRequestsPerUser)
 	require.Equal(t, "all", cfg.AuditChannelDetail)
+}
+
+func TestApplyMissingSectionSchemaDefaults(t *testing.T) {
+	cfg := &configuration{}
+	require.True(t, applyMissingSectionSchemaDefaults(cfg, map[string]any{}))
+	require.True(t, cfg.AllowChannelRequests)
+	require.True(t, cfg.AllowChannelAdminRequests)
+	require.True(t, cfg.AllowBotTokenRequests)
+	require.True(t, cfg.AllowWebhookRequests)
+	require.True(t, cfg.AllowCustomApproverGroups)
+	require.False(t, cfg.AllowTeamGuestRequests)
+	require.Equal(t, twoStepModeUserGroup, cfg.TwoStepApproverMode)
+	require.Equal(t, defaultSecurityApproverGroup, cfg.SecurityApproverGroup)
+	require.Equal(t, "10", cfg.MaxPendingRequestsPerUser)
+	require.Equal(t, "all", cfg.AuditChannelDetail)
+
+	// Explicit false stays false when that key is persisted (other missing
+	// keys may still change and request a write).
+	pinned := &configuration{AllowChannelRequests: false}
+	require.True(t, applyMissingSectionSchemaDefaults(pinned, map[string]any{"allowchannelrequests": false}))
+	require.False(t, pinned.AllowChannelRequests)
+
+	// All schema keys already persisted: no change.
+	allPersisted := map[string]any{
+		"allowchannelrequests": true,
+		"allowchanneladminrequests": true, "allowteamrequests": true,
+		"allowteamadminrequests": true, "allowteammemberrequests": true,
+		"allowbottokenrequests": true, "allowwebhookrequests": true,
+		"allowbugreportrequests": true, "allowbottransferrequests": true,
+		"allowwebhooktransferrequests": true, "allowcustomapprovergroups": true,
+		"twostepapprovermode": "usergroup", "securityapprovergroup": "security-approvers",
+		"securityapproverattribute": "security_approver",
+		"maxpendingrequestsperuser": "10", "auditchanneldetail": "all",
+	}
+	require.False(t, applyMissingSectionSchemaDefaults(&configuration{}, allPersisted))
+}
+
+func TestOnConfigurationChange_AppliesSectionDefaultsOnFreshInstall(t *testing.T) {
+	api := &plugintest.API{}
+	p := &Plugin{}
+	p.SetAPI(api)
+	defer api.AssertExpectations(t)
+
+	// Simulate MM 11.3: section defaults never applied, so Allow* stay false.
+	api.On("LoadPluginConfiguration", mock.Anything).Run(func(args mock.Arguments) {
+		cfg := args.Get(0).(*configuration)
+		cfg.AllowChannelRequests = false
+		cfg.AllowChannelAdminRequests = false
+		cfg.AllowBotTokenRequests = false
+		cfg.TwoStepApproverMode = ""
+	}).Return(nil)
+	api.On("KVGet", kvPrefixMaxLenV48).Return([]byte("1"), nil)
+	api.On("KVGet", kvBotComplianceStatementMigrated).Return([]byte("1"), nil)
+	api.On("KVGet", kvBotComplianceEnabledPreserveV1).Return([]byte("1"), nil)
+	api.On("KVGet", kvNewInstallDefaultsV1).Return([]byte("1"), nil)
+	api.On("GetPluginConfig").Return(map[string]any{}).Maybe()
+	api.On("SavePluginConfig", mock.MatchedBy(func(m map[string]any) bool {
+		channel, _ := m["allowchannelrequests"].(bool)
+		channelAdmin, _ := m["allowchanneladminrequests"].(bool)
+		bot, _ := m["allowbottokenrequests"].(bool)
+		mode, _ := m["twostepapprovermode"].(string)
+		return channel && channelAdmin && bot && mode == twoStepModeUserGroup
+	})).Return(nil).Once()
+	stubLogLevels(api)
+
+	require.NoError(t, p.OnConfigurationChange())
+	require.True(t, p.getConfiguration().AllowChannelRequests)
+	require.True(t, p.getConfiguration().AllowChannelAdminRequests)
+	require.True(t, p.getConfiguration().AllowBotTokenRequests)
+	require.Equal(t, twoStepModeUserGroup, p.getConfiguration().TwoStepApproverMode)
 }
 
 func TestPreserveLegacySettingDefaults(t *testing.T) {
