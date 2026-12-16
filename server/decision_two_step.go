@@ -625,6 +625,8 @@ func (p *Plugin) fulfillBotRequest(req *botRequest, bot *model.Bot, actingUser, 
 	}
 	if idxErr := p.writeBotIndex(req, bot, actingUser.Id, indexHasToken, indexHasIncoming, indexHasOutgoing); idxErr != nil {
 		partialErrors = append(partialErrors, "bot index could not be written: "+idxErr.Error()+" — Transfer/Retire may not list this bot")
+	} else if recErr := p.recordBotIndexWebhooks(bot.UserId, createdHooks); recErr != nil {
+		partialErrors = append(partialErrors, "bot index webhook IDs could not be saved: "+recErr.Error())
 	}
 
 	// Park remainder when provisioning stopped with hooks left to create.
@@ -653,7 +655,8 @@ func (p *Plugin) fulfillBotRequest(req *botRequest, bot *model.Bot, actingUser, 
 					done, orig, escapeMarkdown(failLabel), escapeMarkdown(stopErr.Error()), bot.Username, retryText(clicked))
 			}
 			p.approveFailed(cards, fmt.Sprintf("@%s gave final approval for bot @%s; created %d of %d webhooks", actingUser.Username, bot.Username, done, orig), stopErr)
-			p.sendBotExtrasReply(req, tokenValue, tokenExpiresAt, createdHooks, partialErrors)
+			p.ensureRequesterDM(req)
+			_ = p.sendBotExtrasReply(req, tokenValue, tokenExpiresAt, createdHooks, partialErrors)
 			result := p.repaintCards(cards, key, notice(clickedPostID != ""),
 				p.botRetryHeader(req.Exercise),
 				p.botApprovalAttachmentWithNotice(&parked, requester, notice(true)))
@@ -705,7 +708,8 @@ func (p *Plugin) fulfillBotRequest(req *botRequest, bot *model.Bot, actingUser, 
 		CardText:   cardText,
 		StatusLine: outcome,
 	})
-	p.sendBotExtrasReply(req, tokenValue, tokenExpiresAt, createdHooks, partialErrors)
+	p.ensureRequesterDM(req)
+	_ = p.sendBotExtrasReply(req, tokenValue, tokenExpiresAt, createdHooks, partialErrors)
 	return result
 }
 
