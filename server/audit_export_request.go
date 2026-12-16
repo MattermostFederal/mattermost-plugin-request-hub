@@ -65,12 +65,27 @@ func (p *Plugin) auditAccess(user *model.User) (canView, canRequest bool) {
 	if user.IsSystemAdmin() {
 		return true, !p.getConfiguration().AllowDirectAuditExport
 	}
-	isSecurity, err := p.canApproveStep(user, stepSecurity)
+	return false, p.canRequestAuditExport(user)
+}
+
+// canRequestAuditExport is true only for the active two-step security pool,
+// via canApproveStep: the configured Mattermost group in usergroup mode
+// (including the default security-approvers name when one isn't set) and the
+// attribute holders in attribute mode. In system_admin mode there is no
+// security pool, so no non-admin qualifies — System Admins reach the history
+// through can_view instead. We do not grant audit-export requests to a stray
+// security-approvers group when the admin never chose usergroup mode, which an
+// LDAP- or plugin-synced group of that default name would otherwise do.
+func (p *Plugin) canRequestAuditExport(user *model.User) bool {
+	if user == nil {
+		return false
+	}
+	ok, err := p.canApproveStep(user, stepSecurity)
 	if err != nil {
 		p.API.LogWarn("security approver check failed for the audit export", "user_id", user.Id, "error", err.Error())
-		return false, false
+		return false
 	}
-	return false, isSecurity
+	return ok
 }
 
 // checkExportFilter refuses a filter the export can't use.

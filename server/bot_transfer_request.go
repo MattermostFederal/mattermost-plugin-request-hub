@@ -677,6 +677,8 @@ func (p *Plugin) fulfillBotTransferRequest(req *botTransferRequest, actingUser, 
 		followUp := ""
 		if index, loadErr := p.loadBotIndex(req.BotUserID); loadErr != nil {
 			partialErrors = append(partialErrors, "bot index could not be loaded after retire: "+loadErr.Error()+" — bot-owned webhooks may need manual cleanup")
+		} else if index != nil && len(index.Webhooks) > 0 {
+			partialErrors = append(partialErrors, p.deleteBotIndexedWebhooks(req.BotUserID, actingUser.Id, nil)...)
 		} else if index != nil && (index.HasIncomingWebhook || index.HasOutgoingWebhook) {
 			followUp = " Any webhooks this bot owned have to be deleted by hand — their hook IDs aren't recorded in the bot index."
 		}

@@ -484,6 +484,8 @@ func TestSyncPrimaryTeamAdminVisibility_SeedsAllPrimaryChannels(t *testing.T) {
 	for name, ch := range channels {
 		api.On("GetChannelByName", "team-hq", name, true).Return(ch, nil)
 	}
+	// Bug reports is System Admin-only — looked up for eviction, never seeded for TAs.
+	api.On("GetChannelByName", "team-hq", "mattermost-bug-reports", true).Return(nil, testAppErr("missing")).Maybe()
 
 	api.On("GetTeamMembers", "team-hq", 0, 200).Return([]*model.TeamMember{
 		{TeamId: "team-hq", UserId: "u_tadmin", SchemeAdmin: true},
@@ -523,6 +525,7 @@ func TestSyncPrimaryTeamAdminVisibility_SeedsAllPrimaryChannels(t *testing.T) {
 	}
 	api.AssertNotCalled(t, "AddChannelMember", "ch-bot", "u_tadmin")
 	api.AssertNotCalled(t, "AddChannelMember", "ch-wh", "u_tadmin")
+	api.AssertNotCalled(t, "AddChannelMember", "ch-bug", "u_tadmin")
 	api.AssertNotCalled(t, "AddChannelMember", mock.Anything, "u_member")
 	api.AssertNotCalled(t, "DeleteChannelMember", mock.Anything, "u_tadmin")
 }
@@ -548,6 +551,7 @@ func TestEvictStalePrimaryTeamAdminChannelMembers_RemovesDemoted(t *testing.T) {
 	api.On("GetChannelByName", "team-hq", "mattermost-channel-requests", true).Return(root, nil)
 	api.On("GetChannelByName", "team-hq", "mattermost-team-requests", true).Return(teamCh, nil)
 	api.On("GetChannelByName", "team-hq", "mattermost-audit-requests", true).Return(audit, nil)
+	api.On("GetChannelByName", "team-hq", "mattermost-bug-reports", true).Return(nil, testAppErr("missing")).Maybe()
 	api.On("GetUsers", mock.Anything).Return([]*model.User{}, nil).Maybe()
 
 	// Only root has a demoted member; team/audit have empty ledgers.
@@ -592,6 +596,7 @@ func TestEvictStalePrimaryTeamAdminChannelMembers_ToggleOffEvictsSeededTeamAdmin
 	api.On("GetChannelByName", "team-hq", "mattermost-channel-requests", true).Return(root, nil)
 	api.On("GetChannelByName", "team-hq", "mattermost-team-requests", true).Return(nil, testAppErr("missing"))
 	api.On("GetChannelByName", "team-hq", "mattermost-audit-requests", true).Return(nil, testAppErr("missing"))
+	api.On("GetChannelByName", "team-hq", "mattermost-bug-reports", true).Return(nil, testAppErr("missing"))
 
 	api.On("GetChannelMember", "ch-root", "still-admin").Return(&model.ChannelMember{UserId: "still-admin"}, nil).Once()
 	api.On("GetChannelMember", "ch-root", "still-admin").Return(nil, notFoundErr()).Maybe()
@@ -771,6 +776,7 @@ func TestUserHasJoinedTeam_SeedsPrimaryTicketChannelsWhenApprovalTeamAdmin(t *te
 	for name, ch := range channels {
 		api.On("GetChannelByName", "team-hq", name, true).Return(ch, nil)
 	}
+	api.On("GetChannelByName", "team-hq", "mattermost-bug-reports", true).Return(nil, testAppErr("missing")).Maybe()
 	api.On("GetTeamMember", "team-hq", "u_ta").Return(&model.TeamMember{
 		TeamId: "team-hq", UserId: "u_ta", SchemeAdmin: true,
 	}, nil)

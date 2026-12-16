@@ -32,7 +32,10 @@ type webhookRequest struct {
 	TeamID      string `json:"team_id"`
 	DisplayName string `json:"display_name"`
 	Description string `json:"description"`
+	Username    string `json:"username,omitempty"`     // posts-as override
 	CallbackURL string `json:"callback_url,omitempty"` // outgoing only
+	// HasIcon is true when PNG/JPEG bytes were staged under webhook_icon_<id>.
+	HasIcon bool `json:"has_icon,omitempty"`
 	// CreatedAt is when the request was submitted, in milliseconds.
 	// Requests saved by older versions get it from migratePendingRequests.
 	CreatedAt int64 `json:"created_at,omitempty"`
@@ -81,7 +84,7 @@ func (p *Plugin) requireWebhookTargetChannel(requester *model.User, channelID, w
 // submitWebhookRequest validates input and queues a webhook request in the
 // dedicated webhook approval channel. The webhook is created at approve time
 // with the approving admin's session token.
-func (p *Plugin) submitWebhookRequest(requesterID, webhookType, channelID, displayName, description, callbackURL string) (submitted string, submitErr error) {
+func (p *Plugin) submitWebhookRequest(requesterID, webhookType, channelID, displayName, description, callbackURL, username, icon string) (submitted string, submitErr error) {
 	sa := p.startSubmitAudit(pendingKindWebhook, requesterID)
 	defer sa.done(&submitErr)
 
@@ -103,6 +106,10 @@ func (p *Plugin) submitWebhookRequest(requesterID, webhookType, channelID, displ
 	if err := checkByteLen("description", description, maxWebhookDescriptionBytes); err != nil {
 		return "", err
 	}
+	username = strings.TrimSpace(username)
+	if len(username) > 64 {
+		return "", errors.New("username must be 64 characters or fewer")
+	}
 	if webhookType == webhookTypeIncoming && strings.TrimSpace(callbackURL) != "" {
 		return "", errors.New("a callback URL is only for outgoing webhooks")
 	}
@@ -113,6 +120,11 @@ func (p *Plugin) submitWebhookRequest(requesterID, webhookType, channelID, displ
 		if err := checkCallbackURL(callbackURL); err != nil {
 			return "", err
 		}
+	}
+
+	iconBytes, _, iconErr := decodeBotProfileImageInput(icon)
+	if iconErr != nil {
+		return "", iconErr
 	}
 
 	requester, appErr := p.API.GetUser(requesterID)
@@ -134,7 +146,9 @@ func (p *Plugin) submitWebhookRequest(requesterID, webhookType, channelID, displ
 		TeamID:      channel.TeamId,
 		DisplayName: strings.TrimSpace(displayName),
 		Description: strings.TrimSpace(description),
+		Username:    username,
 		CallbackURL: strings.TrimSpace(callbackURL),
+		HasIcon:     len(iconBytes) > 0,
 		CreatedAt:   model.GetMillis(),
 	}
 
@@ -144,7 +158,18 @@ func (p *Plugin) submitWebhookRequest(requesterID, webhookType, channelID, displ
 		return "", err
 	}
 
+	if len(iconBytes) > 0 {
+		if err = p.storeWebhookIcon(req.ID, iconBytes); err != nil {
+			p.releasePending(pendingKindWebhook, req.RequesterID, req.ID)
+			p.API.LogError("failed to store webhook icon", "error", err.Error())
+			return "", errors.New("could not save the profile picture; try a smaller PNG or JPEG")
+		}
+	}
+
 	if err = p.storeWebhookRequest(req); err != nil {
+		if req.HasIcon {
+			p.deleteWebhookIcon(req.ID)
+		}
 		p.releasePending(pendingKindWebhook, req.RequesterID, req.ID)
 		p.API.LogError("failed to store webhook request", "error", err.Error())
 		return "", errors.New("could not save your request; try again")
@@ -153,6 +178,9 @@ func (p *Plugin) submitWebhookRequest(requesterID, webhookType, channelID, displ
 	rawBefore, snapErr := json.Marshal(req)
 	if snapErr != nil {
 		p.deletePendingRequestKV(kvWebhookRequestPrefix + req.ID)
+		if req.HasIcon {
+			p.deleteWebhookIcon(req.ID)
+		}
 		p.releasePending(pendingKindWebhook, req.RequesterID, req.ID)
 		return "", errors.Wrap(snapErr, "failed to snapshot webhook request")
 	}
@@ -160,6 +188,9 @@ func (p *Plugin) submitWebhookRequest(requesterID, webhookType, channelID, displ
 	approvalPostID, approvalChannelID, err := p.postWebhookApprovalRequest(req, requester, channel)
 	if err != nil {
 		p.deletePendingRequestKV(kvWebhookRequestPrefix + req.ID)
+		if req.HasIcon {
+			p.deleteWebhookIcon(req.ID)
+		}
 		p.releasePending(pendingKindWebhook, req.RequesterID, req.ID)
 		p.API.LogError("failed to post webhook request for approval", "error", err.Error())
 		return "", errors.New("could not send your request to the approvers; try again or contact a System Admin")
@@ -239,34 +270,54 @@ func (p *Plugin) createWebhookForRequest(req *webhookRequest, adminUserID string
 
 	switch req.WebhookType {
 	case webhookTypeIncoming:
-		// Owned by the requester and locked to the requested channel, so
-		// the hook posts as them and only where they asked.
-		hook, _, apiErr := client.CreateIncomingWebhook(ctx, &model.IncomingWebhook{
+		incoming := &model.IncomingWebhook{
 			ChannelId:     req.ChannelID,
 			TeamId:        req.TeamID,
 			UserId:        req.RequesterID,
 			ChannelLocked: true,
 			DisplayName:   req.DisplayName,
 			Description:   req.Description,
-		})
+			Username:      strings.TrimSpace(req.Username),
+		}
+		hook, _, apiErr := client.CreateIncomingWebhook(ctx, incoming)
 		if apiErr != nil {
 			return "", "", errors.Wrap(apiErr, "failed to create incoming webhook")
+		}
+		if req.HasIcon {
+			if iconURL := p.publishedWebhookIconURL(req.ID); iconURL != "" {
+				hook.IconURL = iconURL
+				if _, _, updErr := client.UpdateIncomingWebhook(ctx, hook); updErr != nil {
+					// An incoming hook's ID is its secret URL; keep it out of
+					// logs, including the Client4 transport error that embeds it.
+					p.API.LogWarn("failed to set incoming webhook icon URL", "request_id", req.ID, "channel_id", req.ChannelID, "error", redactHookID(updErr.Error(), hook.Id))
+				}
+			}
 		}
 		return fmt.Sprintf("Your incoming webhook **%s** was approved. Your webhook URL:\n`%s/hooks/%s`",
 			escapeMarkdown(hook.DisplayName), publicURL, hook.Id), hook.Id, nil
 
 	case webhookTypeOutgoing:
-		hook, _, apiErr := client.CreateOutgoingWebhook(ctx, &model.OutgoingWebhook{
+		outgoing := &model.OutgoingWebhook{
 			TeamId:       req.TeamID,
 			ChannelId:    req.ChannelID,
 			CreatorId:    req.RequesterID,
 			DisplayName:  req.DisplayName,
 			Description:  req.Description,
+			Username:     strings.TrimSpace(req.Username),
 			CallbackURLs: []string{req.CallbackURL},
 			ContentType:  "application/json",
-		})
+		}
+		hook, _, apiErr := client.CreateOutgoingWebhook(ctx, outgoing)
 		if apiErr != nil {
 			return "", "", errors.Wrap(apiErr, "failed to create outgoing webhook")
+		}
+		if req.HasIcon {
+			if iconURL := p.publishedWebhookIconURL(req.ID); iconURL != "" {
+				hook.IconURL = iconURL
+				if _, _, updErr := client.UpdateOutgoingWebhook(ctx, hook); updErr != nil {
+					p.API.LogWarn("failed to set outgoing webhook icon URL", "hook_id", hook.Id, "error", updErr.Error())
+				}
+			}
 		}
 		return fmt.Sprintf("Your outgoing webhook **%s** was approved and is now active.", escapeMarkdown(hook.DisplayName)), hook.Id, nil
 
@@ -275,9 +326,18 @@ func (p *Plugin) createWebhookForRequest(req *webhookRequest, adminUserID string
 	}
 }
 
-// deleteWebhook removes a hook created by createWebhookForRequest. Used when
-// the requester DM fails after creation so we don't leave an unowned secret.
-// adminUserID is the approver whose session is used for the REST delete.
+// redactHookID removes a secret incoming-hook ID from a message. Client4
+// transport errors embed the ID in the request URL (/hooks/incoming/<id>),
+// and an incoming hook's ID is its secret, so scrub it before the text
+// reaches logs, cards, or DMs.
+func redactHookID(msg, hookID string) string {
+	hookID = strings.TrimSpace(hookID)
+	if hookID == "" {
+		return msg
+	}
+	return strings.ReplaceAll(msg, hookID, "[redacted]")
+}
+
 // hookIDFromPublicURL extracts the hook id from a SiteURL/hooks/<id> string.
 func hookIDFromPublicURL(publicURL string) string {
 	const marker = "/hooks/"
@@ -292,6 +352,9 @@ func hookIDFromPublicURL(publicURL string) string {
 	return id
 }
 
+// deleteWebhook removes a hook created by createWebhookForRequest. Used when
+// the requester DM fails after creation so we don't leave an unowned secret.
+// adminUserID is the approver whose session is used for the REST delete.
 func (p *Plugin) deleteWebhook(webhookType, hookID, adminUserID string) error {
 	if strings.TrimSpace(hookID) == "" {
 		return nil
@@ -503,6 +566,9 @@ func (p *Plugin) webhookApprovalAttachment(req *webhookRequest, requester *model
 	}
 	if req.CallbackURL != "" {
 		details = append(details, fmt.Sprintf("**Callback URL:** %s", escapeMarkdown(req.CallbackURL)))
+	}
+	if uname := strings.TrimSpace(req.Username); uname != "" {
+		details = append(details, fmt.Sprintf("**Posts as:** @%s", escapeMarkdown(uname)))
 	}
 
 	siteURL := "/plugins/" + manifest.Id

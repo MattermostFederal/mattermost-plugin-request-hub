@@ -411,7 +411,7 @@ func (p *Plugin) requestWebhookTool(ctx context.Context, _ *mcp.CallToolRequest,
 		return nil, MCPMessageOutput{}, errNoMCPUser
 	}
 	webhookType := strings.ToLower(strings.TrimSpace(in.WebhookType))
-	return mcpMessage(p.submitWebhookRequest(userID, webhookType, in.ChannelID, in.DisplayName, in.Description, in.CallbackURL))
+	return mcpMessage(p.submitWebhookRequest(userID, webhookType, in.ChannelID, in.DisplayName, in.Description, in.CallbackURL, "", ""))
 }
 
 // mcpMessage turns a submit function's reply into a tool result.

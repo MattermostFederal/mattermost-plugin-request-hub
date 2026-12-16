@@ -51,13 +51,11 @@ test.describe('plugin entry point', () => {
             'RequestTeamMemberModal',
             'RequestTeamGuestModal',
             'RequestBotModal',
-            'RequestIncomingWebhookModal',
-            'RequestOutgoingWebhookModal',
+            'RequestWebhookModal',
             'AuditHistoryModal',
             'RequestAuditExportModal',
             'RequestBugReportModal',
-            'BotTransferModal',
-            'WebhookTransferModal',
+            'TransferModal',
         ]);
         expect(r.called.filter((c) => c === 'registerChannelHeaderButtonAction')).toHaveLength(1);
         expect(r.menus.map((m) => m.text)).toEqual([
@@ -69,7 +67,7 @@ test.describe('plugin entry point', () => {
             'Request Guest Invite',
             'Request Incoming Webhook',
             'Request Outgoing Webhook',
-            'Request a Bot',
+            'Bot requests',
         ]);
         expect(r.adminSettings).toEqual([
             'TwoStepApproverMode',
@@ -102,7 +100,7 @@ test.describe('plugin entry point', () => {
         expect(menu(r, 'Request Guest Invite')?.dispatch).toEqual({type: action('open_team_guest_request_modal')});
         expect(menu(r, 'Request Incoming Webhook')?.dispatch).toEqual({type: action('open_incoming_webhook_modal')});
         expect(menu(r, 'Request Outgoing Webhook')?.dispatch).toEqual({type: action('open_outgoing_webhook_modal')});
-        expect(menu(r, 'Request a Bot')?.dispatch).toEqual({type: action('open_bot_request_modal')});
+        expect(menu(r, 'Bot requests')?.dispatch).toEqual({type: action('open_bot_request_modal')});
     });
 
     test('channel-scoped menu items show only in public and private channels', async ({mount, page}) => {
@@ -112,14 +110,17 @@ test.describe('plugin entry point', () => {
             expect(menu(r, text)?.shouldRender, text).toEqual(realChannelsOnly);
         }
         expect(menu(r, 'Request Outgoing Webhook')?.shouldRender).toEqual({O: true, P: false, D: false, G: false, unknown: false});
-        expect(menu(r, 'Request a Channel')?.shouldRender).toBeUndefined();
-        expect(menu(r, 'Request a Bot')?.shouldRender).toBeUndefined();
+
+        // Regular member without create_channel — Request a Channel stays visible.
+        expect(menu(r, 'Request a Channel')?.shouldRender).toEqual({O: true, P: true, D: true, G: true, unknown: true});
+        expect(menu(r, 'Bot requests')?.shouldRender).toBeUndefined();
     });
 
     test('Request Team Admin shows for a user who is not a Team Admin', async ({mount, page}) => {
         await mount(<IndexHarness/>);
         const r = await recorded(page);
         expect(menu(r, 'Request Team Admin')?.shouldRender).toEqual({O: true, P: true, D: true, G: true, unknown: true});
+        expect(menu(r, 'Request Team Members')?.shouldRender).toEqual({O: true, P: true, D: true, G: true, unknown: true});
     });
 
     test('menu items for turned-off request types do nothing', async ({mount, page}) => {

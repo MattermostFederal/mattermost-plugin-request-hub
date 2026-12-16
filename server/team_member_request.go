@@ -265,7 +265,7 @@ func (p *Plugin) openTeamMemberRequestDialog(triggerID, teamID string) error {
 		Title:      "Request Team Members",
 		IntroductionText: fmt.Sprintf(
 			"Nominate existing Mattermost users **or bots** to be added to **%s**. System Admin approval is required.\n\n"+
-				"**Adding a bot:** search for the bot username below (create the bot first via Request a Bot if needed). Same approval process as people.",
+				"**Adding a bot:** search for the bot username below (create the bot first via Bot requests if needed). Same approval process as people.",
 			escapeMarkdown(teamName),
 		),
 		SubmitLabel: "Submit request",

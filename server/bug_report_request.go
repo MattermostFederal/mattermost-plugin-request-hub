@@ -5,7 +5,9 @@ import (
 	"fmt"
 	"net/http"
 	"slices"
+	"strconv"
 	"strings"
+	"time"
 
 	"github.com/mattermost/mattermost/server/public/model"
 	"github.com/pkg/errors"
@@ -20,10 +22,47 @@ const (
 	bugReportAboutGeneral = "general"
 
 	bugReportRequestsDisabledMsg = "Bug and feedback reports are currently disabled by an administrator."
+
+	// bugReportMigratingPrefix marks ApprovalPostID while a sweeper owns the
+	// move into Mattermost: Bug Reports. Empty→empty CAS would otherwise let
+	// two sweepers both post replacement cards. The claim is stamped with the
+	// time it was taken (see newBugReportMigrateClaim) so a crash or restart
+	// between claim and commit cannot leave a record migrating forever.
+	bugReportMigratingPrefix = "__migrating__:"
+
+	// bugReportMigratingTTL is how long a migrating claim is honored before a
+	// later sweep treats the claiming sweeper as dead and reclaims it. The
+	// move itself is a handful of API calls, so a claim this old means the
+	// process that took it never finished.
+	bugReportMigratingTTL = 10 * time.Minute
 )
 
+// newBugReportMigrateClaim builds a migrating-claim token stamped with now
+// (Unix millis) and a nonce, so a later sweep can tell a live claim from one
+// a crashed sweeper left behind.
+func newBugReportMigrateClaim(now int64) string {
+	return fmt.Sprintf("%s%d:%s", bugReportMigratingPrefix, now, model.NewId())
+}
+
+// bugReportMigrateClaimStale reports whether a migrating-claim token is old
+// enough (or legacy / malformed) that the sweeper that set it is presumed
+// dead, so another sweep may reclaim the record. Legacy claims written before
+// the timestamp existed are always stale so they can never stick.
+func bugReportMigrateClaimStale(token string, now int64) bool {
+	rest, ok := strings.CutPrefix(token, bugReportMigratingPrefix)
+	if !ok {
+		return false
+	}
+	tsStr, _, hasSep := strings.Cut(rest, ":")
+	ts, err := strconv.ParseInt(tsStr, 10, 64)
+	if !hasSep || err != nil {
+		return true
+	}
+	return now-ts >= bugReportMigratingTTL.Milliseconds()
+}
+
 // bugReportRequest is a user's report about Request Hub itself. It posts into
-// the audit channel for System Admins to Acknowledge (not approve/deny).
+// Mattermost: Bug Reports for System Admins to Acknowledge (not approve/deny).
 type bugReportRequest struct {
 	ID          string `json:"id"`
 	RequesterID string `json:"requester_id"`
@@ -114,7 +153,7 @@ func (p *Plugin) checkBugReportInput(requesterID string, category, aboutKind, ab
 	switch aboutKind {
 	case bugReportAboutGeneral,
 		pendingKindChannel, pendingKindAdmin, pendingKindTeam, pendingKindTeamAdmin,
-		pendingKindTeamMember, pendingKindTeamGuest, pendingKindBot, pendingKindWebhook,
+		pendingKindTeamMember, pendingKindTeamGuest, pendingKindBot, pendingKindBotManage, pendingKindWebhook,
 		pendingKindBotTransfer, pendingKindWebhookTransfer,
 		pendingKindAuditExport:
 		// ok
@@ -141,7 +180,7 @@ func (p *Plugin) checkBugReportInput(requesterID string, category, aboutKind, ab
 	return category, aboutKind, aboutOptions, relatedID, description, nil
 }
 
-// submitBugReportRequest files a bug or feedback report into the audit channel.
+// submitBugReportRequest files a bug or feedback report into Mattermost: Bug Reports.
 func (p *Plugin) submitBugReportRequest(requesterID, category, aboutKind, aboutOptions, relatedID, description string) (submitted string, submitErr error) {
 	sa := p.startSubmitAudit(pendingKindBugReport, requesterID)
 	defer sa.done(&submitErr)
@@ -186,26 +225,18 @@ func (p *Plugin) submitBugReportRequest(requesterID, category, aboutKind, aboutO
 		return "", errors.Wrap(snapErr, "failed to snapshot bug report")
 	}
 
+	// nil channel → postApprovalAttachment DMs every System Admin (same
+	// fallback as other request types when Approval team is unset).
+	bugChannel := p.ensureBugReportChannel()
 	mention := p.systemAdminMentions()
 	msg := mention + " — @" + requester.Username + " filed a Request Hub " + strings.ToLower(bugReportCategoryLabel(req.Category)) + " report."
-	// The card carries the reporter's own words. Team Admins are seeded
-	// into the audit channel whenever either approver toggle is on, so the
-	// card goes out as System Admin DMs instead of into a channel whose
-	// membership reaches past the audience the reporter was promised.
-	var auditChannel *model.Channel
-	if !p.auditChannelMayIncludeTeamAdmins() {
-		auditChannel = p.ensureAuditChannel()
-	}
 	approvalPostID, approvalChannelID, err := p.postApprovalAttachment(req.ID, p.bugReportAttachment(req, requester),
-		msg, auditChannel)
+		msg, bugChannel)
 	if err != nil {
 		p.deletePendingRequestKV(kvBugReportRequestPrefix + req.ID)
 		p.releasePending(pendingKindBugReport, req.RequesterID, req.ID)
 		p.API.LogError("failed to post bug report", "error", err.Error())
 		return "", errors.New("could not send your report; try again or contact a System Admin")
-	}
-	if approvalPostID == "" {
-		p.resolveCardsIfHandled(pendingKindBugReport, req.ID)
 	}
 	req.ApprovalPostID = approvalPostID
 	req.ApprovalChannelID = approvalChannelID
@@ -222,99 +253,220 @@ func (p *Plugin) submitBugReportRequest(requesterID, category, aboutKind, aboutO
 			Kind: requestTypeBugReport,
 		},
 	})
-	// No approval post means there was no audit channel to post into, so
-	// the card went out as a DM to each System Admin instead.
-	where := "to the System Admins in the audit channel"
-	if approvalPostID == "" {
-		where = "directly to the System Admins"
+	if bugChannel == nil {
+		return "Your report was sent to System Admins by direct message (no bug reports channel yet). Reply in your DM thread to add context; you'll get a DM update when a System Admin acknowledges it.", nil
 	}
-	return "Your report was sent " + where + ". You'll get a DM update when one acknowledges it.", nil
+	return "Your report was sent to Mattermost: Bug Reports. Reply in your DM thread to add context; you'll get a DM update when a System Admin acknowledges it.", nil
 }
 
-// redactBugReportAuditCards takes every open bug report card back out of the
-// audit channel once that channel's membership can reach past System Admins,
-// and re-sends it as System Admin DMs. Reports filed while both approver
-// toggles were off went into the channel on the promise that only System
-// Admins would read them, and turning a toggle on seeds Team Admins into
-// that channel — so the cards have to go before the members arrive.
-func (p *Plugin) redactBugReportAuditCards() {
-	if !p.auditChannelMayIncludeTeamAdmins() {
-		return
+// redactBugReportAuditCards moves every open bug report that still lives in
+// the audit channel or was DM'd to System Admins into Mattermost: Bug Reports
+// so review stays System Admin-only with a working bidirectional thread.
+// Returns false when Mattermost: Bug Reports could not be ensured while open
+// reports still need moving — callers must not seed Team Admins into audit
+// until this returns true (legacy cards would otherwise leak to TAs).
+func (p *Plugin) redactBugReportAuditCards() bool {
+	keys, err := p.listRequestKeys()
+	if err != nil {
+		p.API.LogWarn("bug report migration: could not list open requests", "error", err.Error())
+		return false
+	}
+	var bugKeys []string
+	for _, key := range keys {
+		if strings.HasPrefix(key, kvBugReportRequestPrefix) {
+			bugKeys = append(bugKeys, key)
+		}
+	}
+	if len(bugKeys) == 0 {
+		return true
+	}
+	bugChannel := p.ensureBugReportChannel()
+	if bugChannel == nil {
+		p.API.LogWarn("bug report migration: Mattermost: Bug Reports unavailable; holding Team Admin audit seeding")
+		return false
+	}
+	for _, key := range bugKeys {
+		p.migrateBugReportCard(key, bugChannel)
+	}
+	return !p.openBugReportsOutsideBugChannel(bugKeys, bugChannel.Id)
+}
+
+// openBugReportsOutsideBugChannel is true when any listed report is still
+// parked outside Mattermost: Bug Reports (including an in-flight migrate lock).
+func (p *Plugin) openBugReportsOutsideBugChannel(keys []string, bugChannelID string) bool {
+	for _, key := range keys {
+		raw, appErr := p.API.KVGet(key)
+		if appErr != nil || raw == nil {
+			continue
+		}
+		var req bugReportRequest
+		if err := json.Unmarshal(raw, &req); err != nil {
+			return true
+		}
+		if strings.HasPrefix(req.ApprovalPostID, bugReportMigratingPrefix) {
+			return true
+		}
+		if req.ApprovalChannelID != bugChannelID || req.ApprovalPostID == "" {
+			return true
+		}
+	}
+	return false
+}
+
+// auditChannelHasOpenBugCards reports whether an open bug report card is
+// currently posted in the audit channel. That is the only state that is
+// unsafe to seed Team Admins into: a report DM'd to System Admins, or one
+// mid-migration (its channel is cleared under the migrating claim), is not in
+// the audit channel and must not hold seeding back. Read failures fail closed
+// so an unreadable record never silently exposes a card.
+func (p *Plugin) auditChannelHasOpenBugCards(auditChannelID string) bool {
+	if auditChannelID == "" {
+		return false
 	}
 	keys, err := p.listRequestKeys()
 	if err != nil {
-		p.API.LogWarn("bug report redaction: could not list open requests", "error", err.Error())
-		return
+		p.API.LogWarn("bug report audit check: could not list open requests", "error", err.Error())
+		return true
 	}
 	for _, key := range keys {
-		if strings.HasPrefix(key, kvBugReportRequestPrefix) {
-			p.redactBugReportAuditCard(key)
+		if !strings.HasPrefix(key, kvBugReportRequestPrefix) {
+			continue
+		}
+		raw, appErr := p.API.KVGet(key)
+		if appErr != nil || raw == nil {
+			continue
+		}
+		var req bugReportRequest
+		if err := json.Unmarshal(raw, &req); err != nil {
+			p.API.LogWarn("bug report audit check: could not read record", "key", key, "error", err.Error())
+			return true
+		}
+		if req.ApprovalChannelID == auditChannelID && req.ApprovalPostID != "" &&
+			!strings.HasPrefix(req.ApprovalPostID, bugReportMigratingPrefix) {
+			return true
 		}
 	}
+	return false
 }
 
-// redactBugReportAuditCard moves one bug report's channel card to System
-// Admin DMs. The record's post fields are cleared first, by CAS, so the
-// claim is what decides which caller does the deleting; the channel copy
-// then goes before the DMs are sent, because losing the Acknowledge button
-// costs an acknowledgement while leaving the card up costs the reporter the
-// audience they were promised. The reporter's DM thread and the audit
-// history stay as they are — those were never channel-wide.
-func (p *Plugin) redactBugReportAuditCard(key string) {
+// migrateBugReportCard re-posts one open bug report into Mattermost: Bug
+// Reports when it is not already there. CAS-claims with a unique migrating
+// token so concurrent sweepers cannot both post; deletes old cards, posts a
+// fresh root, then CAS-commits the new IDs. A failed final CAS deletes the
+// replacement post this attempt created.
+func (p *Plugin) migrateBugReportCard(key string, bugChannel *model.Channel) {
+	if bugChannel == nil {
+		return
+	}
 	raw, appErr := p.API.KVGet(key)
 	if appErr != nil || raw == nil {
 		return
 	}
 	var req bugReportRequest
 	if err := json.Unmarshal(raw, &req); err != nil {
-		p.API.LogWarn("bug report redaction: could not read record", "key", key, "error", err.Error())
+		p.API.LogWarn("bug report migration: could not read record", "key", key, "error", err.Error())
 		return
 	}
-	if req.ApprovalChannelID == "" {
+	if req.ApprovalChannelID == bugChannel.Id && req.ApprovalPostID != "" &&
+		!strings.HasPrefix(req.ApprovalPostID, bugReportMigratingPrefix) {
 		return
 	}
+	migrating := strings.HasPrefix(req.ApprovalPostID, bugReportMigratingPrefix)
+	if migrating && !bugReportMigrateClaimStale(req.ApprovalPostID, model.GetMillis()) {
+		// Another sweeper owns the move and is still within the TTL; leave it.
+		return
+	}
+
 	cards, cardErr := p.loadApprovalCards(req.ID)
 	if cardErr != nil {
-		p.API.LogWarn("bug report redaction: could not load cards", "request_id", req.ID, "error", cardErr.Error())
+		p.API.LogWarn("bug report migration: could not load cards", "request_id", req.ID, "error", cardErr.Error())
 		return
 	}
-	if req.ApprovalPostID != "" && !slices.Contains(cards, req.ApprovalPostID) {
+	// A migrating token in ApprovalPostID is a claim, not a real post; only a
+	// genuine card ID should join the delete set.
+	if req.ApprovalPostID != "" && !migrating && !slices.Contains(cards, req.ApprovalPostID) {
 		cards = append(cards, req.ApprovalPostID)
 	}
 
-	moved := req
-	moved.ApprovalPostID = ""
-	moved.ApprovalChannelID = ""
-	data, marshalErr := json.Marshal(&moved)
+	claimToken := newBugReportMigrateClaim(model.GetMillis())
+	claimedReq := req
+	claimedReq.ApprovalPostID = claimToken
+	claimedReq.ApprovalChannelID = ""
+	data, marshalErr := json.Marshal(&claimedReq)
 	if marshalErr != nil {
-		p.API.LogWarn("bug report redaction: could not rewrite record", "request_id", req.ID, "error", marshalErr.Error())
+		p.API.LogWarn("bug report migration: could not rewrite record", "request_id", req.ID, "error", marshalErr.Error())
 		return
 	}
 	claimed, appErr := p.API.KVCompareAndSet(key, raw, data)
 	if appErr != nil {
-		p.API.LogWarn("bug report redaction: could not claim record", "request_id", req.ID, "error", appErr.Error())
+		p.API.LogWarn("bug report migration: could not claim record", "request_id", req.ID, "error", appErr.Error())
 		return
 	}
 	if !claimed {
-		// Another sweep took it, or it was acknowledged while this one
-		// read it. Either way its card is no longer this caller's to move.
 		return
 	}
 
 	p.deleteApprovalCardPosts(cards)
 	p.deleteApprovalCards(req.ID)
-	p.API.LogInfo("bug report redaction: card removed from audit channel", "request_id", req.ID, "cards", len(cards))
 
 	requester, _ := p.API.GetUser(req.RequesterID)
-	posted, postErr := p.postApprovalToSystemAdmins(p.bugReportAttachment(&moved, requesterOrPlaceholder(requester, req.RequesterID)))
+	mention := p.systemAdminMentions()
+	msg := mention + " — @" + requesterUsername(requester, req.RequesterID) + " filed a Request Hub " +
+		strings.ToLower(bugReportCategoryLabel(req.Category)) + " report."
+	postID, channelID, postErr := p.postApprovalAttachment(req.ID,
+		p.bugReportAttachment(&claimedReq, requesterOrPlaceholder(requester, req.RequesterID)),
+		msg, bugChannel)
 	if postErr != nil {
-		p.API.LogWarn("bug report redaction: could not DM the report to System Admins",
+		p.API.LogWarn("bug report migration: could not post to Mattermost: Bug Reports",
 			"request_id", req.ID, "error", postErr.Error())
+		// Release the claim so a later sweep can retry.
+		released := req
+		released.ApprovalPostID = ""
+		released.ApprovalChannelID = ""
+		if releasedData, err := json.Marshal(&released); err == nil {
+			_, _ = p.API.KVCompareAndSet(key, data, releasedData)
+		}
 		return
 	}
-	if saveErr := p.saveApprovalCards(req.ID, posted); saveErr != nil {
-		p.API.LogWarn("bug report redaction: could not record the new cards", "request_id", req.ID, "error", saveErr.Error())
+
+	moved := claimedReq
+	moved.ApprovalPostID = postID
+	moved.ApprovalChannelID = channelID
+	movedData, movedErr := json.Marshal(&moved)
+	if movedErr != nil {
+		p.API.LogWarn("bug report migration: could not store new card IDs", "request_id", req.ID, "error", movedErr.Error())
+		if delErr := p.API.DeletePost(postID); delErr != nil {
+			p.API.LogWarn("bug report migration: could not delete orphan replacement card",
+				"request_id", req.ID, "post_id", postID, "error", delErr.Error())
+		}
+		return
 	}
+	// CAS against the migrating claim so an acknowledge that deleted the
+	// record between claim and save cannot resurrect it via plain KVSet.
+	saved, saveErr := p.API.KVCompareAndSet(key, data, movedData)
+	if saveErr != nil {
+		p.API.LogWarn("bug report migration: could not save migrated record", "request_id", req.ID, "error", saveErr.Error())
+		if delErr := p.API.DeletePost(postID); delErr != nil {
+			p.API.LogWarn("bug report migration: could not delete orphan replacement card",
+				"request_id", req.ID, "post_id", postID, "error", delErr.Error())
+		}
+		return
+	}
+	if !saved {
+		p.API.LogWarn("bug report migration: record changed during move; deleting this attempt's card", "request_id", req.ID)
+		if delErr := p.API.DeletePost(postID); delErr != nil {
+			p.API.LogWarn("bug report migration: could not delete orphan replacement card",
+				"request_id", req.ID, "post_id", postID, "error", delErr.Error())
+		}
+		return
+	}
+	p.registerTicketThread(ticketThread{
+		ApprovalPostID: postID, ApprovalChannelID: channelID,
+		DMRootPostID: moved.DMRootPostID, DMChannelID: moved.DMChannelID,
+		Kind: requestTypeBugReport, RequestID: req.ID,
+	})
+	p.API.LogInfo("bug report migration: card moved to Mattermost: Bug Reports",
+		"request_id", req.ID, "channel_id", channelID)
 }
 
 func (p *Plugin) bugReportAttachment(req *bugReportRequest, requester *model.User) *model.MessageAttachment {
@@ -541,6 +693,7 @@ func (p *Plugin) openBugReportDialog(triggerID string) error {
 		{Text: "Team member", Value: pendingKindTeamMember},
 		{Text: "Guest invite", Value: pendingKindTeamGuest},
 		{Text: "Bot account", Value: pendingKindBot},
+		{Text: "Bot update", Value: pendingKindBotManage},
 		{Text: "Webhook", Value: pendingKindWebhook},
 		{Text: "Bot transfer / retire", Value: pendingKindBotTransfer},
 		{Text: "Webhook transfer / retire", Value: pendingKindWebhookTransfer},

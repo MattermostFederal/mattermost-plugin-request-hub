@@ -60,6 +60,11 @@ const (
 	routeSubmitTeamMemberWebapp      = "/api/v1/submit_team_member_request"
 	routeSubmitTeamGuestWebapp       = "/api/v1/submit_team_guest_request"
 	routeSubmitBotWebapp             = "/api/v1/submit_bot_request"
+	routeSubmitBotManageWebapp       = "/api/v1/submit_bot_manage_request"
+	routeOwnedBots                   = "/api/v1/owned_bots"
+	routeBotMembershipChannels       = "/api/v1/bot_membership_channels"
+	routeApproveBotManage            = "/api/v1/approve_bot_manage"
+	routeDenyBotManage               = "/api/v1/deny_bot_manage"
 	routeSubmitIncomingWebhookWebapp = "/api/v1/submit_incoming_webhook_request"
 	routeSubmitOutgoingWebhookWebapp = "/api/v1/submit_outgoing_webhook_request"
 	routeSidebarCategories           = "/api/v1/sidebar_categories" // ?team_id=... — list caller's sidebar categories
@@ -115,8 +120,8 @@ func requestBodyLimit(path string) int64 {
 	case routeBotQuestionnaire, routeQuestionnaireTemplate:
 		// A questionnaire or template upload is a PDF, not a JSON form.
 		return maxQuestionnaireBytes
-	case routeSubmitBotWebapp:
-		// The bot form may carry a profile image.
+	case routeSubmitBotWebapp, routeSubmitIncomingWebhookWebapp, routeSubmitOutgoingWebhookWebapp:
+		// A bot or webhook form may carry an icon.
 		return maxBotSubmitBodyBytes
 	default:
 		return maxRequestBodyBytes
@@ -181,6 +186,10 @@ func (p *Plugin) ServeHTTP(_ *plugin.Context, w http.ResponseWriter, r *http.Req
 	// Pending bot profile images are served by path prefix (request ID suffix).
 	if r.URL.Path == routeBotRequestIcon || strings.HasPrefix(r.URL.Path, routeBotRequestIcon+"/") {
 		p.handleBotRequestIcon(w, r)
+		return
+	}
+	if r.URL.Path == routeWebhookIcon || strings.HasPrefix(r.URL.Path, routeWebhookIcon+"/") {
+		p.handleWebhookIcon(w, r)
 		return
 	}
 	r.Body = http.MaxBytesReader(w, r.Body, requestBodyLimit(r.URL.Path))
@@ -286,6 +295,16 @@ func (p *Plugin) ServeHTTP(_ *plugin.Context, w http.ResponseWriter, r *http.Req
 		p.handleSubmitTeamGuestWebapp(w, r)
 	case routeSubmitBotWebapp:
 		p.handleSubmitBotWebapp(w, r)
+	case routeSubmitBotManageWebapp:
+		p.handleSubmitBotManageWebapp(w, r)
+	case routeOwnedBots:
+		p.handleOwnedBots(w, r)
+	case routeBotMembershipChannels:
+		p.handleBotMembershipChannels(w, r)
+	case routeApproveBotManage:
+		p.handleBotManageAction(w, r, true)
+	case routeDenyBotManage:
+		p.handleBotManageAction(w, r, false)
 	case routeSubmitIncomingWebhookWebapp:
 		p.handleSubmitIncomingWebhookWebapp(w, r)
 	case routeSubmitOutgoingWebhookWebapp:
@@ -363,6 +382,7 @@ func isPostActionPath(path string) bool {
 		routeApproveTeamMember, routeDenyTeamMember,
 		routeApproveTeamGuest, routeDenyTeamGuest,
 		routeApproveBot, routeDenyBot,
+		routeApproveBotManage, routeDenyBotManage,
 		routeApproveWebhook, routeDenyWebhook,
 		routeApproveBotTransfer, routeDenyBotTransfer,
 		routeApproveWebhookTransfer, routeDenyWebhookTransfer,
@@ -1268,6 +1288,8 @@ func (p *Plugin) handleIncomingWebhookDialogSubmit(w http.ResponseWriter, r *htt
 		submissionString(submission.Submission, fieldDisplayName),
 		submissionString(submission.Submission, fieldPurpose),
 		"",
+		"",
+		"",
 	)
 	if err != nil {
 		writeJSON(w, model.SubmitDialogResponse{Error: err.Error()})
@@ -1303,6 +1325,8 @@ func (p *Plugin) handleOutgoingWebhookDialogSubmit(w http.ResponseWriter, r *htt
 		submissionString(submission.Submission, fieldDisplayName),
 		submissionString(submission.Submission, fieldPurpose),
 		submissionString(submission.Submission, fieldCallbackURL),
+		"",
+		"",
 	)
 	if err != nil {
 		writeJSON(w, model.SubmitDialogResponse{Error: err.Error()})
@@ -1993,6 +2017,7 @@ func (p *Plugin) handleSubmitBotWebapp(w http.ResponseWriter, r *http.Request) {
 		JoinChannelIDs             []string          `json:"join_channel_ids"`
 		ProfileImage               string            `json:"profile_image"`
 		RequestToken               bool              `json:"request_token"`
+		Webhooks                   []botWebhookSpec  `json:"webhooks"`
 		IncomingWebhookChannelID   string            `json:"incoming_webhook_channel_id"`
 		IncomingWebhookDisplayName string            `json:"incoming_webhook_display_name"`
 		OutgoingWebhookChannelID   string            `json:"outgoing_webhook_channel_id"`
@@ -2040,6 +2065,7 @@ func (p *Plugin) handleSubmitBotWebapp(w http.ResponseWriter, r *http.Request) {
 		JoinChannelIDs:             payload.JoinChannelIDs,
 		ProfileImage:               payload.ProfileImage,
 		RequestToken:               payload.RequestToken,
+		Webhooks:                   payload.Webhooks,
 		IncomingWebhookChannelID:   payload.IncomingWebhookChannelID,
 		IncomingWebhookDisplayName: payload.IncomingWebhookDisplayName,
 		OutgoingWebhookChannelID:   payload.OutgoingWebhookChannelID,
@@ -2071,13 +2097,15 @@ func (p *Plugin) handleSubmitIncomingWebhookWebapp(w http.ResponseWriter, r *htt
 		ChannelID   string `json:"channel_id"`
 		DisplayName string `json:"display_name"`
 		Description string `json:"description"`
+		Username    string `json:"username"`
+		Icon        string `json:"icon"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&payload); err != nil {
 		http.Error(w, "invalid request body", http.StatusBadRequest)
 		return
 	}
 
-	msg, err := p.submitWebhookRequest(userID, "incoming", payload.ChannelID, payload.DisplayName, payload.Description, "")
+	msg, err := p.submitWebhookRequest(userID, "incoming", payload.ChannelID, payload.DisplayName, payload.Description, "", payload.Username, payload.Icon)
 	if err != nil {
 		writeJSON(w, map[string]string{"error": err.Error()})
 		return
@@ -2103,13 +2131,15 @@ func (p *Plugin) handleSubmitOutgoingWebhookWebapp(w http.ResponseWriter, r *htt
 		DisplayName string `json:"display_name"`
 		Description string `json:"description"`
 		CallbackURL string `json:"callback_url"`
+		Username    string `json:"username"`
+		Icon        string `json:"icon"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&payload); err != nil {
 		http.Error(w, "invalid request body", http.StatusBadRequest)
 		return
 	}
 
-	msg, err := p.submitWebhookRequest(userID, "outgoing", payload.ChannelID, payload.DisplayName, payload.Description, payload.CallbackURL)
+	msg, err := p.submitWebhookRequest(userID, "outgoing", payload.ChannelID, payload.DisplayName, payload.Description, payload.CallbackURL, payload.Username, payload.Icon)
 	if err != nil {
 		writeJSON(w, map[string]string{"error": err.Error()})
 		return

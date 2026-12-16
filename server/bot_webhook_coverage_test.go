@@ -121,7 +121,7 @@ func TestSubmitWebhookRequest_StoreFailure(t *testing.T) {
 	api.On("KVSet", mock.MatchedBy(func(key string) bool { return strings.HasPrefix(key, kvWebhookRequestPrefix) }), mock.Anything).
 		Return(testAppErr("kv down"))
 
-	_, err := p.submitWebhookRequest("u_req", webhookTypeIncoming, "ch1", "Alerts", "", "")
+	_, err := p.submitWebhookRequest("u_req", webhookTypeIncoming, "ch1", "Alerts", "", "", "", "")
 
 	require.EqualError(t, err, "could not save your request; try again")
 	api.AssertCalled(t, "LogError", "failed to store webhook request", "error", mock.Anything)
@@ -146,7 +146,7 @@ func TestSubmitWebhookRequest_ApprovalPostFailureRemovesRequest(t *testing.T) {
 	api.On("KVDelete", mock.MatchedBy(func(key string) bool { return strings.HasPrefix(key, kvWebhookRequestPrefix) })).
 		Run(func(args mock.Arguments) { deleted = args.String(0) }).Return(nil)
 
-	_, err := p.submitWebhookRequest("u_req", webhookTypeIncoming, "ch1", "Alerts", "", "")
+	_, err := p.submitWebhookRequest("u_req", webhookTypeIncoming, "ch1", "Alerts", "", "", "", "")
 
 	require.EqualError(t, err, "could not send your request to the approvers; try again or contact a System Admin")
 	require.NotEmpty(t, deleted)
@@ -222,9 +222,12 @@ func TestBotApprovalAttachment_OwnerAndDefaultWebhookNames(t *testing.T) {
 		fieldByTitle[f.Title] = v
 	}
 	require.Equal(t, "@owner", fieldByTitle["Owner"])
-	require.Equal(t, "incoming webhook → in-ch", fieldByTitle["Incoming webhook"])
-	require.Contains(t, fieldByTitle["Outgoing webhook"], "outgoing webhook → out-ch")
-	require.Contains(t, fieldByTitle["Outgoing webhook"], markdownHTTPSLink("https://example.com/hook"))
+	hooks := fieldByTitle["Webhooks (2)"]
+	require.Contains(t, hooks, "incoming webhook")
+	require.Contains(t, hooks, "in-ch")
+	require.Contains(t, hooks, "outgoing webhook")
+	require.Contains(t, hooks, "out-ch")
+	require.Contains(t, hooks, markdownHTTPSLink("https://example.com/hook"))
 	require.Equal(t, "@ci-bot (bot owned by @owner)", fieldByTitle["Webhook owner"])
 }
 
