@@ -447,21 +447,20 @@ func normalizeApproverGroupName(groupName string) string {
 	return strings.TrimPrefix(groupName, "@")
 }
 
-// resolveApproverGroup finds the group configured as the security approver
-// pool, by name or display name. LDAP and plugin-synced groups are accepted;
-// a custom group is accepted only when AllowCustomApproverGroups is on,
-// because a custom group's managers choose its members. Returns an error
-// when no usable group can be found; it never returns (nil, nil).
-func (p *Plugin) resolveApproverGroup(groupName string) (*model.Group, error) {
+// lookupApproverGroup does the quiet name/display-name search for the security
+// approver pool. It returns the matching group, or nil with customBlocked set
+// when the only match is a custom group while AllowCustomApproverGroups is off.
+// It neither warns nor returns a not-found error, so callers decide how to
+// react: resolveApproverGroup reports, ensureApproverSecurityGroup heals.
+func (p *Plugin) lookupApproverGroup(groupName string) (match *model.Group, customBlocked bool, err error) {
 	groupName = normalizeApproverGroupName(groupName)
 	if groupName == "" {
-		return nil, errors.New("no approver group is configured")
+		return nil, false, nil
 	}
 
 	want := strings.ToLower(groupName)
 	allowCustom := p.getConfiguration().AllowCustomApproverGroups
-	customMatch := false
-	match := func(g *model.Group) bool {
+	matches := func(g *model.Group) bool {
 		if g == nil || g.DeleteAt != 0 {
 			return false
 		}
@@ -469,14 +468,14 @@ func (p *Plugin) resolveApproverGroup(groupName string) (*model.Group, error) {
 			return false
 		}
 		if g.Source == model.GroupSourceCustom && !allowCustom {
-			customMatch = true
+			customBlocked = true
 			return false
 		}
 		return true
 	}
 
-	if group, appErr := p.API.GetGroupByName(groupName); appErr == nil && match(group) {
-		return group, nil
+	if group, appErr := p.API.GetGroupByName(groupName); appErr == nil && matches(group) {
+		return group, false, nil
 	}
 
 	groups, appErr := p.API.GetGroups(0, 100, model.GroupSearchOpts{Q: groupName, FilterAllowReference: true}, nil)
@@ -484,28 +483,127 @@ func (p *Plugin) resolveApproverGroup(groupName string) (*model.Group, error) {
 		p.API.LogDebug("two-step channel access: GetGroups failed", "group", groupName, "error", appErr.Error())
 	}
 	for _, g := range groups {
-		if match(g) {
-			return g, nil
+		if matches(g) {
+			return g, false, nil
 		}
 	}
 
 	bySource, appErr := p.API.GetGroupsBySource(model.GroupSourceLdap)
 	if appErr != nil {
-		return nil, errors.Wrap(appErr, "failed to list LDAP groups")
+		return nil, customBlocked, errors.Wrap(appErr, "failed to list LDAP groups")
 	}
 	for _, g := range bySource {
-		if match(g) {
-			return g, nil
+		if matches(g) {
+			return g, false, nil
 		}
 	}
 
-	if customMatch {
-		p.API.LogWarn("two-step channel access: the approver group is a custom group; turn on Allow custom approver groups to use it, or name an LDAP or plugin-synced group",
-			"group", groupName)
-	} else {
-		p.API.LogWarn("two-step channel access: could not resolve approver group", "group", groupName)
+	return nil, customBlocked, nil
+}
+
+// resolveApproverGroup finds the group configured as the security approver
+// pool, by name or display name. LDAP and plugin-synced groups are accepted;
+// a custom group is accepted only when AllowCustomApproverGroups is on,
+// because a custom group's managers choose its members. Returns an error
+// when no usable group can be found; it never returns (nil, nil).
+func (p *Plugin) resolveApproverGroup(groupName string) (*model.Group, error) {
+	name := normalizeApproverGroupName(groupName)
+	if name == "" {
+		return nil, errors.New("no approver group is configured")
 	}
-	return nil, errors.Errorf("approver group %q not found", groupName)
+
+	group, customBlocked, err := p.lookupApproverGroup(name)
+	if err != nil {
+		return nil, err
+	}
+	if group != nil {
+		return group, nil
+	}
+
+	if customBlocked {
+		p.API.LogWarn("two-step channel access: the approver group is a custom group; turn on Allow custom approver groups to use it, or name an LDAP or plugin-synced group",
+			"group", name)
+	} else {
+		p.API.LogWarn("two-step channel access: could not resolve approver group", "group", name)
+	}
+	return nil, errors.Errorf("approver group %q not found", name)
+}
+
+// ensureApproverSecurityGroup creates the custom security-approver group when
+// two-step runs in user-group mode with custom groups allowed and the
+// configured pool cannot be resolved. It is idempotent: a resolvable group is
+// left untouched, and only custom groups are created (LDAP and plugin-synced
+// groups are managed outside the plugin). Failures are logged, never fatal.
+func (p *Plugin) ensureApproverSecurityGroup() {
+	cfg := p.getConfiguration()
+	if cfg.twoStepMode() != twoStepModeUserGroup || !cfg.AllowCustomApproverGroups {
+		return
+	}
+	name := cfg.approverGroupName(stepSecurity)
+	if name == "" {
+		return
+	}
+
+	group, _, err := p.lookupApproverGroup(name)
+	if err != nil {
+		// Can't confirm the pool (e.g. LDAP listing failed); don't risk a
+		// duplicate. The next sync pass retries.
+		p.API.LogDebug("two-step channel access: skipped security group auto-create; lookup failed",
+			"group", name, "error", err.Error())
+		return
+	}
+	if group != nil {
+		return
+	}
+
+	slug := slugifyGroupName(name)
+	if slug == "" {
+		p.API.LogWarn("two-step channel access: cannot derive a group name to auto-create the security approver pool",
+			"group", name)
+		return
+	}
+
+	created, appErr := p.API.CreateGroup(&model.Group{
+		Name:           &slug,
+		DisplayName:    name,
+		Source:         model.GroupSourceCustom,
+		AllowReference: true,
+	})
+	if appErr != nil {
+		// A concurrent create or a name clash is benign; the pool resolves on
+		// the next pass.
+		p.API.LogWarn("two-step channel access: failed to auto-create security approver group",
+			"group", name, "error", appErr.Error())
+		return
+	}
+	p.API.LogInfo("two-step channel access: created custom security approver group for the two-step pool",
+		"display_name", created.DisplayName, "name", slug, "id", created.Id)
+}
+
+// slugifyGroupName turns an admin-entered pool name into a group Name that
+// satisfies the server's [a-z0-9._-] rule: lowercased, spaces and runs of
+// dashes collapsed to one dash, invalid characters dropped, capped to the
+// group name length limit. Returns "" when nothing usable remains.
+func slugifyGroupName(name string) string {
+	var b strings.Builder
+	prevDash := false
+	for _, r := range strings.ToLower(strings.TrimSpace(name)) {
+		switch {
+		case (r >= 'a' && r <= 'z') || (r >= '0' && r <= '9') || r == '.' || r == '_':
+			b.WriteRune(r)
+			prevDash = false
+		case r == '-' || r == ' ':
+			if b.Len() > 0 && !prevDash {
+				b.WriteByte('-')
+				prevDash = true
+			}
+		}
+	}
+	slug := strings.TrimRight(b.String(), "-")
+	if len(slug) > model.GroupNameMaxLength {
+		slug = strings.TrimRight(slug[:model.GroupNameMaxLength], "-")
+	}
+	return slug
 }
 
 func (p *Plugin) listApproverGroupMemberIDs(groupName string) []string {

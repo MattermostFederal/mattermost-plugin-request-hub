@@ -25,6 +25,22 @@ const kvBotComplianceStatementMigrated = "migration_bot_compliance_statement_v1"
 // BotComplianceEnabled were considered for keeping the old default-on value.
 const kvBotComplianceEnabledPreserveV1 = "migration_bot_compliance_enabled_preserve_v1"
 
+// kvNewInstallDefaultsV1 marks that the v0.8 schema-default changes
+// (TwoStepApproverMode usergroup, AllowCustomApproverGroups on, a higher
+// pending limit, full audit detail) were considered for upgrade preservation.
+const kvNewInstallDefaultsV1 = "migration_new_install_defaults_v1"
+
+// Pre-0.8 schema defaults. v0.8 moved these toward the usergroup-first
+// two-step story, but the server applies a changed schema default to any key
+// an upgrade never persisted. preserveLegacySettingDefaults re-pins these on
+// existing installs so the bundle swap does not silently change behavior;
+// fresh installs keep the new defaults.
+const (
+	legacyTwoStepApproverMode       = twoStepModeAttribute
+	legacyMaxPendingRequestsPerUser = "5"
+	legacyAuditChannelDetail        = "lifecycle"
+)
+
 // Previous / current shipped defaults for the numeric third field in
 // ChannelNamePrefixes. Uploading a new bundle does not rewrite persisted
 // config, so entries still carrying the old default need a one-shot bump.
@@ -491,6 +507,30 @@ func (p *Plugin) OnConfigurationChange() error {
 		}
 	}
 
+	// One-shot: v0.8 changed several schema defaults (two-step mode, custom
+	// approver groups, pending limit, audit detail). The server applies a new
+	// default to any key an upgrade never persisted, which would change a live
+	// install. Re-pin the pre-0.8 values on installs that predate the change;
+	// fresh installs keep the new defaults.
+	if migrated, _ := p.API.KVGet(kvNewInstallDefaultsV1); migrated == nil {
+		if preserveLegacySettingDefaults(configuration, storedPluginConfig) {
+			_ = p.API.KVSet(kvNewInstallDefaultsV1, []byte("1"))
+			if cfgMap, mapErr := configurationToMap(configuration); mapErr != nil {
+				_ = p.API.KVDelete(kvNewInstallDefaultsV1)
+				p.API.LogWarn("channel-requests: failed to serialize config for default preservation",
+					"error", mapErr.Error())
+			} else if appErr := p.API.SavePluginConfig(cfgMap); appErr != nil {
+				_ = p.API.KVDelete(kvNewInstallDefaultsV1)
+				p.API.LogWarn("channel-requests: failed to persist default preservation",
+					"error", appErr.Error())
+			} else {
+				p.API.LogInfo("channel-requests: preserved pre-0.8 setting defaults for upgrade that never stored them")
+			}
+		} else {
+			_ = p.API.KVSet(kvNewInstallDefaultsV1, []byte("1"))
+		}
+	}
+
 	if raw := strings.TrimSpace(configuration.BotComplianceSections); raw != "" {
 		if _, ok := parseBotComplianceSections(raw); !ok {
 			p.API.LogError("channel-requests: BotComplianceSections is invalid; bot submissions that require Terms are blocked until an admin fixes Custom Terms",
@@ -586,6 +626,7 @@ func (p *Plugin) OnConfigurationChange() error {
 	if hadPrevConfig && twoStepPoolFingerprint(configuration) != prevTwoStep {
 		go func() {
 			defer p.logRecoveredPanic("two-step approver channel sync")
+			p.ensureApproverSecurityGroup()
 			p.syncTwoStepApproverChannels()
 		}()
 	}
@@ -765,6 +806,52 @@ func isEmptyPluginSetting(v any) bool {
 	default:
 		return false
 	}
+}
+
+// preserveLegacySettingDefaults re-pins the pre-0.8 defaults on an install
+// that predates the schema-default change and never persisted these keys, so
+// swapping in the new bundle does not silently alter behavior. It mutates c
+// and reports whether anything changed. Fresh installs (no prior-install
+// markers) keep the new defaults the server already applied from the schema.
+func preserveLegacySettingDefaults(c *configuration, stored map[string]any) bool {
+	if !looksLikePriorPluginInstall(stored) {
+		return false
+	}
+	changed := false
+	if !hasPersistedPluginSetting(stored, "TwoStepApproverMode") {
+		c.TwoStepApproverMode = legacyTwoStepApproverMode
+		changed = true
+	}
+	// Old default-off kept the security pool to LDAP/synced groups only.
+	// Flipping to on would let anyone who can manage a custom group self-add
+	// as a security approver, so re-pin off for upgrades.
+	if !hasPersistedPluginSetting(stored, "AllowCustomApproverGroups") {
+		c.AllowCustomApproverGroups = false
+		changed = true
+	}
+	if !hasPersistedPluginSetting(stored, "MaxPendingRequestsPerUser") {
+		c.MaxPendingRequestsPerUser = legacyMaxPendingRequestsPerUser
+		changed = true
+	}
+	if !hasPersistedPluginSetting(stored, "AuditChannelDetail") {
+		c.AuditChannelDetail = legacyAuditChannelDetail
+		changed = true
+	}
+	return changed
+}
+
+// hasPersistedPluginSetting reports whether the stored plugin config carries
+// key under either casing. System Console lowercases schema keys; older saves
+// used the PascalCase schema key.
+func hasPersistedPluginSetting(cfg map[string]any, key string) bool {
+	if cfg == nil {
+		return false
+	}
+	if _, ok := cfg[key]; ok {
+		return true
+	}
+	_, ok := cfg[strings.ToLower(key)]
+	return ok
 }
 
 // configurationToMap JSON-round-trips exported settings into the map shape

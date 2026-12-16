@@ -1,9 +1,12 @@
 import React, {useEffect, useMemo, useRef, useState} from 'react';
 
+import {readSiblingBool} from './adminConsoleSiblings';
+
 // ComplianceSectionsEditor: System Console custom setting for
 // BotComplianceSections. Admins pick built-in defaults or Custom
-// (editable title/body sections). Editing is always available so Terms
-// can be prepared before Require bot Terms is turned on.
+// (editable title/body sections). Rendered in an outlined box under the
+// Require bot Terms toggle; hidden entirely when Terms are off and no custom
+// pack has been saved, to keep the section uncluttered.
 
 type SaveActionResult = {error?: {message?: string}};
 type SaveAction = () => Promise<SaveActionResult>;
@@ -325,10 +328,29 @@ export const ComplianceSectionsEditor: React.FC<Props> = (props) => {
         commitIfValid(next);
     };
 
+    const termsRequired = readSiblingBool(props, 'BotComplianceEnabled');
+    const hasCustom = Boolean((props.value || '').trim());
+
+    // Keep the section uncluttered when Terms are not in use. A saved custom
+    // pack still shows so it is never silently hidden.
+    if (!termsRequired && !hasCustom) {
+        return null;
+    }
+
     return (
-        <div style={{padding: '8px 0'}}>
+        <div
+            style={{
+                border: '1px solid rgba(63, 67, 80, 0.16)',
+                borderRadius: 4,
+                padding: 16,
+                background: 'rgba(255, 255, 255, 0.2)',
+            }}
+        >
+            <div style={{fontWeight: 600, fontSize: 14, marginBottom: 4}}>{'Bot Terms'}</div>
             <p style={{margin: '0 0 12px', fontSize: 13, opacity: 0.8}}>
-                {'Applies when Require bot Terms acceptance is on. You can configure the pack first, then enable it.'}
+                {termsRequired ?
+                    'Shown to bot requesters, who must accept before submitting.' :
+                    'Require bot Terms acceptance is off, so these are not shown yet. They are kept ready for when you turn it on.'}
             </p>
             <div
                 role='radiogroup'

@@ -1,10 +1,12 @@
-import manifest from 'manifest';
 import React, {useEffect, useMemo, useState} from 'react';
 
+import {readSiblingSetting, siblingSettingId} from './adminConsoleSiblings';
+
 // Mode-gated System Console settings for bot/webhook two-step approval.
-// TwoStepApproverMode is the mode dropdown. SecurityApproverGroup and
-// SecurityApproverAttribute only render when that mode is selected; the
-// system step is always System Admins (no setting).
+// TwoStepApproverMode is a master "require a separate security approver"
+// toggle plus a User group / User Attribute (CPA) choice. SecurityApproverGroup
+// and SecurityApproverAttribute only render for the matching pool; the system
+// step is always System Admins (no setting).
 
 const DEFAULT_SECURITY_GROUP = 'security-approvers';
 const DEFAULT_SECURITY_ATTR = 'security_approver';
@@ -17,7 +19,10 @@ type Props = {
     helpText?: React.ReactNode;
     value: string;
     disabled?: boolean;
-    onChange: (id: string, value: string) => void;
+
+    // string for this setting; boolean when defaulting the sibling
+    // AllowCustomApproverGroups toggle on entry to user-group mode.
+    onChange: (id: string, value: string | boolean) => void;
     setSaveNeeded?: () => void;
     config?: Record<string, unknown>;
     currentState?: Record<string, unknown>;
@@ -33,23 +38,6 @@ type AttrOption = {
     name: string;
     display_name?: string;
 };
-
-function readSiblingSetting(props: Props, key: string): string {
-    const pluginID = manifest.id;
-    const readFrom = (source?: Record<string, unknown>): string | undefined => {
-        if (!source) {
-            return undefined;
-        }
-        const plugins = (source.PluginSettings as {Plugins?: Record<string, Record<string, unknown>>} | undefined)?.Plugins;
-        const pluginCfg = plugins?.[pluginID];
-        if (!pluginCfg) {
-            return undefined;
-        }
-        const v = pluginCfg[key] ?? pluginCfg[key.toLowerCase()];
-        return typeof v === 'string' ? v : undefined;
-    };
-    return readFrom(props.currentState) ?? readFrom(props.config) ?? '';
-}
 
 function normalizeMode(raw: string): Mode {
     switch ((raw || '').toLowerCase().trim()) {
@@ -71,7 +59,8 @@ function normalizeMode(raw: string): Mode {
     case 'user-attribute':
         return 'attribute';
     default:
-        // Empty / unknown → shipped default (User Attributes).
+        // Empty / unknown: keep attribute for installs that never saved a
+        // mode. Fresh installs get usergroup from the schema default.
         return 'attribute';
     }
 }
@@ -138,22 +127,100 @@ function commit(props: Props, next: string) {
 export const TwoStepApproverModeSetting: React.FC<Props> = (props) => {
     const {value, disabled} = props;
     const mode = normalizeMode(value);
+    const twoStepOn = mode !== 'system_admin';
+
+    const selectMode = (next: Mode) => {
+        commit(props, next);
+
+        // Entering user-group mode defaults Allow custom approver groups on so
+        // the plugin can auto-create the named security group. Only on the
+        // transition, so the admin can still turn it off afterward.
+        if (next === 'usergroup' && mode !== 'usergroup') {
+            props.onChange(siblingSettingId(props.id, 'AllowCustomApproverGroups'), true);
+            props.setSaveNeeded?.();
+        }
+    };
+
+    const labelStyle: React.CSSProperties = {
+        display: 'flex',
+        alignItems: 'flex-start',
+        gap: 8,
+        fontWeight: 'normal',
+        cursor: disabled ? 'default' : 'pointer',
+    };
 
     return (
         <div>
-            <select
-                className='form-control'
-                disabled={disabled}
-                value={mode}
-                onChange={(e) => commit(props, e.target.value)}
-                aria-label='Bot/webhook two-step approver mode'
+            <label style={{...labelStyle, marginBottom: twoStepOn ? 10 : 0}}>
+                <input
+                    type='checkbox'
+                    checked={twoStepOn}
+                    disabled={disabled}
+                    onChange={(e) => selectMode(e.target.checked ? 'usergroup' : 'system_admin')}
+                    style={{marginTop: 3}}
+                />
+                <span>
+                    <strong>{'Require a separate security approver (two-step review)'}</strong>
+                    <br/>
+                    <span style={{opacity: 0.75, fontSize: 13}}>
+                        {'On (recommended): a security approver signs off, then a System Admin. Off: one System Admin completes both steps — a setup backup, not for production.'}
+                    </span>
+                </span>
+            </label>
+
+            {twoStepOn ? (
+                <fieldset style={{border: 'none', margin: 0, padding: '0 0 0 24px'}}>
+                    <legend style={{fontSize: 13, fontWeight: 600, opacity: 0.8, padding: 0, border: 'none', marginBottom: 6}}>
+                        {'Security approver pool'}
+                    </legend>
+                    <div
+                        role='radiogroup'
+                        aria-label='Security approver pool'
+                        style={{display: 'flex', flexDirection: 'column', gap: 8}}
+                    >
+                        <label style={labelStyle}>
+                            <input
+                                type='radio'
+                                name={`${props.id}-pool`}
+                                checked={mode === 'usergroup'}
+                                disabled={disabled}
+                                onChange={() => selectMode('usergroup')}
+                                style={{marginTop: 3}}
+                            />
+                            <span>
+                                <strong>{'User group'}</strong>
+                                <br/>
+                                <span style={{opacity: 0.75, fontSize: 13}}>
+                                    {'Members of a Mattermost user group (LDAP, synced, or a custom group). Default for new installs.'}
+                                </span>
+                            </span>
+                        </label>
+                        <label style={labelStyle}>
+                            <input
+                                type='radio'
+                                name={`${props.id}-pool`}
+                                checked={mode === 'attribute'}
+                                disabled={disabled}
+                                onChange={() => selectMode('attribute')}
+                                style={{marginTop: 3}}
+                            />
+                            <span>
+                                <strong>{'User Attribute (CPA)'}</strong>
+                                <br/>
+                                <span style={{opacity: 0.75, fontSize: 13}}>
+                                    {'Holders of a Custom Profile Attribute. Use when you manage approvers by attribute rather than by group.'}
+                                </span>
+                            </span>
+                        </label>
+                    </div>
+                </fieldset>
+            ) : null}
+
+            <p
+                className='help-text'
+                style={{marginTop: 10}}
             >
-                <option value='usergroup'>{'User Groups'}</option>
-                <option value='attribute'>{'User Attributes (ABAC / CPA)'}</option>
-                <option value='system_admin'>{'System Admins only'}</option>
-            </select>
-            <p className='help-text'>
-                {'Second approval is always a System Admin (a different person than the security reviewer), except in System Admins only mode where one admin can complete both steps.'}
+                {'The second approval is always a System Admin, and must be a different person than the security approver — except in the backup mode, where one admin covers both steps.'}
             </p>
         </div>
     );

@@ -274,6 +274,9 @@ func stubLogLevels(api *plugintest.API) {
 	// BotComplianceEnabled preserve already applied in most tests.
 	api.On("KVGet", kvBotComplianceEnabledPreserveV1).Return([]byte("1"), nil).Maybe()
 	api.On("KVSet", kvBotComplianceEnabledPreserveV1, mock.Anything).Return(nil).Maybe()
+	// Pre-0.8 default preservation already applied in most tests.
+	api.On("KVGet", kvNewInstallDefaultsV1).Return([]byte("1"), nil).Maybe()
+	api.On("KVSet", kvNewInstallDefaultsV1, mock.Anything).Return(nil).Maybe()
 }
 
 // stubApprovalTeamRecord lets approvalTeam read and write its record of the

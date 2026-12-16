@@ -1,6 +1,7 @@
 package main
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/mattermost/mattermost/server/public/model"
@@ -174,4 +175,111 @@ func TestResolveApproverGroup_SearchHitWithOtherNameIsSkipped(t *testing.T) {
 
 	require.NoError(t, err)
 	require.Equal(t, "g-sec", group.Id)
+}
+
+func TestEnsureApproverSecurityGroup_CreatesWhenMissing(t *testing.T) {
+	api := &plugintest.API{}
+	stubLogs(api)
+	p := newTestPlugin(api)
+	p.setConfiguration(&configuration{
+		TwoStepApproverMode:       twoStepModeUserGroup,
+		AllowCustomApproverGroups: true,
+		SecurityApproverGroup:     "Security Approvers",
+	})
+	api.On("GetGroupByName", "Security Approvers").Return(nil, testAppErr("not found"))
+	api.On("GetGroups", 0, 100, mock.Anything, mock.Anything).Return([]*model.Group{}, nil)
+	api.On("GetGroupsBySource", model.GroupSourceLdap).Return([]*model.Group{}, nil)
+	api.On("CreateGroup", mock.MatchedBy(func(g *model.Group) bool {
+		return g != nil && g.Name != nil && *g.Name == "security-approvers" &&
+			g.DisplayName == "Security Approvers" &&
+			g.Source == model.GroupSourceCustom && g.AllowReference
+	})).Return(&model.Group{Id: "g-new", DisplayName: "Security Approvers"}, nil).Once()
+
+	p.ensureApproverSecurityGroup()
+
+	api.AssertExpectations(t)
+}
+
+func TestEnsureApproverSecurityGroup_SkipsWhenResolvable(t *testing.T) {
+	api := &plugintest.API{}
+	stubLogs(api)
+	p := newTestPlugin(api)
+	p.setConfiguration(&configuration{
+		TwoStepApproverMode:       twoStepModeUserGroup,
+		AllowCustomApproverGroups: true,
+		SecurityApproverGroup:     "security-approvers",
+	})
+	name := "security-approvers"
+	existing := &model.Group{Id: "g-existing", Name: &name, Source: model.GroupSourceCustom}
+	api.On("GetGroupByName", "security-approvers").Return(existing, nil)
+
+	p.ensureApproverSecurityGroup()
+
+	api.AssertNotCalled(t, "CreateGroup", mock.Anything)
+}
+
+func TestEnsureApproverSecurityGroup_SkipsWhenNotUserGroupMode(t *testing.T) {
+	api := &plugintest.API{}
+	p := newTestPlugin(api)
+	p.setConfiguration(&configuration{
+		TwoStepApproverMode:       twoStepModeAttribute,
+		AllowCustomApproverGroups: true,
+		SecurityApproverGroup:     "security-approvers",
+	})
+
+	p.ensureApproverSecurityGroup()
+
+	api.AssertNotCalled(t, "GetGroupByName", mock.Anything)
+	api.AssertNotCalled(t, "CreateGroup", mock.Anything)
+}
+
+func TestEnsureApproverSecurityGroup_SkipsWhenCustomDisallowed(t *testing.T) {
+	api := &plugintest.API{}
+	p := newTestPlugin(api)
+	p.setConfiguration(&configuration{
+		TwoStepApproverMode:       twoStepModeUserGroup,
+		AllowCustomApproverGroups: false,
+		SecurityApproverGroup:     "security-approvers",
+	})
+
+	p.ensureApproverSecurityGroup()
+
+	api.AssertNotCalled(t, "GetGroupByName", mock.Anything)
+	api.AssertNotCalled(t, "CreateGroup", mock.Anything)
+}
+
+func TestEnsureApproverSecurityGroup_SkipsOnLookupError(t *testing.T) {
+	api := &plugintest.API{}
+	stubLogs(api)
+	p := newTestPlugin(api)
+	p.setConfiguration(&configuration{
+		TwoStepApproverMode:       twoStepModeUserGroup,
+		AllowCustomApproverGroups: true,
+		SecurityApproverGroup:     "security-approvers",
+	})
+	api.On("GetGroupByName", "security-approvers").Return(nil, testAppErr("not found"))
+	api.On("GetGroups", 0, 100, mock.Anything, mock.Anything).Return(nil, testAppErr("search failed"))
+	api.On("GetGroupsBySource", model.GroupSourceLdap).Return(nil, testAppErr("ldap down"))
+
+	p.ensureApproverSecurityGroup()
+
+	api.AssertNotCalled(t, "CreateGroup", mock.Anything)
+}
+
+func TestSlugifyGroupName(t *testing.T) {
+	cases := map[string]string{
+		"security-approvers": "security-approvers",
+		"Security Approvers": "security-approvers",
+		"  @Sec Team!!  ":    "sec-team",
+		"a--b__c.d":          "a-b__c.d",
+		"----":               "",
+		"!!!":                "",
+		"":                   "",
+	}
+	for in, want := range cases {
+		require.Equalf(t, want, slugifyGroupName(in), "slugifyGroupName(%q)", in)
+	}
+
+	long := strings.Repeat("a", model.GroupNameMaxLength+10)
+	require.Len(t, slugifyGroupName(long), model.GroupNameMaxLength)
 }

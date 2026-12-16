@@ -248,6 +248,7 @@ func stubLoadConfiguration(api *plugintest.API, cfg configuration) {
 	api.On("KVGet", kvPrefixMaxLenV48).Return([]byte("1"), nil)
 	api.On("KVGet", kvBotComplianceStatementMigrated).Return([]byte("1"), nil)
 	api.On("KVGet", kvBotComplianceEnabledPreserveV1).Return([]byte("1"), nil)
+	api.On("KVGet", kvNewInstallDefaultsV1).Return([]byte("1"), nil)
 	api.On("GetPluginConfig").Return(map[string]any{}).Maybe()
 }
 

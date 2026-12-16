@@ -193,3 +193,121 @@ func TestParseTokenLifetimeMonths(t *testing.T) {
 func TestTokenLifetimeMonths_UnparsedConfigUsesDefault(t *testing.T) {
 	require.Equal(t, defaultBotTokenLifetime, (&configuration{}).TokenLifetimeMonths())
 }
+
+func TestOnConfigurationChange_PreservesLegacyDefaultsOnUpgrade(t *testing.T) {
+	api := &plugintest.API{}
+	p := &Plugin{}
+	p.SetAPI(api)
+	defer api.AssertExpectations(t)
+
+	// Upgrade: the server applied the new v0.8 schema defaults because these
+	// keys were never persisted.
+	api.On("LoadPluginConfiguration", mock.Anything).Run(func(args mock.Arguments) {
+		cfg := args.Get(0).(*configuration)
+		cfg.ApprovalTeam = "appteam"
+		cfg.ChannelNamePrefixes = "ops-|Ops|32"
+		cfg.TwoStepApproverMode = twoStepModeUserGroup
+		cfg.AllowCustomApproverGroups = true
+		cfg.MaxPendingRequestsPerUser = "10"
+		cfg.AuditChannelDetail = "all"
+	}).Return(nil)
+	api.On("KVGet", kvPrefixMaxLenV48).Return([]byte("1"), nil)
+	api.On("KVGet", kvBotComplianceStatementMigrated).Return([]byte("1"), nil)
+	api.On("KVGet", kvBotComplianceEnabledPreserveV1).Return([]byte("1"), nil)
+	api.On("KVGet", kvNewInstallDefaultsV1).Return(nil, nil).Once()
+	api.On("GetPluginConfig").Return(map[string]any{
+		"approvalteam":         "appteam",
+		"channelnameprefixes":  "ops-|Ops|32",
+		"allowchannelrequests": true,
+		// the four re-pinned keys intentionally absent
+	}).Maybe()
+	api.On("KVSet", kvNewInstallDefaultsV1, []byte("1")).Return(nil).Once()
+	api.On("SavePluginConfig", mock.MatchedBy(func(m map[string]any) bool {
+		mode, _ := m["twostepapprovermode"].(string)
+		custom, _ := m["allowcustomapprovergroups"].(bool)
+		maxPending, _ := m["maxpendingrequestsperuser"].(string)
+		detail, _ := m["auditchanneldetail"].(string)
+		return mode == twoStepModeAttribute && !custom && maxPending == legacyMaxPendingRequestsPerUser && detail == legacyAuditChannelDetail
+	})).Return(nil).Once()
+	stubLogLevels(api)
+
+	require.NoError(t, p.OnConfigurationChange())
+	cfg := p.getConfiguration()
+	require.Equal(t, twoStepModeAttribute, cfg.TwoStepApproverMode)
+	require.False(t, cfg.AllowCustomApproverGroups)
+	require.Equal(t, legacyMaxPendingRequestsPerUser, cfg.MaxPendingRequestsPerUser)
+	require.Equal(t, legacyAuditChannelDetail, cfg.AuditChannelDetail)
+}
+
+func TestOnConfigurationChange_FreshInstallKeepsNewDefaults(t *testing.T) {
+	api := &plugintest.API{}
+	p := &Plugin{}
+	p.SetAPI(api)
+	defer api.AssertExpectations(t)
+
+	api.On("LoadPluginConfiguration", mock.Anything).Run(func(args mock.Arguments) {
+		cfg := args.Get(0).(*configuration)
+		cfg.TwoStepApproverMode = twoStepModeUserGroup
+		cfg.AllowCustomApproverGroups = true
+		cfg.MaxPendingRequestsPerUser = "10"
+		cfg.AuditChannelDetail = "all"
+	}).Return(nil)
+	api.On("KVGet", kvPrefixMaxLenV48).Return([]byte("1"), nil)
+	api.On("KVGet", kvBotComplianceStatementMigrated).Return([]byte("1"), nil)
+	api.On("KVGet", kvBotComplianceEnabledPreserveV1).Return([]byte("1"), nil)
+	api.On("KVGet", kvNewInstallDefaultsV1).Return(nil, nil).Once()
+	api.On("GetPluginConfig").Return(map[string]any{}).Maybe()
+	api.On("KVSet", kvNewInstallDefaultsV1, []byte("1")).Return(nil).Once()
+	stubLogLevels(api)
+
+	require.NoError(t, p.OnConfigurationChange())
+	cfg := p.getConfiguration()
+	require.Equal(t, twoStepModeUserGroup, cfg.TwoStepApproverMode)
+	require.True(t, cfg.AllowCustomApproverGroups)
+	require.Equal(t, "10", cfg.MaxPendingRequestsPerUser)
+	require.Equal(t, "all", cfg.AuditChannelDetail)
+}
+
+func TestPreserveLegacySettingDefaults(t *testing.T) {
+	newDefaults := func() *configuration {
+		return &configuration{
+			TwoStepApproverMode:       twoStepModeUserGroup,
+			AllowCustomApproverGroups: true,
+			MaxPendingRequestsPerUser: "10",
+			AuditChannelDetail:        "all",
+		}
+	}
+
+	// Fresh install: no prior-install markers → no change.
+	fresh := newDefaults()
+	require.False(t, preserveLegacySettingDefaults(fresh, map[string]any{}))
+	require.Equal(t, twoStepModeUserGroup, fresh.TwoStepApproverMode)
+
+	// Prior install, all four keys absent → all re-pinned to pre-0.8 values.
+	prior := newDefaults()
+	require.True(t, preserveLegacySettingDefaults(prior, map[string]any{"approvalteam": "t"}))
+	require.Equal(t, twoStepModeAttribute, prior.TwoStepApproverMode)
+	require.False(t, prior.AllowCustomApproverGroups)
+	require.Equal(t, "5", prior.MaxPendingRequestsPerUser)
+	require.Equal(t, "lifecycle", prior.AuditChannelDetail)
+
+	// Prior install, some keys persisted → only the absent ones change.
+	partial := newDefaults()
+	require.True(t, preserveLegacySettingDefaults(partial, map[string]any{
+		"approvalteam":              "t",
+		"twostepapprovermode":       "usergroup",
+		"maxpendingrequestsperuser": "10",
+	}))
+	require.Equal(t, twoStepModeUserGroup, partial.TwoStepApproverMode)
+	require.Equal(t, "10", partial.MaxPendingRequestsPerUser)
+	require.False(t, partial.AllowCustomApproverGroups)
+	require.Equal(t, "lifecycle", partial.AuditChannelDetail)
+}
+
+func TestHasPersistedPluginSetting(t *testing.T) {
+	require.False(t, hasPersistedPluginSetting(nil, "TwoStepApproverMode"))
+	require.False(t, hasPersistedPluginSetting(map[string]any{}, "TwoStepApproverMode"))
+	require.False(t, hasPersistedPluginSetting(map[string]any{"other": 1}, "TwoStepApproverMode"))
+	require.True(t, hasPersistedPluginSetting(map[string]any{"TwoStepApproverMode": "x"}, "TwoStepApproverMode"))
+	require.True(t, hasPersistedPluginSetting(map[string]any{"twostepapprovermode": "x"}, "TwoStepApproverMode"))
+}
