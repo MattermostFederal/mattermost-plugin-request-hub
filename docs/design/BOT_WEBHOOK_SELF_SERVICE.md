@@ -14,7 +14,7 @@ This document is the product and engineering contract for follow-up implementati
 
 | # | Topic | Decision |
 |---|--------|----------|
-| 1 | Who can **manage** | **Owner only.** There is no separate "backup owner" role in server or webapp; drop that wording. Ownership is the live Mattermost bot owner, cross-checked against the RH bot index (see [Owner source of truth](#owner-source-of-truth)). |
+| 1 | Who can **manage** | **Owner only.** A backup owner is recorded on the request and in inventory, but has no manage rights; only the owner can manage. Ownership is the live Mattermost bot owner, cross-checked against the RH bot index (see [Owner source of truth](#owner-source-of-truth)). |
 | 2 | Hooks per ticket | **Multi-hook allowed** (0..N incoming and/or outgoing in one ticket). Soft cap **5 total hooks per ticket** (protect approvers/API; raise later if needed). Secret DM lists **each** webhook's **display name** and **channel**. |
 | 3 | Webhook channel rule | Each hook's channel must be one the **bot is (or will be) a member of** for that ticket. Membership changes are separate ops; no "hook into a channel the bot is not in." |
 | 4 | Token lifetime / rotate | Use existing System Console **Bot token lifetime** (1-12 months, **default 12**). Every RH-issued token (create or rotate) gets that expiry, the expiry DM text, KV tracking, and the **existing reminder workflow**. Manage "rotate/issue token" is how owners renew when reminders fire. **Previous token:** stays valid until a **System Admin** revokes it (regular owners usually cannot revoke bot tokens in Mattermost). New token starts a **new** lifetime clock. Reminder tracking follows the **new** token; the old token is not re-tracked unless RH issued it and it remains in the expiry index until expiry or admin revoke. Optional later: "revoke previous on rotate" as a System Admin-only or explicit manage action. |
@@ -153,7 +153,7 @@ Before each approve/retry: re-check ownership, bot live, channels, membership, a
 ## Non-goals (v1)
 
 - Instant mutate without approval.
-- A "backup owner" manage path (the concept is not implemented).
+- A backup owner manage path. A backup owner is recorded on the request and in inventory, but has no manage rights; only the owner can manage.
 - Owner manage of non-RH / plugin-owned bots (see below).
 - Auto-revoke previous token on rotate (System Admin revoke remains the leak response).
 - Roll back bot or successful hooks when a later hook fails.
