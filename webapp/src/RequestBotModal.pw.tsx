@@ -288,6 +288,9 @@ test.describe('RequestBotModal', () => {
         await page.getByRole('button', {name: 'Submit request'}).click();
 
         await expect(page.getByText('Your bot account request has been submitted.')).toBeVisible();
+        await expect(page.getByLabel('Request a new bot', {exact: true})).toHaveCount(0);
+        await expect(page.getByLabel('Update a bot I own', {exact: true})).toHaveCount(0);
+        await expect(page.getByRole('button', {name: 'Close'})).toBeVisible();
         expect(sent).toMatchObject({
             home_channel_id: 'chan1',
             webhooks: [
@@ -515,6 +518,9 @@ test.describe('RequestBotModal', () => {
             await expect(page.getByRole('button', {name: 'Remove ~ops'})).toBeVisible();
             await page.getByRole('button', {name: 'Submit request'}).click();
             await expect(page.getByText('Your bot update request has been submitted for approval.')).toBeVisible();
+            await expect(page.getByLabel('Request a new bot', {exact: true})).toHaveCount(0);
+            await expect(page.getByLabel('Update a bot I own', {exact: true})).toHaveCount(0);
+            await expect(page.getByRole('button', {name: 'Close'})).toBeVisible();
             expect(sent.body).toMatchObject({
                 bot_user_id: 'bot1',
                 webhooks: [{type: 'incoming', channel_id: 'chan1', display_name: 'helper incoming'}],
