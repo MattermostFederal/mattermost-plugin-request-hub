@@ -853,7 +853,7 @@ func (p *Plugin) fulfillBotManageRequest(req *botManageRequest, actingUser, requ
 					done, orig, escapeMarkdown(failLabel), escapeMarkdown(stopErr.Error()), retryText(clicked))
 			}
 			p.approveFailed(cards, fmt.Sprintf("@%s gave final approval for bot update @%s; created %d of %d webhooks", actingUser.Username, req.BotUsername, done, orig), stopErr)
-			tokenValue, issuedTokenID, req.TokenIssued = p.deliverManageExtrasOrRevoke(req, tokenValue, tokenExpiresAt, issuedTokenID, createdHooks, &partialErrors)
+			_, _, req.TokenIssued = p.deliverManageExtrasOrRevoke(req, tokenValue, tokenExpiresAt, issuedTokenID, createdHooks, &partialErrors)
 			result := p.repaintCards(cards, key, notice(clickedPostID != ""),
 				p.botManageRetryHeader(req.Exercise),
 				p.botManageApprovalAttachmentWithNotice(&parked, requester, notice(true)))
@@ -862,8 +862,7 @@ func (p *Plugin) fulfillBotManageRequest(req *botManageRequest, actingUser, requ
 		}
 	}
 
-	tokenValue, issuedTokenID, req.TokenIssued = p.deliverManageExtrasOrRevoke(req, tokenValue, tokenExpiresAt, issuedTokenID, createdHooks, &partialErrors)
-	_ = issuedTokenID
+	tokenValue, _, req.TokenIssued = p.deliverManageExtrasOrRevoke(req, tokenValue, tokenExpiresAt, issuedTokenID, createdHooks, &partialErrors)
 
 	p.releasePending(pendingKindBotManage, req.RequesterID, req.ID)
 
