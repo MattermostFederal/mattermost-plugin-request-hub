@@ -607,8 +607,10 @@ func TestHandleBotAction_UndeliverableIncomingWebhookIsRemoved(t *testing.T) {
 
 			require.NotNil(t, resp.Update)
 			require.Contains(t, resp.Update.Message, "Bot **@svcbot** created")
+			// No DM: extras reply is skipped; the undeliverable note is on the
+			// approval card (markdown-escaped) and in the audit event.
+			require.Contains(t, resp.Update.Message, escapeMarkdown(tc.want))
 			all := strings.Join(notes, "\n")
-			require.Contains(t, all, tc.want)
 			require.NotContains(t, all, "Incoming webhook URL:")
 			require.Equal(t, []string{eventApprovedPartial}, eventNames(*events))
 			require.Contains(t, strings.Join((*events)[0].Detail["problems"].([]string), "; "), tc.want)
