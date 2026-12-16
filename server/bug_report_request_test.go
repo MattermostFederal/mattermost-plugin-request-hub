@@ -144,7 +144,7 @@ func TestRedactBugReportAuditCards_FailsClosedWhenBugChannelMissing(t *testing.T
 	require.Equal(t, "card1", kept.ApprovalPostID)
 }
 
-// A migrating claim blocks a second sweeper from posting another card.
+// A fresh migrating claim blocks a second sweeper from posting another card.
 func TestMigrateBugReportCard_SkipsInFlightMigratingClaim(t *testing.T) {
 	p, api, store := bugReportPlugin(t)
 	cfg := *p.getConfiguration()
@@ -153,7 +153,7 @@ func TestMigrateBugReportCard_SkipsInFlightMigratingClaim(t *testing.T) {
 	stubBugReportChannel(api)
 
 	req := storedBugReport(t, store)
-	req.ApprovalPostID = bugReportMigratingPrefix + "other-sweeper"
+	req.ApprovalPostID = newBugReportMigrateClaim(model.GetMillis())
 	req.ApprovalChannelID = ""
 	store[kvBugReportRequestPrefix+req.ID] = recordJSON(t, req)
 	store[kvOpenRequestIndex] = recordJSON(t, []string{kvBugReportRequestPrefix + req.ID})
@@ -163,6 +163,73 @@ func TestMigrateBugReportCard_SkipsInFlightMigratingClaim(t *testing.T) {
 
 	require.False(t, p.redactBugReportAuditCards(), "in-flight migrate still counts as outside the bug channel")
 	api.AssertNotCalled(t, "CreatePost", mock.Anything)
+}
+
+// A migrating claim left by a crashed sweeper expires and is reclaimed so the
+// record cannot stay parked outside Mattermost: Bug Reports forever.
+func TestMigrateBugReportCard_ReclaimsStaleMigratingClaim(t *testing.T) {
+	p, api, store := bugReportPlugin(t)
+	cfg := *p.getConfiguration()
+	cfg.ApprovalTeam = "appteam"
+	p.setConfiguration(&cfg)
+	stubBugReportChannel(api)
+
+	req := storedBugReport(t, store)
+	staleAt := model.GetMillis() - bugReportMigratingTTL.Milliseconds() - 1
+	req.ApprovalPostID = newBugReportMigrateClaim(staleAt)
+	req.ApprovalChannelID = ""
+	store[kvBugReportRequestPrefix+req.ID] = recordJSON(t, req)
+	store[kvApprovalCardsPrefix+req.ID] = recordJSON(t, []string{"card1"})
+	store[kvOpenRequestIndex] = recordJSON(t, []string{kvBugReportRequestPrefix + req.ID})
+
+	var postedChannels []string
+	api.On("DeletePost", mock.Anything).Return(nil).Maybe()
+	api.On("CreatePost", mock.Anything).Return(func(post *model.Post) (*model.Post, *model.AppError) {
+		postedChannels = append(postedChannels, post.ChannelId)
+		return &model.Post{Id: "bug-card", ChannelId: post.ChannelId}, nil
+	}).Maybe()
+
+	require.True(t, p.redactBugReportAuditCards(), "a stale claim is reclaimed and the card migrates")
+	require.Contains(t, postedChannels, "bugch")
+
+	var moved bugReportRequest
+	require.NoError(t, json.Unmarshal(store[kvBugReportRequestPrefix+req.ID], &moved))
+	require.Equal(t, "bugch", moved.ApprovalChannelID)
+	require.Equal(t, "bug-card", moved.ApprovalPostID)
+}
+
+// A stale migrating claim parses as stale; a fresh one does not.
+func TestBugReportMigrateClaimStale(t *testing.T) {
+	now := model.GetMillis()
+	require.False(t, bugReportMigrateClaimStale(newBugReportMigrateClaim(now), now))
+	require.True(t, bugReportMigrateClaimStale(newBugReportMigrateClaim(now-bugReportMigratingTTL.Milliseconds()-1), now))
+	// Legacy claim written before the timestamp existed is always stale.
+	require.True(t, bugReportMigrateClaimStale(bugReportMigratingPrefix+"legacy-nonce", now))
+	// A non-claim string is never a stale claim.
+	require.False(t, bugReportMigrateClaimStale("card1", now))
+}
+
+// Only a bug card actually posted in the audit channel holds the audit channel
+// back; a DM'd report or one mid-migration does not.
+func TestAuditChannelHasOpenBugCards(t *testing.T) {
+	p, _, store := bugReportPlugin(t)
+	req := storedBugReport(t, store) // default: ApprovalChannelID "auditch", ApprovalPostID "card1"
+	store[kvOpenRequestIndex] = recordJSON(t, []string{kvBugReportRequestPrefix + req.ID})
+
+	require.True(t, p.auditChannelHasOpenBugCards("auditch"))
+	require.False(t, p.auditChannelHasOpenBugCards("some-other-channel"))
+	require.False(t, p.auditChannelHasOpenBugCards(""))
+
+	// DM'd to System Admins: not in the audit channel, so no hold.
+	req.ApprovalChannelID = "dm-channel"
+	store[kvBugReportRequestPrefix+req.ID] = recordJSON(t, req)
+	require.False(t, p.auditChannelHasOpenBugCards("auditch"))
+
+	// Mid-migration (claim set, channel cleared): not in the audit channel.
+	req.ApprovalChannelID = ""
+	req.ApprovalPostID = newBugReportMigrateClaim(model.GetMillis())
+	store[kvBugReportRequestPrefix+req.ID] = recordJSON(t, req)
+	require.False(t, p.auditChannelHasOpenBugCards("auditch"))
 }
 
 // When the final CAS loses (ack deleted the record), the replacement card is removed.

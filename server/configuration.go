@@ -417,6 +417,31 @@ func (p *Plugin) OnConfigurationChange() error {
 	// schema defaults that later preserve checks would misread as intentional.
 	storedPluginConfig := p.API.GetPluginConfig()
 
+	// One-shot: older builds defaulted Require bot Terms to on. Schema default
+	// is now off (opt-in). Run BEFORE other SavePluginConfig migrations so a
+	// prefix / statement rewrite cannot persist BotComplianceEnabled=false and
+	// make a later preserve pass see the key as intentionally saved.
+	// Upgrades that never persisted the toggle keep Terms on; fresh installs stay off.
+	if preserved, _ := p.API.KVGet(kvBotComplianceEnabledPreserveV1); preserved == nil {
+		if !hasPersistedBotComplianceEnabled(storedPluginConfig) && looksLikePriorPluginInstall(storedPluginConfig) {
+			configuration.BotComplianceEnabled = true
+			_ = p.API.KVSet(kvBotComplianceEnabledPreserveV1, []byte("1"))
+			if cfgMap, mapErr := configurationToMap(configuration); mapErr != nil {
+				_ = p.API.KVDelete(kvBotComplianceEnabledPreserveV1)
+				p.API.LogWarn("channel-requests: failed to serialize config for BotComplianceEnabled preserve",
+					"error", mapErr.Error())
+			} else if appErr := p.API.SavePluginConfig(cfgMap); appErr != nil {
+				_ = p.API.KVDelete(kvBotComplianceEnabledPreserveV1)
+				p.API.LogWarn("channel-requests: failed to persist BotComplianceEnabled preserve",
+					"error", appErr.Error())
+			} else {
+				p.API.LogInfo("channel-requests: preserved Require bot Terms acceptance=true for upgrade that never stored the setting")
+			}
+		} else {
+			_ = p.API.KVSet(kvBotComplianceEnabledPreserveV1, []byte("1"))
+		}
+	}
+
 	// One-shot: persisted ChannelNamePrefixes keep their old |24 default
 	// across plugin uploads. Rewrite those to |48 and SavePluginConfig so
 	// System Console + runtime enforcement both see the new default.
@@ -480,30 +505,6 @@ func (p *Plugin) OnConfigurationChange() error {
 			}
 		} else {
 			_ = p.API.KVSet(kvBotComplianceStatementMigrated, []byte("1"))
-		}
-	}
-
-	// One-shot: older builds defaulted Require bot Terms to on. Schema default
-	// is now off (opt-in). Upgrades that never persisted BotComplianceEnabled
-	// would silently stop requiring Terms; write true when other plugin
-	// settings already show a prior install. Fresh installs stay off.
-	if preserved, _ := p.API.KVGet(kvBotComplianceEnabledPreserveV1); preserved == nil {
-		if !hasPersistedBotComplianceEnabled(storedPluginConfig) && looksLikePriorPluginInstall(storedPluginConfig) {
-			configuration.BotComplianceEnabled = true
-			_ = p.API.KVSet(kvBotComplianceEnabledPreserveV1, []byte("1"))
-			if cfgMap, mapErr := configurationToMap(configuration); mapErr != nil {
-				_ = p.API.KVDelete(kvBotComplianceEnabledPreserveV1)
-				p.API.LogWarn("channel-requests: failed to serialize config for BotComplianceEnabled preserve",
-					"error", mapErr.Error())
-			} else if appErr := p.API.SavePluginConfig(cfgMap); appErr != nil {
-				_ = p.API.KVDelete(kvBotComplianceEnabledPreserveV1)
-				p.API.LogWarn("channel-requests: failed to persist BotComplianceEnabled preserve",
-					"error", appErr.Error())
-			} else {
-				p.API.LogInfo("channel-requests: preserved Require bot Terms acceptance=true for upgrade that never stored the setting")
-			}
-		} else {
-			_ = p.API.KVSet(kvBotComplianceEnabledPreserveV1, []byte("1"))
 		}
 	}
 

@@ -171,7 +171,7 @@ test.describe('RequestHubModal', () => {
                     },
                     roles: {
                         roles: {
-                            team_admin: {permissions: ['create_public_channel']},
+                            team_admin: {permissions: ['create_public_channel', 'create_private_channel']},
                             team_user: {permissions: []},
                             system_user: {permissions: []},
                         },
@@ -187,6 +187,35 @@ test.describe('RequestHubModal', () => {
         expect(shown).not.toContain('Request a Channel');
         expect(shown).toContain('Request a Team');
         expect(shown).toContain('Request Channel Admin');
+    });
+
+    test('keeps Request a Channel for a member who can create only public channels', async ({mount, page}) => {
+        await routeConfig(page);
+        await mount(
+            <StoreHarness
+                pluginState={open}
+                entities={{
+                    users: {currentUserId: 'me', profiles: {me: {roles: 'system_user'}}},
+                    teams: {
+                        currentTeamId: 'team1',
+                        teams: {team1: {id: 'team1', display_name: 'Team One', name: 'team-one'}},
+                        myMembers: {team1: {roles: 'team_user', scheme_admin: false}},
+                    },
+                    roles: {
+                        roles: {
+                            team_user: {permissions: ['create_public_channel']},
+                            system_user: {permissions: []},
+                        },
+                    },
+                }}
+            ><RequestHubModal/></StoreHarness>,
+        );
+        await configLoaded(page);
+        await expect(page.getByText('Request Guest Invite')).toBeVisible();
+        const shown = await tiles(page);
+
+        // Private channels still route through requests, so the tile stays.
+        expect(shown).toContain('Request a Channel');
     });
 
     test('keeps Request a Channel for a Team Admin whose scheme has no create permission', async ({mount, page}) => {
