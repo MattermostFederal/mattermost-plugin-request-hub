@@ -297,7 +297,7 @@ func TestApplyMissingSectionSchemaDefaults(t *testing.T) {
 
 	// All schema keys already persisted: no change.
 	allPersisted := map[string]any{
-		"allowchannelrequests": true,
+		"allowchannelrequests":      true,
 		"allowchanneladminrequests": true, "allowteamrequests": true,
 		"allowteamadminrequests": true, "allowteammemberrequests": true,
 		"allowbottokenrequests": true, "allowwebhookrequests": true,
