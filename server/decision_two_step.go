@@ -303,8 +303,12 @@ func (p *Plugin) decideBotRequest(actingUserID, requestID, clickedPostID string,
 		}
 		botUser, botErr := p.API.GetUser(req.CreatedBotUserID)
 		if botErr != nil || botUser == nil {
-			_ = p.putPendingRequestKV(key, rawReq)
-			return decisionResult{Reply: "The bot from this ticket could not be loaded. Ask an admin to check @ " + req.Username + "."}
+			if restoreErr := p.putPendingRequestKV(key, rawReq); restoreErr != nil {
+				p.API.LogError("failed to restore bot request after bot lookup failure", "error", restoreErr.Error())
+				return p.lostRequest(cards, pendingKindBot, req.RequesterID, actingUser.Username,
+					fmt.Sprintf("The bot from this ticket could not be loaded, and the pending request could not be saved — ask the requester to resubmit (check @%s).", req.Username))
+			}
+			return decisionResult{Reply: "The bot from this ticket could not be loaded. Ask an admin to check @" + req.Username + "."}
 		}
 		bot := &model.Bot{UserId: botUser.Id, Username: botUser.Username, DisplayName: botUser.GetDisplayName(model.ShowNicknameFullName)}
 		return p.fulfillBotRequest(req, bot, actingUser, requester, cards, key, clickedPostID)
@@ -509,8 +513,13 @@ func (p *Plugin) fulfillBotRequest(req *botRequest, bot *model.Bot, actingUser, 
 	}
 
 	var stopErr error
+	// provisionedCount is hooks created from wantedHooks before any
+	// undeliverable-incoming cleanup shrinks createdHooks — remainder parking
+	// must slice from that count, not the post-cleanup length.
+	provisionedCount := 0
 	if len(wantedHooks) > 0 && authToken != "" && siteURL != "" {
 		createdHooks, stopErr = p.provisionBotWebhooks(authToken, bot.UserId, req, recordHook)
+		provisionedCount = len(createdHooks)
 		if stopErr != nil {
 			orig := req.WebhooksOriginally
 			if orig == 0 {
@@ -619,8 +628,8 @@ func (p *Plugin) fulfillBotRequest(req *botRequest, bot *model.Bot, actingUser, 
 	}
 
 	// Park remainder when provisioning stopped with hooks left to create.
-	if stopErr != nil && len(createdHooks) < len(wantedHooks) {
-		remainder := wantedHooks[len(createdHooks):]
+	if stopErr != nil && provisionedCount < len(wantedHooks) {
+		remainder := wantedHooks[provisionedCount:]
 		parked := *req
 		parked.CreatedBotUserID = bot.UserId
 		parked.MembershipApplied = true

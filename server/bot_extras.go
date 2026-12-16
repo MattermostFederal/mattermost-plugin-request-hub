@@ -229,6 +229,24 @@ func webhookSpecLabel(spec botWebhookSpec) string {
 	return name
 }
 
+// botWebhookApprovalLine is one webhook row on a create/manage approval card:
+// name, type, channel, plus callback / posts-as when set so approvers see
+// destination and OverrideUsername before approving.
+func (p *Plugin) botWebhookApprovalLine(n int, w botWebhookSpec) string {
+	line := fmt.Sprintf("%d. **%s** (%s) → %s", n, escapeMarkdown(webhookSpecLabel(w)), w.Type, p.channelDisplayRef(w.ChannelID))
+	if w.Type == webhookTypeOutgoing && w.CallbackURL != "" {
+		callback := escapeMarkdown(w.CallbackURL)
+		if checkSecureHTTPSURL("URL", w.CallbackURL, maxBotURLLen) == nil {
+			callback = markdownHTTPSLink(w.CallbackURL)
+		}
+		line += "\nCallback: " + callback
+	}
+	if uname := strings.TrimSpace(w.Username); uname != "" {
+		line += "\nPosts as: @" + escapeMarkdown(uname)
+	}
+	return line
+}
+
 // sendBotExtrasReply posts a thread reply with the token, webhook URLs, and any
 // partial errors that came out of bot approval. It only posts if there is
 // something to show — if all fields are empty it is a no-op.
