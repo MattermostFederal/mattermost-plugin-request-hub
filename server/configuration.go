@@ -393,6 +393,11 @@ func (p *Plugin) OnConfigurationChange() error {
 		return errors.Wrap(err, "failed to load plugin configuration")
 	}
 
+	// Snapshot stored settings before any SavePluginConfig migration. Prefix
+	// and other one-shots can rewrite the map and wipe legacy keys or write
+	// schema defaults that later preserve checks would misread as intentional.
+	storedPluginConfig := p.API.GetPluginConfig()
+
 	// One-shot: persisted ChannelNamePrefixes keep their old |24 default
 	// across plugin uploads. Rewrite those to |48 and SavePluginConfig so
 	// System Console + runtime enforcement both see the new default.
@@ -422,7 +427,7 @@ func (p *Plugin) OnConfigurationChange() error {
 	// string. Convert it into a one-section BotComplianceSections pack and
 	// clear the legacy key so requesters keep the same accepted wording.
 	if migrated, _ := p.API.KVGet(kvBotComplianceStatementMigrated); migrated == nil {
-		statement := legacyBotComplianceStatement(p.API.GetPluginConfig())
+		statement := legacyBotComplianceStatement(storedPluginConfig)
 		sectionsEmpty := strings.TrimSpace(configuration.BotComplianceSections) == ""
 		if sectionsEmpty && statement != "" {
 			migratedSections := []botComplianceSection{{
@@ -464,8 +469,7 @@ func (p *Plugin) OnConfigurationChange() error {
 	// would silently stop requiring Terms; write true when other plugin
 	// settings already show a prior install. Fresh installs stay off.
 	if preserved, _ := p.API.KVGet(kvBotComplianceEnabledPreserveV1); preserved == nil {
-		rawCfg := p.API.GetPluginConfig()
-		if !hasPersistedBotComplianceEnabled(rawCfg) && looksLikePriorPluginInstall(rawCfg) {
+		if !hasPersistedBotComplianceEnabled(storedPluginConfig) && looksLikePriorPluginInstall(storedPluginConfig) {
 			configuration.BotComplianceEnabled = true
 			_ = p.API.KVSet(kvBotComplianceEnabledPreserveV1, []byte("1"))
 			if cfgMap, mapErr := configurationToMap(configuration); mapErr != nil {
