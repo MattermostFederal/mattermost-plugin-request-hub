@@ -3,6 +3,7 @@ package main
 import (
 	"encoding/json"
 	"net/http"
+	"strings"
 	"testing"
 
 	"github.com/mattermost/mattermost/server/public/model"
@@ -326,6 +327,55 @@ func TestOnConfigurationChange_PreservesBotComplianceEnabledOnUpgrade(t *testing
 
 	require.NoError(t, p.OnConfigurationChange())
 	require.True(t, p.getConfiguration().BotComplianceEnabled)
+}
+
+// TestOnConfigurationChange_PreserveWinsBeforeStatementMigration covers the
+// re-entry race Jack flagged: if statement migration SavePluginConfig ran
+// first with BotComplianceEnabled=false, a later preserve pass would see the
+// key as persisted and skip. Preserve must run first and leave true on the
+// in-memory config so the statement save map also carries true.
+func TestOnConfigurationChange_PreserveWinsBeforeStatementMigration(t *testing.T) {
+	api := &plugintest.API{}
+	p := &Plugin{}
+	p.SetAPI(api)
+	defer api.AssertExpectations(t)
+
+	legacyStatement := "Legacy wording only."
+	api.On("LoadPluginConfiguration", mock.Anything).Run(func(args mock.Arguments) {
+		cfg := args.Get(0).(*configuration)
+		cfg.ChannelNamePrefixes = "ops-|Ops|32"
+		cfg.ApprovalTeam = "appteam"
+		cfg.BotComplianceEnabled = false
+		cfg.BotComplianceSections = ""
+	}).Return(nil)
+	api.On("KVGet", kvPrefixMaxLenV48).Return([]byte("1"), nil)
+	api.On("KVGet", kvBotComplianceEnabledPreserveV1).Return(nil, nil).Once()
+	api.On("KVGet", kvBotComplianceStatementMigrated).Return(nil, nil).Once()
+	api.On("GetPluginConfig").Return(map[string]any{
+		"approvalteam":           "appteam",
+		"channelnameprefixes":    "ops-|Ops|32",
+		"allowchannelrequests":   true,
+		"BotComplianceStatement": legacyStatement,
+		// botcomplianceenabled intentionally absent
+	}).Maybe()
+	api.On("KVSet", kvBotComplianceEnabledPreserveV1, []byte("1")).Return(nil).Once()
+	api.On("KVSet", kvBotComplianceStatementMigrated, []byte("1")).Return(nil).Once()
+	api.On("SavePluginConfig", mock.MatchedBy(func(m map[string]any) bool {
+		enabled, _ := m["botcomplianceenabled"].(bool)
+		sections, _ := m["botcompliancesections"].(string)
+		return enabled && strings.Contains(sections, "Legacy wording only.")
+	})).Return(nil).Once()
+	// Preserve may also SavePluginConfig before the statement migration.
+	api.On("SavePluginConfig", mock.MatchedBy(func(m map[string]any) bool {
+		enabled, _ := m["botcomplianceenabled"].(bool)
+		sections, _ := m["botcompliancesections"].(string)
+		return enabled && sections == ""
+	})).Return(nil).Maybe()
+	stubLogLevels(api)
+
+	require.NoError(t, p.OnConfigurationChange())
+	require.True(t, p.getConfiguration().BotComplianceEnabled)
+	require.Contains(t, p.getConfiguration().BotComplianceSections, "Legacy wording only.")
 }
 
 func TestOnConfigurationChange_FreshInstallKeepsBotComplianceDisabled(t *testing.T) {
