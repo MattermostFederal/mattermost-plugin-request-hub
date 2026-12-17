@@ -59,7 +59,9 @@ test.describe('bot transfer / retire', () => {
             expect(h.kind).toBe('bot_transfer');
             expect(h.status).toBe('approved');
             expect(await historyEvents(hub, requestId)).toEqual(expect.arrayContaining(['submitted', 'approved']));
-            await hub.findAudit(requestId);
+            // Audit channel cards use the decision note (no Request ID footer).
+            // Match transfer wording so we do not hit the earlier create audit.
+            await hub.findAudit(`bot @${username} transferred for @${requester.username}`);
         });
     });
 
