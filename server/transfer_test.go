@@ -2088,6 +2088,7 @@ func TestFulfillBotTransfer_ReenablesDisabledBotAfterAssign(t *testing.T) {
 	req.RotateToken = false
 	req.PrevOwnerWasInactive = true
 	req.PrevOwnerInactiveRecorded = true
+	req.BotDisabledAtCapture = true
 	api := &plugintest.API{}
 	// Register before botTransferFulfillFixture stubs so DeleteAt wins.
 	api.On("GetBot", "bot1", true).
@@ -2153,6 +2154,7 @@ func TestFulfillBotTransfer_LeavesDisabledWhenSuccessorInactive(t *testing.T) {
 	req.NewOwnerUserID = "u_new"
 	req.PrevOwnerWasInactive = true
 	req.PrevOwnerInactiveRecorded = true
+	req.BotDisabledAtCapture = true
 	api := &plugintest.API{}
 	api.On("GetBot", "bot1", true).
 		Return(&model.Bot{UserId: "bot1", OwnerId: "u_new", DeleteAt: 1}, nil)
@@ -2242,6 +2244,7 @@ func TestFulfillBotTransfer_RevokeFailureDoesNotEnableBot(t *testing.T) {
 	req.RotateToken = false
 	req.PrevOwnerWasInactive = true
 	req.PrevOwnerInactiveRecorded = true
+	req.BotDisabledAtCapture = true
 	api := &plugintest.API{}
 	api.On("GetBot", "bot1", true).
 		Return(&model.Bot{UserId: "bot1", OwnerId: "u_new", DeleteAt: 1}, nil)
@@ -2799,7 +2802,7 @@ func TestRotateBotTokenForTransfer_VoluntaryDeliversBeforeRevoking(t *testing.T)
 			return &model.Channel{Id: "dm1"}, nil
 		}).Maybe()
 
-		out := p.rotateBotTokenForTransfer(req(transferReasonVoluntary), "admin1", transferLease{})
+		out := p.rotateBotTokenForTransfer(req(transferReasonVoluntary), "admin1", transferLease{}, 0)
 		require.True(t, out.rotated)
 		require.Empty(t, out.partialErrors)
 		require.Equal(t, []string{"tok-old"}, *revoked, "the old token goes once the new one is in the owner's hands")
@@ -2810,7 +2813,7 @@ func TestRotateBotTokenForTransfer_VoluntaryDeliversBeforeRevoking(t *testing.T)
 		p, api, revoked, _ := setup(t, nil)
 		api.On("GetDirectChannel", mock.Anything, mock.Anything).Return(nil, testAppErr("no dm")).Maybe()
 
-		out := p.rotateBotTokenForTransfer(req(transferReasonVoluntary), "admin1", transferLease{})
+		out := p.rotateBotTokenForTransfer(req(transferReasonVoluntary), "admin1", transferLease{}, 0)
 		require.False(t, out.rotated)
 		require.Equal(t, []string{"tok-new"}, *revoked, "only the undelivered replacement is revoked")
 		require.Len(t, out.partialErrors, 1)
@@ -2824,7 +2827,7 @@ func TestRotateBotTokenForTransfer_VoluntaryDeliversBeforeRevoking(t *testing.T)
 			return &model.Channel{Id: "dm1"}, nil
 		}).Maybe()
 
-		out := p.rotateBotTokenForTransfer(req(transferReasonOffboarding), "admin1", transferLease{})
+		out := p.rotateBotTokenForTransfer(req(transferReasonOffboarding), "admin1", transferLease{}, 0)
 		require.True(t, out.rotated)
 		require.Equal(t, 1, out.revoked)
 	})
@@ -2867,7 +2870,7 @@ func TestRotateBotTokenForTransfer_FailedReplacement(t *testing.T) {
 
 	t.Run("offboarding still revokes the old tokens", func(t *testing.T) {
 		p, revoked, posted := setup(t)
-		out := p.rotateBotTokenForTransfer(req(transferReasonOffboarding), "admin1", transferLease{})
+		out := p.rotateBotTokenForTransfer(req(transferReasonOffboarding), "admin1", transferLease{}, 0)
 
 		require.False(t, out.rotated)
 		require.Equal(t, 1, out.revoked)
@@ -2881,7 +2884,7 @@ func TestRotateBotTokenForTransfer_FailedReplacement(t *testing.T) {
 
 	t.Run("voluntary leaves the old tokens working", func(t *testing.T) {
 		p, revoked, posted := setup(t)
-		out := p.rotateBotTokenForTransfer(req(transferReasonVoluntary), "admin1", transferLease{})
+		out := p.rotateBotTokenForTransfer(req(transferReasonVoluntary), "admin1", transferLease{}, 0)
 
 		require.False(t, out.rotated)
 		require.Zero(t, out.revoked)
@@ -3150,7 +3153,7 @@ func TestRotateBotTokenForTransfer_InactiveSuccessorRevokesWithoutIssuing(t *tes
 		Action: transferActionTransfer, NewOwnerUserID: "u_new", Reason: transferReasonVoluntary,
 		RotateToken: true, ResumeAfterAssign: true,
 	}
-	out := p.rotateBotTokenForTransfer(req, "admin1", transferLease{})
+	out := p.rotateBotTokenForTransfer(req, "admin1", transferLease{}, 0)
 
 	require.False(t, out.rotated)
 	require.Equal(t, []string{"tok-old"}, revoked, "the previous owner's token goes whatever state the successor is in")
@@ -3883,4 +3886,10 @@ func TestTransferSubmitHandlers_RequireIdentityBeforeTheFeatureFlag(t *testing.T
 				"an anonymous caller must not learn which request types are on")
 		})
 	}
+}
+
+func TestTransferActionPast(t *testing.T) {
+	require.Equal(t, "transferred", transferActionPast(transferActionTransfer))
+	require.Equal(t, "retired", transferActionPast(transferActionRetire))
+	require.Equal(t, "transferred", transferActionPast(""))
 }

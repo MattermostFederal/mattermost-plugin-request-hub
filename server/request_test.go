@@ -248,6 +248,8 @@ func stubLogLevels(api *plugintest.API) {
 		}
 	}
 	api.On("LogAuditRec", mock.Anything).Maybe()
+	// Claimed defaults one-shot marks complete after preserve.
+	api.On("KVSet", kvNewInstallDefaultsV1, []byte(newInstallDefaultsComplete)).Return(nil).Maybe()
 	// Transfer paths ask the server version to decide whether Reassign can
 	// move a webhook's creator. Tests that care register their own first.
 	api.On("GetServerVersion").Return("9.11.0").Maybe()
@@ -294,7 +296,7 @@ func stubLogLevels(api *plugintest.API) {
 	api.On("KVGet", kvBotComplianceEnabledPreserveV1).Return([]byte("1"), nil).Maybe()
 	api.On("KVSet", kvBotComplianceEnabledPreserveV1, mock.Anything).Return(nil).Maybe()
 	// Pre-0.8 default preservation already applied in most tests.
-	api.On("KVGet", kvNewInstallDefaultsV1).Return([]byte("1"), nil).Maybe()
+	api.On("KVGet", kvNewInstallDefaultsV1).Return([]byte(newInstallDefaultsComplete), nil).Maybe()
 	api.On("KVSet", kvNewInstallDefaultsV1, mock.Anything).Return(nil).Maybe()
 	api.On("KVSetWithOptions", kvNewInstallDefaultsV1, mock.Anything, mock.Anything).Return(false, nil).Maybe()
 	api.On("KVSetWithOptions", kvSectionDefaultsPersistLockV1, mock.Anything, mock.Anything).Return(true, nil).Maybe()
