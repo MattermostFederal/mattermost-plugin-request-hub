@@ -255,7 +255,7 @@ one other System Admin when the approver mode is System Admins only).
 |---------|---------|
 | **Approval team** | Owns `mattermost-bot-requests`. Required. |
 | **Allow bot account requests** | Enables bot entry points. Default **on**. |
-| **Bot/webhook two-step approver mode** | Who does the security step: members of a user group (default on new installs), holders of a User Attribute (what upgrades keep), or System Admins. The system step is always a System Admin. |
+| **Bot/webhook two-step approver mode** | Who does the security step: members of a user group (default on new installs) or holders of a User Attribute (what upgrades keep). The system step is always a System Admin. Turning two-step review off makes one System Admin complete both steps. |
 | **Security approver attribute** / **Security approver user group** | The security pool for the chosen mode (defaults `security_approver` and `security-approvers`). System Admins do **not** cover the security step. |
 | **Allow custom approver groups** | Off by default. Lets a custom group be the security approver group. |
 

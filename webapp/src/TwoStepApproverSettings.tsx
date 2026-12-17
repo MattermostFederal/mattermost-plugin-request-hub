@@ -469,7 +469,10 @@ export const SecurityApproverGroupSetting: React.FC<Props> = (props) => {
         return () => {
             cancelled = true;
         };
-    }, [mode, reloadGroups]);
+        // Reload after Save: Mattermost 11.3 keeps this component mounted, so
+        // value / allowCustomSaved changing means the catalog may have a new
+        // custom group to resolve and edit.
+    }, [mode, reloadGroups, value, allowCustomSaved]);
 
     const current = (value || '').trim() || DEFAULT_SECURITY_GROUP;
 
@@ -521,6 +524,19 @@ export const SecurityApproverGroupSetting: React.FC<Props> = (props) => {
         }
         loadMembers(matched.id);
     }, [mode, matched?.id, loadMembers]);
+
+    // Drop stale hits when the selected group changes; results were filtered
+    // against the previous group's membership.
+    useEffect(() => {
+        if (searchTimer.current) {
+            clearTimeout(searchTimer.current);
+            searchTimer.current = null;
+        }
+        searchSeq.current += 1;
+        setUserQuery('');
+        setUserHits([]);
+        setUserSearching(false);
+    }, [matched?.id]);
 
     useEffect(() => () => {
         if (searchTimer.current) {

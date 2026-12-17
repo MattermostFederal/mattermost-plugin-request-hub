@@ -458,12 +458,26 @@ func (p *Plugin) OnConfigurationChange() error {
 	// Terms save still writes the legacy values.
 	// Fresh installs keep the new defaults.
 	//
-	// Atomic claim so HA nodes do not all think they own the one-shot; the
-	// loser skips preserve (the winner already re-pinned or marked fresh).
-	if claimed, _ := p.API.KVSetWithOptions(kvNewInstallDefaultsV1, []byte("1"), model.PluginKVSetOptions{
+	// Atomic claim so HA nodes do not all think they own the one-shot.
+	// claimed=true → this node runs preserve + full-map migration saves.
+	// claimed=false with the marker already set → defaults one-shot finished
+	// on a prior load; still run prefix/Terms one-shots and publish pins.
+	// claimed=false with no prior marker → lost the first-time race; publish
+	// the peer's committed pins and do not SavePluginConfig from this node's
+	// stale snapshot until the winner finishes.
+	// err!=nil → classification is unknown; skip migration writes entirely.
+	priorDefaultsClaim, _ := p.API.KVGet(kvNewInstallDefaultsV1)
+	claimed, claimErr := p.API.KVSetWithOptions(kvNewInstallDefaultsV1, []byte("1"), model.PluginKVSetOptions{
 		Atomic:   true,
 		OldValue: nil,
-	}); claimed {
+	})
+	runFullMapMigrations := false
+	switch {
+	case claimErr != nil:
+		p.API.LogWarn("channel-requests: failed to claim new-install defaults migration; skipping migration saves until the next load",
+			"error", claimErr.Error())
+	case claimed:
+		runFullMapMigrations = true
 		if preserveLegacySettingDefaults(configuration, storedPluginConfig, priorInstall) {
 			if cfgMap, mapErr := configurationToMap(configuration); mapErr != nil {
 				_ = p.API.KVDelete(kvNewInstallDefaultsV1)
@@ -481,115 +495,124 @@ func (p *Plugin) OnConfigurationChange() error {
 				}
 			}
 		}
+	case priorDefaultsClaim != nil:
+		runFullMapMigrations = true
+		storedPluginConfig = p.API.GetPluginConfig()
+		applyCommittedSettingPins(configuration, storedPluginConfig)
+	default:
+		storedPluginConfig = p.API.GetPluginConfig()
+		applyCommittedSettingPins(configuration, storedPluginConfig)
 	}
 
-	// One-shot: older builds defaulted Require bot Terms to on. Schema default
-	// is now off (opt-in). Runs after legacy-default re-pin so a Terms save
-	// cannot race ahead and persist the new TwoStep / AllowCustom / pending /
-	// audit defaults on an upgrade that must keep the pre-0.8 values.
-	// Upgrades that never persisted the toggle keep Terms on; fresh installs stay off.
-	if preserved, _ := p.API.KVGet(kvBotComplianceEnabledPreserveV1); preserved == nil {
-		if !hasPersistedBotComplianceEnabled(storedPluginConfig) && priorInstall {
-			configuration.BotComplianceEnabled = true
-			_ = p.API.KVSet(kvBotComplianceEnabledPreserveV1, []byte("1"))
-			// Roll back both one-shots on failure. Leaving kvNewInstallDefaultsV1
-			// set would make the next load treat this upgrade as fresh (migration
-			// KV no longer counts), mark Terms preserve done, and never retry.
-			rollbackBotCompliancePreserve := func() {
-				_ = p.API.KVDelete(kvBotComplianceEnabledPreserveV1)
-				_ = p.API.KVDelete(kvNewInstallDefaultsV1)
-			}
-			if cfgMap, mapErr := configurationToMap(configuration); mapErr != nil {
-				rollbackBotCompliancePreserve()
-				p.API.LogWarn("channel-requests: failed to serialize config for BotComplianceEnabled preserve",
-					"error", mapErr.Error())
-			} else {
-				withLegacyStatement(cfgMap)
-				if appErr := p.API.SavePluginConfig(cfgMap); appErr != nil {
-					rollbackBotCompliancePreserve()
-					p.API.LogWarn("channel-requests: failed to persist BotComplianceEnabled preserve",
-						"error", appErr.Error())
-				} else {
-					sectionDefaultsDirty = false
-					p.API.LogInfo("channel-requests: preserved Require bot Terms acceptance=true for upgrade that never stored the setting")
+	if runFullMapMigrations {
+		// One-shot: older builds defaulted Require bot Terms to on. Schema default
+		// is now off (opt-in). Runs after legacy-default re-pin so a Terms save
+		// cannot race ahead and persist the new TwoStep / AllowCustom / pending /
+		// audit defaults on an upgrade that must keep the pre-0.8 values.
+		// Upgrades that never persisted the toggle keep Terms on; fresh installs stay off.
+		if preserved, _ := p.API.KVGet(kvBotComplianceEnabledPreserveV1); preserved == nil {
+			if !hasPersistedBotComplianceEnabled(storedPluginConfig) && priorInstall {
+				configuration.BotComplianceEnabled = true
+				_ = p.API.KVSet(kvBotComplianceEnabledPreserveV1, []byte("1"))
+				// Roll back both one-shots on failure. Leaving kvNewInstallDefaultsV1
+				// set would make the next load treat this upgrade as fresh (migration
+				// KV no longer counts), mark Terms preserve done, and never retry.
+				rollbackBotCompliancePreserve := func() {
+					_ = p.API.KVDelete(kvBotComplianceEnabledPreserveV1)
+					_ = p.API.KVDelete(kvNewInstallDefaultsV1)
 				}
-			}
-		} else {
-			_ = p.API.KVSet(kvBotComplianceEnabledPreserveV1, []byte("1"))
-		}
-	}
-
-	// One-shot: persisted ChannelNamePrefixes keep their old |24 default
-	// across plugin uploads. Rewrite those to |48 and SavePluginConfig so
-	// System Console + runtime enforcement both see the new default.
-	// KV flag is set before SavePluginConfig to break the re-entry loop;
-	// cleared again if persistence fails so the next config load retries.
-	if migrated, _ := p.API.KVGet(kvPrefixMaxLenV48); migrated == nil {
-		if bumped, changed := bumpLegacyDefaultSuffixMax(configuration.ChannelNamePrefixes); changed {
-			configuration.ChannelNamePrefixes = bumped
-			_ = p.API.KVSet(kvPrefixMaxLenV48, []byte("1"))
-			if cfgMap, mapErr := configurationToMap(configuration); mapErr != nil {
-				_ = p.API.KVDelete(kvPrefixMaxLenV48)
-				p.API.LogWarn("channel-requests: failed to serialize config for prefix max-length migration",
-					"error", mapErr.Error())
-			} else {
-				withLegacyStatement(cfgMap)
-				if appErr := p.API.SavePluginConfig(cfgMap); appErr != nil {
-					_ = p.API.KVDelete(kvPrefixMaxLenV48)
-					p.API.LogWarn("channel-requests: failed to persist prefix max-length migration",
-						"error", appErr.Error())
-				} else {
-					sectionDefaultsDirty = false
-					p.API.LogInfo("channel-requests: migrated ChannelNamePrefixes suffix max from 24 to 48")
-				}
-			}
-		} else {
-			_ = p.API.KVSet(kvPrefixMaxLenV48, []byte("1"))
-		}
-	}
-
-	// One-shot: pre-sections installs stored a single BotComplianceStatement
-	// string. Convert it into a one-section BotComplianceSections pack and
-	// clear the legacy key so requesters keep the same accepted wording.
-	if migrated, _ := p.API.KVGet(kvBotComplianceStatementMigrated); migrated == nil {
-		statement := legacyBotComplianceStatement(storedPluginConfig)
-		sectionsEmpty := strings.TrimSpace(configuration.BotComplianceSections) == ""
-		if sectionsEmpty && statement != "" {
-			migratedSections := []botComplianceSection{{
-				ID:       "statement",
-				Title:    "Terms and Conditions",
-				Text:     statement,
-				Required: true,
-			}}
-			if packed, err := json.Marshal(migratedSections); err != nil {
-				p.API.LogWarn("channel-requests: failed to serialize BotComplianceStatement migration",
-					"error", err.Error())
-				_ = p.API.KVSet(kvBotComplianceStatementMigrated, []byte("1"))
-			} else {
-				configuration.BotComplianceSections = string(packed)
-				_ = p.API.KVSet(kvBotComplianceStatementMigrated, []byte("1"))
 				if cfgMap, mapErr := configurationToMap(configuration); mapErr != nil {
-					_ = p.API.KVDelete(kvBotComplianceStatementMigrated)
-					p.API.LogWarn("channel-requests: failed to serialize config for BotComplianceStatement migration",
+					rollbackBotCompliancePreserve()
+					p.API.LogWarn("channel-requests: failed to serialize config for BotComplianceEnabled preserve",
 						"error", mapErr.Error())
 				} else {
-					// Clear both casings: configurationToMap lowercases keys,
-					// and older stores may still hold the PascalCase form.
-					delete(cfgMap, "BotComplianceStatement")
-					delete(cfgMap, "botcompliancestatement")
-					cfgMap["botcompliancestatement"] = ""
+					withLegacyStatement(cfgMap)
 					if appErr := p.API.SavePluginConfig(cfgMap); appErr != nil {
-						_ = p.API.KVDelete(kvBotComplianceStatementMigrated)
-						p.API.LogWarn("channel-requests: failed to persist BotComplianceStatement migration",
+						rollbackBotCompliancePreserve()
+						p.API.LogWarn("channel-requests: failed to persist BotComplianceEnabled preserve",
 							"error", appErr.Error())
 					} else {
 						sectionDefaultsDirty = false
-						p.API.LogInfo("channel-requests: migrated BotComplianceStatement into BotComplianceSections")
+						p.API.LogInfo("channel-requests: preserved Require bot Terms acceptance=true for upgrade that never stored the setting")
 					}
 				}
+			} else {
+				_ = p.API.KVSet(kvBotComplianceEnabledPreserveV1, []byte("1"))
 			}
-		} else {
-			_ = p.API.KVSet(kvBotComplianceStatementMigrated, []byte("1"))
+		}
+
+		// One-shot: persisted ChannelNamePrefixes keep their old |24 default
+		// across plugin uploads. Rewrite those to |48 and SavePluginConfig so
+		// System Console + runtime enforcement both see the new default.
+		// KV flag is set before SavePluginConfig to break the re-entry loop;
+		// cleared again if persistence fails so the next config load retries.
+		if migrated, _ := p.API.KVGet(kvPrefixMaxLenV48); migrated == nil {
+			if bumped, changed := bumpLegacyDefaultSuffixMax(configuration.ChannelNamePrefixes); changed {
+				configuration.ChannelNamePrefixes = bumped
+				_ = p.API.KVSet(kvPrefixMaxLenV48, []byte("1"))
+				if cfgMap, mapErr := configurationToMap(configuration); mapErr != nil {
+					_ = p.API.KVDelete(kvPrefixMaxLenV48)
+					p.API.LogWarn("channel-requests: failed to serialize config for prefix max-length migration",
+						"error", mapErr.Error())
+				} else {
+					withLegacyStatement(cfgMap)
+					if appErr := p.API.SavePluginConfig(cfgMap); appErr != nil {
+						_ = p.API.KVDelete(kvPrefixMaxLenV48)
+						p.API.LogWarn("channel-requests: failed to persist prefix max-length migration",
+							"error", appErr.Error())
+					} else {
+						sectionDefaultsDirty = false
+						p.API.LogInfo("channel-requests: migrated ChannelNamePrefixes suffix max from 24 to 48")
+					}
+				}
+			} else {
+				_ = p.API.KVSet(kvPrefixMaxLenV48, []byte("1"))
+			}
+		}
+
+		// One-shot: pre-sections installs stored a single BotComplianceStatement
+		// string. Convert it into a one-section BotComplianceSections pack and
+		// clear the legacy key so requesters keep the same accepted wording.
+		if migrated, _ := p.API.KVGet(kvBotComplianceStatementMigrated); migrated == nil {
+			statement := legacyBotComplianceStatement(storedPluginConfig)
+			sectionsEmpty := strings.TrimSpace(configuration.BotComplianceSections) == ""
+			if sectionsEmpty && statement != "" {
+				migratedSections := []botComplianceSection{{
+					ID:       "statement",
+					Title:    "Terms and Conditions",
+					Text:     statement,
+					Required: true,
+				}}
+				if packed, err := json.Marshal(migratedSections); err != nil {
+					p.API.LogWarn("channel-requests: failed to serialize BotComplianceStatement migration",
+						"error", err.Error())
+					_ = p.API.KVSet(kvBotComplianceStatementMigrated, []byte("1"))
+				} else {
+					configuration.BotComplianceSections = string(packed)
+					_ = p.API.KVSet(kvBotComplianceStatementMigrated, []byte("1"))
+					if cfgMap, mapErr := configurationToMap(configuration); mapErr != nil {
+						_ = p.API.KVDelete(kvBotComplianceStatementMigrated)
+						p.API.LogWarn("channel-requests: failed to serialize config for BotComplianceStatement migration",
+							"error", mapErr.Error())
+					} else {
+						// Clear both casings: configurationToMap lowercases keys,
+						// and older stores may still hold the PascalCase form.
+						delete(cfgMap, "BotComplianceStatement")
+						delete(cfgMap, "botcompliancestatement")
+						cfgMap["botcompliancestatement"] = ""
+						if appErr := p.API.SavePluginConfig(cfgMap); appErr != nil {
+							_ = p.API.KVDelete(kvBotComplianceStatementMigrated)
+							p.API.LogWarn("channel-requests: failed to persist BotComplianceStatement migration",
+								"error", appErr.Error())
+						} else {
+							sectionDefaultsDirty = false
+							p.API.LogInfo("channel-requests: migrated BotComplianceStatement into BotComplianceSections")
+						}
+					}
+				}
+			} else {
+				_ = p.API.KVSet(kvBotComplianceStatementMigrated, []byte("1"))
+			}
 		}
 	}
 
@@ -604,9 +627,16 @@ func (p *Plugin) OnConfigurationChange() error {
 	// this node's full local configurationToMap (usergroup/10/all). An atomic
 	// short-lived lock keeps two nodes from racing last-writer-wins on that
 	// same patch; the holder re-reads under the lock before saving.
-	if sectionDefaultsDirty {
+	// Skip when the defaults claim failed: classification is unknown and a
+	// merge-save could stick the wrong schema defaults.
+	if sectionDefaultsDirty && claimErr == nil {
 		p.persistMissingSectionDefaults(configuration, priorInstall)
 	}
+
+	// Peer pins were applied above for prior-claim / lost-race. Do not re-read
+	// GetPluginConfig after this node's own migration bumps: the store can lag
+	// SavePluginConfig, and a failed Save still keeps the in-memory value for
+	// the rest of this load.
 
 	if raw := strings.TrimSpace(configuration.BotComplianceSections); raw != "" {
 		if _, ok := parseBotComplianceSections(raw); !ok {
@@ -1118,7 +1148,10 @@ func preserveLegacySettingDefaults(c *configuration, stored map[string]any, prio
 		c.AllowCustomApproverGroups = false
 		changed = true
 	}
-	if !hasPersistedPluginSetting(stored, "MaxPendingRequestsPerUser") {
+	// Missing, blank, or invalid values previously fell back to 5. Re-pin the
+	// string so parseNonNegativeInt keeps that upgrade behavior (fresh installs
+	// never reach this path).
+	if shouldPreserveLegacyMaxPending(stored) {
 		c.MaxPendingRequestsPerUser = legacyMaxPendingRequestsPerUser
 		changed = true
 	}
@@ -1129,17 +1162,106 @@ func preserveLegacySettingDefaults(c *configuration, stored map[string]any, prio
 	return changed
 }
 
-// hasPersistedPluginSetting reports whether the stored plugin config carries
-// key under either casing. System Console lowercases schema keys; older saves
-// used the PascalCase schema key.
-func hasPersistedPluginSetting(cfg map[string]any, key string) bool {
-	if cfg == nil {
-		return false
-	}
-	if _, ok := cfg[key]; ok {
+// shouldPreserveLegacyMaxPending is true when an upgrade never stored a valid
+// pending limit (missing, blank, or non-numeric / out of range).
+func shouldPreserveLegacyMaxPending(stored map[string]any) bool {
+	raw, ok := persistedSettingString(stored, "MaxPendingRequestsPerUser")
+	if !ok {
 		return true
 	}
-	_, ok := cfg[strings.ToLower(key)]
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return true
+	}
+	n, err := strconv.Atoi(raw)
+	if err != nil || n < 0 || n > maxPendingRequestsLimit {
+		return true
+	}
+	return false
+}
+
+// applyCommittedSettingPins copies peer-committed settings from stored into c
+// so an HA loser publishes the winner's pins instead of its earlier load.
+func applyCommittedSettingPins(c *configuration, stored map[string]any) {
+	if c == nil || len(stored) == 0 {
+		return
+	}
+	if v, ok := persistedSettingString(stored, "TwoStepApproverMode"); ok && strings.TrimSpace(v) != "" {
+		c.TwoStepApproverMode = v
+	}
+	if v, ok := persistedSettingBool(stored, "AllowCustomApproverGroups"); ok {
+		c.AllowCustomApproverGroups = v
+	}
+	if v, ok := persistedSettingString(stored, "MaxPendingRequestsPerUser"); ok {
+		c.MaxPendingRequestsPerUser = v
+	}
+	if v, ok := persistedSettingString(stored, "AuditChannelDetail"); ok && strings.TrimSpace(v) != "" {
+		c.AuditChannelDetail = v
+	}
+	if v, ok := persistedSettingString(stored, "ChannelNamePrefixes"); ok && strings.TrimSpace(v) != "" {
+		c.ChannelNamePrefixes = v
+	}
+	if v, ok := persistedSettingBool(stored, "BotComplianceEnabled"); ok {
+		c.BotComplianceEnabled = v
+	}
+	if v, ok := persistedSettingString(stored, "BotComplianceSections"); ok {
+		c.BotComplianceSections = v
+	}
+}
+
+func persistedSettingString(cfg map[string]any, key string) (string, bool) {
+	v, ok := persistedSettingValue(cfg, key)
+	if !ok || v == nil {
+		return "", ok
+	}
+	switch t := v.(type) {
+	case string:
+		return t, true
+	default:
+		return fmt.Sprint(t), true
+	}
+}
+
+func persistedSettingBool(cfg map[string]any, key string) (bool, bool) {
+	v, ok := persistedSettingValue(cfg, key)
+	if !ok {
+		return false, false
+	}
+	switch t := v.(type) {
+	case bool:
+		return t, true
+	case string:
+		return strings.EqualFold(strings.TrimSpace(t), "true"), true
+	default:
+		return false, true
+	}
+}
+
+func persistedSettingValue(cfg map[string]any, key string) (any, bool) {
+	if cfg == nil {
+		return nil, false
+	}
+	if v, ok := cfg[key]; ok {
+		return v, true
+	}
+	want := strings.ToLower(key)
+	if v, ok := cfg[want]; ok {
+		return v, true
+	}
+	for k, v := range cfg {
+		if strings.ToLower(k) == want {
+			return v, true
+		}
+	}
+	return nil, false
+}
+
+// hasPersistedPluginSetting reports whether the stored plugin config carries
+// key under any casing. System Console lowercases schema keys; older saves
+// used the PascalCase schema key; a failed key-case normalize can leave only
+// the PascalCase spelling.
+func hasPersistedPluginSetting(cfg map[string]any, key string) bool {
+	_, ok := persistedSettingValue(cfg, key)
 	return ok
 }
 

@@ -555,19 +555,30 @@ func TestOnConfigurationChange_PreserveLegacyWinsBeforePrefixMigration(t *testin
 	}).Maybe()
 	api.On("KVSetWithOptions", kvNewInstallDefaultsV1, []byte("1"), mock.Anything).Return(true, nil).Once()
 	api.On("KVSet", kvPrefixMaxLenV48, []byte("1")).Return(nil).Once()
+	// Preserve may save |24 first; the prefix migration must still save |48
+	// with the legacy pins (not only bump in memory).
 	api.On("SavePluginConfig", mock.MatchedBy(func(m map[string]any) bool {
 		mode, _ := m["twostepapprovermode"].(string)
 		custom, _ := m["allowcustomapprovergroups"].(bool)
 		maxPending, _ := m["maxpendingrequestsperuser"].(string)
 		detail, _ := m["auditchanneldetail"].(string)
 		prefixes, _ := m["channelnameprefixes"].(string)
-		// Preserve save (before prefix bump) or combined later save both OK;
-		// final in-memory state is asserted below.
 		return mode == twoStepModeAttribute && !custom &&
 			maxPending == legacyMaxPendingRequestsPerUser &&
 			detail == legacyAuditChannelDetail &&
-			(prefixes == "ops-|Ops|24" || prefixes == "ops-|Ops|48")
-	})).Return(nil)
+			prefixes == "ops-|Ops|24"
+	})).Return(nil).Maybe()
+	api.On("SavePluginConfig", mock.MatchedBy(func(m map[string]any) bool {
+		mode, _ := m["twostepapprovermode"].(string)
+		custom, _ := m["allowcustomapprovergroups"].(bool)
+		maxPending, _ := m["maxpendingrequestsperuser"].(string)
+		detail, _ := m["auditchanneldetail"].(string)
+		prefixes, _ := m["channelnameprefixes"].(string)
+		return mode == twoStepModeAttribute && !custom &&
+			maxPending == legacyMaxPendingRequestsPerUser &&
+			detail == legacyAuditChannelDetail &&
+			prefixes == "ops-|Ops|48"
+	})).Return(nil).Once()
 	stubLogLevels(api)
 
 	require.NoError(t, p.OnConfigurationChange())
@@ -585,6 +596,8 @@ func TestHasPersistedPluginSetting(t *testing.T) {
 	require.False(t, hasPersistedPluginSetting(map[string]any{"other": 1}, "TwoStepApproverMode"))
 	require.True(t, hasPersistedPluginSetting(map[string]any{"TwoStepApproverMode": "x"}, "TwoStepApproverMode"))
 	require.True(t, hasPersistedPluginSetting(map[string]any{"twostepapprovermode": "x"}, "TwoStepApproverMode"))
+	// Lowercase lookup must still see a PascalCase-only store (failed normalize).
+	require.True(t, hasPersistedPluginSetting(map[string]any{"AllowChannelRequests": true}, "allowchannelrequests"))
 }
 
 func TestMissingSectionDefaultsPatch_SkipsAlreadyPersistedLegacyPins(t *testing.T) {
@@ -665,4 +678,10 @@ func TestOnConfigurationChange_SectionDefaultsMergeDoesNotOverwriteLegacyPins(t 
 	stubLogLevels(api)
 
 	require.NoError(t, p.OnConfigurationChange())
+	cfg := p.getConfiguration()
+	require.Equal(t, twoStepModeAttribute, cfg.TwoStepApproverMode)
+	require.Equal(t, legacyMaxPendingRequestsPerUser, cfg.MaxPendingRequestsPerUser)
+	require.Equal(t, legacyAuditChannelDetail, cfg.AuditChannelDetail)
+	require.False(t, cfg.AllowCustomApproverGroups)
+	require.True(t, cfg.AllowChannelRequests)
 }
