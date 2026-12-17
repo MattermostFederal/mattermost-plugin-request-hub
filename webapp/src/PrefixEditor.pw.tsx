@@ -109,8 +109,10 @@ test.describe('PrefixEditor', () => {
             await page.getByRole('button', {name: '+ Add prefix'}).click();
             await prefixInputs(page).first().fill(' ops- ');
             await descriptionInputs(page).first().fill(' Operations ');
-            await lengthInputs(page).first().fill('12');
-            expect(changes.at(-1)).toEqual(['ChannelNamePrefixes', 'ops-|Operations|12']);
+            const length = lengthInputs(page).first();
+            await length.fill('12');
+            await expect(length).toHaveValue('12');
+            await expect.poll(() => changes.at(-1)).toEqual(['ChannelNamePrefixes', 'ops-|Operations|12']);
         });
 
         test('clamps the max length', async ({mount, page}) => {
@@ -120,10 +122,12 @@ test.describe('PrefixEditor', () => {
                 value='ops-||12'
                 onChange={(id, v) => changes.push([id, v])}
                         />);
-            await lengthInputs(page).first().fill('99');
-            expect(changes.at(-1)?.[1]).toBe('ops-||48');
-            await lengthInputs(page).first().fill('');
-            expect(changes.at(-1)?.[1]).toBe('ops-||2');
+            const length = lengthInputs(page).first();
+            await length.fill('99');
+            await expect(length).toHaveValue('48');
+            await expect.poll(() => changes.at(-1)?.[1]).toBe('ops-||48');
+            await length.fill('');
+            await expect.poll(() => changes.at(-1)?.[1]).toBe('ops-||2');
         });
 
         test('moves and deletes rows', async ({mount, page}) => {
