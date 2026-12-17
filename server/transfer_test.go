@@ -2080,9 +2080,12 @@ func TestFulfillBotTransfer_RecordsTheHandoverBeforeRotating(t *testing.T) {
 // Mattermost disables bots when their owner is deactivated. AssignBot does
 // not clear DeleteAt, so transfer must EnableBot or the successor inherits
 // a hidden bot (Client4 getBot without include_deleted → "Bot does not exist").
+// Previous-owner tokens are revoked before EnableBot so reactivation cannot
+// revive them — including when RotateToken is off.
 func TestFulfillBotTransfer_ReenablesDisabledBotAfterAssign(t *testing.T) {
 	req := newBotTransfer("t-enable")
 	req.Reason = transferReasonOwnerDeactivated
+	req.RotateToken = false
 	api := &plugintest.API{}
 	// Register before botTransferFulfillFixture stubs so DeleteAt wins.
 	api.On("GetBot", "bot1", true).
@@ -2108,18 +2111,120 @@ func TestFulfillBotTransfer_ReenablesDisabledBotAfterAssign(t *testing.T) {
 	key := kvBotTransferRequestPrefix + req.ID
 	raw := recordJSON(t, req)
 	p.assignBotFn = func(string, string, string) error { return nil }
+	var events []string
+	revokedTok := map[string]bool{}
+	p.listBotAccessTokensFn = func(string, string) ([]*model.UserAccessToken, error) {
+		events = append(events, "list")
+		if revokedTok["tok-old"] {
+			return nil, nil
+		}
+		return []*model.UserAccessToken{{Id: "tok-old", UserId: "bot1"}}, nil
+	}
+	api.On("RevokeUserAccessToken", "tok-old").Return(func(string) *model.AppError {
+		events = append(events, "revoke")
+		revokedTok["tok-old"] = true
+		return nil
+	}).Once()
 	enabled := false
 	p.enableBotFn = func(botUserID, _ string) error {
 		require.Equal(t, "bot1", botUserID)
+		require.Contains(t, events, "revoke", "previous-owner tokens must be revoked before EnableBot")
 		enabled = true
+		events = append(events, "enable")
 		return nil
 	}
 
 	res := fulfillBotTransfer(p, req, raw, key)
 
 	require.True(t, enabled)
+	require.Equal(t, []string{"list", "revoke", "list", "enable"}, events,
+		"EnableBot must follow revoke confirmation")
 	require.Contains(t, res.Outcome, "Fully approved")
 	require.NotContains(t, res.Outcome, "could not be re-enabled")
+	require.NotContains(t, res.Outcome, "left disabled")
+}
+
+func TestFulfillBotTransfer_LeavesDisabledWhenSuccessorInactive(t *testing.T) {
+	req := newBotTransfer("t-enable-inactive")
+	req.Reason = transferReasonOwnerDeactivated
+	req.RotateToken = false
+	req.NewOwnerUserID = "u_new"
+	api := &plugintest.API{}
+	api.On("GetBot", "bot1", true).
+		Return(&model.Bot{UserId: "bot1", OwnerId: "u_new", DeleteAt: 1}, nil)
+	store := memKV(api)
+	stubLogs(api)
+	p := newTestPlugin(api)
+	p.botUserID = "bot"
+	p.auditSink = func(auditEntry, auditEventSpec) {}
+	api.On("GetUser", "u_new").Return(&model.User{Id: "u_new", Username: "newowner", DeleteAt: 1}, nil)
+	api.On("GetUser", mock.Anything).Return(func(id string) (*model.User, *model.AppError) {
+		return &model.User{Id: id, Username: "u", Roles: model.SystemUserRoleId}, nil
+	}).Maybe()
+	api.On("GetDirectChannel", mock.Anything, mock.Anything).Return(&model.Channel{Id: "dm1"}, nil).Maybe()
+	api.On("CreatePost", mock.Anything).Return(&model.Post{Id: "p1"}, nil).Maybe()
+	api.On("GetPost", mock.Anything).Return(nil, testAppErr("none")).Maybe()
+	api.On("UpdatePost", mock.Anything).Return(&model.Post{}, nil).Maybe()
+	api.On("RevokeUserAccessToken", mock.Anything).Return(nil).Maybe()
+	store[kvBotIndexPrefix+req.BotUserID] = recordJSON(t, &botIndexEntry{
+		BotUserID: req.BotUserID, Username: req.BotUsername,
+		RequesterID: req.RequesterID, OwnerUserID: req.RequesterID,
+	})
+	claim := transferClaim{requestID: req.ID, leaseAt: model.GetMillis()}
+	store[transferAssetClaimKey(pendingKindBotTransfer, req.pendingKey())] = claim.encode()
+	key := kvBotTransferRequestPrefix + req.ID
+	raw := recordJSON(t, req)
+	p.assignBotFn = func(string, string, string) error { return nil }
+	p.listBotAccessTokensFn = func(string, string) ([]*model.UserAccessToken, error) {
+		return nil, nil
+	}
+	p.enableBotFn = func(string, string) error {
+		t.Fatal("must not EnableBot under a deactivated successor")
+		return nil
+	}
+
+	res := fulfillBotTransfer(p, req, raw, key)
+
+	require.Contains(t, res.Outcome, "with issues")
+	require.Contains(t, res.Outcome, "Fully approved")
+}
+
+func TestFulfillBotTransfer_GetBotErrorSurfacesPartial(t *testing.T) {
+	req := newBotTransfer("t-enable-getbot")
+	req.Reason = transferReasonOwnerDeactivated
+	req.RotateToken = false
+	api := &plugintest.API{}
+	api.On("GetBot", "bot1", true).Return(nil, testAppErr("lookup failed"))
+	store := memKV(api)
+	stubLogs(api)
+	p := newTestPlugin(api)
+	p.botUserID = "bot"
+	p.auditSink = func(auditEntry, auditEventSpec) {}
+	api.On("GetUser", mock.Anything).Return(func(id string) (*model.User, *model.AppError) {
+		return &model.User{Id: id, Username: "u", Roles: model.SystemUserRoleId}, nil
+	}).Maybe()
+	api.On("GetDirectChannel", mock.Anything, mock.Anything).Return(&model.Channel{Id: "dm1"}, nil).Maybe()
+	api.On("CreatePost", mock.Anything).Return(&model.Post{Id: "p1"}, nil).Maybe()
+	api.On("GetPost", mock.Anything).Return(nil, testAppErr("none")).Maybe()
+	api.On("UpdatePost", mock.Anything).Return(&model.Post{}, nil).Maybe()
+	store[kvBotIndexPrefix+req.BotUserID] = recordJSON(t, &botIndexEntry{
+		BotUserID: req.BotUserID, Username: req.BotUsername,
+		RequesterID: req.RequesterID, OwnerUserID: req.RequesterID,
+	})
+	claim := transferClaim{requestID: req.ID, leaseAt: model.GetMillis()}
+	store[transferAssetClaimKey(pendingKindBotTransfer, req.pendingKey())] = claim.encode()
+	key := kvBotTransferRequestPrefix + req.ID
+	raw := recordJSON(t, req)
+	p.assignBotFn = func(string, string, string) error { return nil }
+	p.enableBotFn = func(string, string) error {
+		t.Fatal("must not EnableBot when GetBot failed")
+		return nil
+	}
+
+	res := fulfillBotTransfer(p, req, raw, key)
+
+	require.Contains(t, res.Outcome, "with issues")
+	require.Contains(t, res.Outcome, "Fully approved")
 }
 
 func TestWebhookTransferAuditSnapshot_HidesIncomingHookID(t *testing.T) {
