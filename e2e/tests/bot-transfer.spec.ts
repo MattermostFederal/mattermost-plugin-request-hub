@@ -17,10 +17,16 @@ const eventsOf = async (hub: RequestHub, requestId: string) => ((await history(h
 
 const getPost = async (hub: RequestHub, postId: string) => (await hub.client(ADMIN)).getPost(postId);
 
+const DUPLICATE_BOT_TRANSFER = "there's already a pending transfer/retire ticket for this bot";
+
 test.describe('bot transfer / retire', () => {
     test('owner transfers a bot to a new owner without rotating the token', async ({hub}) => {
-        const {requester, username, botId} = await createApprovedBot(hub);
+        const {requester, username, botId} = await createApprovedBot(hub, {requestToken: true});
         const newOwner = await hub.createUser();
+        const admin = await hub.client(ADMIN);
+        const tokensBefore = await admin.getUserAccessTokensForUser(botId) as Array<{id: string; is_active?: boolean}>;
+        expect(tokensBefore.length).toBeGreaterThan(0);
+        const tokenIdsBefore = tokensBefore.map((t) => t.id).sort();
 
         await hub.withPluginConfig(SYSTEM_ADMIN_MODE, async () => {
             const res = await submitBotTransfer(hub, requester.username, {
@@ -42,17 +48,21 @@ test.describe('bot transfer / retire', () => {
             expect(await pendingBotTransferIds(hub, requester.id)).toContain(requestId);
 
             expect(await hub.slash(ADMIN, `approve ${requestId}`)).toContain('Fully approved');
-            await expect.poll(async () => (await (await hub.client(ADMIN)).getBot(botId)).owner_id).toBe(newOwner.id);
+            await expect.poll(async () => (await admin.getBot(botId)).owner_id).toBe(newOwner.id);
             await expect.poll(async () => (await getPost(hub, card.id)).message).toContain('transferred');
             expect(actionIds(await getPost(hub, card.id))).toEqual([]);
             expect(await storedBotTransfer(hub, requestId)).toBeUndefined();
             expect(await pendingBotTransferIds(hub, requester.id)).not.toContain(requestId);
 
+            const tokensAfter = await admin.getUserAccessTokensForUser(botId) as Array<{id: string; is_active?: boolean}>;
+            expect(tokensAfter.map((t) => t.id).sort()).toEqual(tokenIdsBefore);
+            expect(tokensAfter.every((t) => t.is_active !== false)).toBe(true);
+
             const h = (await history(hub, requestId))!;
             expect(h.kind).toBe('bot_transfer');
             expect(h.status).toBe('approved');
             expect(await eventsOf(hub, requestId)).toEqual(expect.arrayContaining(['submitted', 'approved']));
-            await hub.findAudit(`@${username}`);
+            await hub.findAudit(requestId);
         });
     });
 
@@ -71,10 +81,21 @@ test.describe('bot transfer / retire', () => {
             expect(await hub.slash(ADMIN, `approve ${requestId}`)).toContain('Fully approved');
 
             await expect.poll(async () => (await getPost(hub, card.id)).message).toContain('retired');
+            const admin = await hub.client(ADMIN);
             await expect.poll(async () => {
-                const bot = await (await hub.client(ADMIN)).getBot(botId).catch(() => null);
-                return bot?.delete_at && bot.delete_at > 0 ? true : bot === null;
-            }).toBe(true);
+                try {
+                    await admin.getBot(botId);
+                    return 'active';
+                } catch (err) {
+                    const status = (err as {status_code?: number}).status_code;
+                    if (status === 404) {
+                        return 'gone';
+                    }
+                    throw err;
+                }
+            }).toBe('gone');
+            const deleted = await admin.getBot(botId, true);
+            expect(deleted.delete_at).toBeGreaterThan(0);
 
             const assets = await transferableAssets(hub, requester.username);
             expect(assets.bots.find((b) => b.asset_id === botId)).toBeUndefined();
@@ -86,34 +107,33 @@ test.describe('bot transfer / retire', () => {
     test('a deactivated owner marks the bot orphaned and SysAdmin can transfer it', async ({hub}) => {
         const {requester, username, botId} = await createApprovedBot(hub);
         const newOwner = await hub.createUser();
-        // Orphaned transfer must be submitted by a SysAdmin; a second SysAdmin
-        // approves because the submitter cannot approve their own ticket.
         const approver = await hub.createUser({systemAdmin: true});
-        await (await hub.client(ADMIN)).updateUserActive(requester.id, false);
+        const admin = await hub.client(ADMIN);
+        await admin.updateUserActive(requester.id, false);
 
-        await hub.withPluginConfig(SYSTEM_ADMIN_MODE, async () => {
-            await expect.poll(async () => {
-                const assets = await transferableAssets(hub, ADMIN);
-                return assets.bots.find((b) => b.asset_id === botId);
-            }).toMatchObject({orphaned: true, owner_active: false, display_name: expect.stringContaining(username)});
+        try {
+            await hub.withPluginConfig(SYSTEM_ADMIN_MODE, async () => {
+                await expect.poll(async () => {
+                    const assets = await transferableAssets(hub, ADMIN);
+                    return assets.bots.find((b) => b.asset_id === botId);
+                }).toMatchObject({orphaned: true, owner_active: false, display_name: expect.stringContaining(username)});
 
-            const res = await submitBotTransfer(hub, ADMIN, {
-                bot_user_id: botId,
-                action: 'transfer',
-                new_owner_user_id: newOwner.id,
-                rotate_token: true,
-                reason: 'owner_deactivated',
+                const res = await submitBotTransfer(hub, ADMIN, {
+                    bot_user_id: botId,
+                    action: 'transfer',
+                    new_owner_user_id: newOwner.id,
+                    rotate_token: true,
+                    reason: 'owner_deactivated',
+                });
+                expect(res.error, JSON.stringify(res)).toBeUndefined();
+                const card = await hub.findCardIn(REQUEST_CHANNELS.bot, 'bot transfer/retire request');
+                const requestId = cardRequestId(card);
+                expect(await hub.slash(approver.username, `approve ${requestId}`)).toContain('Fully approved');
+                await expect.poll(async () => (await admin.getBot(botId)).owner_id).toBe(newOwner.id);
             });
-            expect(res.error, JSON.stringify(res)).toBeUndefined();
-            // Prefer the transfer card title over @username — the create card
-            // also mentions the bot and would hand us the wrong request id.
-            const card = await hub.findCardIn(REQUEST_CHANNELS.bot, 'bot transfer/retire request');
-            const requestId = cardRequestId(card);
-            expect(await hub.slash(approver.username, `approve ${requestId}`)).toContain('Fully approved');
-            // Owner deactivation disables the bot; transfer must re-enable it
-            // so getBot (without include_deleted) sees the new owner.
-            await expect.poll(async () => (await (await hub.client(ADMIN)).getBot(botId)).owner_id).toBe(newOwner.id);
-        });
+        } finally {
+            await admin.updateUserActive(requester.id, true);
+        }
     });
 
     test('requester can withdraw after the security step', async ({hub}) => {
@@ -166,14 +186,20 @@ test.describe('bot transfer / retire', () => {
                 bot_user_id: botId, action: 'transfer', new_owner_user_id: newOwner.id,
             });
             expect(first.error).toBeUndefined();
-            const second = await submitBotTransfer(hub, requester.username, {
-                bot_user_id: botId, action: 'retire',
-            });
-            expect(second.error).toMatch(/pending transfer|already/i);
+            let requestId = '';
+            try {
+                const second = await submitBotTransfer(hub, requester.username, {
+                    bot_user_id: botId, action: 'retire',
+                });
+                expect(second.error).toBe(DUPLICATE_BOT_TRANSFER);
 
-            // Clean up so the shared server does not keep a stuck ticket.
-            const card = await hub.findCardIn(REQUEST_CHANNELS.bot, `@${username}`);
-            await hub.slash(requester.username, `withdraw ${cardRequestId(card)}`);
+                const card = await hub.findCardIn(REQUEST_CHANNELS.bot, `@${username}`);
+                requestId = cardRequestId(card);
+            } finally {
+                if (requestId) {
+                    expect(await hub.slash(requester.username, `withdraw ${requestId}`)).toMatch(/withdrawn|Withdrawn/i);
+                }
+            }
         });
     });
 });
