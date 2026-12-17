@@ -411,6 +411,7 @@ export const SecurityApproverGroupSetting: React.FC<Props> = (props) => {
         setMembersLoading(true);
         setMembersError('');
         const list = await fetchGroupMembers(groupId);
+
         // Drop stale responses: a newer load started, or the selected group changed.
         if (seq !== membersSeq.current || matched?.id !== groupId) {
             return;

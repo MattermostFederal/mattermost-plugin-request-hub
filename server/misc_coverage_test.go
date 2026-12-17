@@ -383,12 +383,14 @@ func TestOnConfigurationChange_NoLegacySuffixMaxJustMarksDone(t *testing.T) {
 
 func TestOnConfigurationChange_EnablingPerTeamChannelsStartsSweep(t *testing.T) {
 	api := &plugintest.API{}
+	done := make(chan struct{})
+	// Register before stubLogLevels / stubLoadConfiguration so this Once is
+	// matched first if any catch-all GetTeams is added later.
+	api.On("GetTeams").Run(func(mock.Arguments) { close(done) }).Return(nil, testAppErr("down")).Once()
 	// Keep the log stubs: the background sweep still logs after the wait.
 	stubLogLevels(api)
 	p := newTestPlugin(api)
 	stubLoadConfiguration(api, configuration{PerTeamApprovalChannels: true})
-	done := make(chan struct{})
-	api.On("GetTeams").Run(func(mock.Arguments) { close(done) }).Return(nil, testAppErr("down")).Once()
 
 	require.NoError(t, p.OnConfigurationChange())
 

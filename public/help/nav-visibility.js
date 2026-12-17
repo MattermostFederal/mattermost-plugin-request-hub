@@ -67,7 +67,7 @@
             if (!cfg) {
                 return;
             }
-            // Omit is_system_admin when GetUser fails — treat as unknown and
+            // Omit is_system_admin when GetUser fails: treat as unknown and
             // keep Configure visible (fail-open). Only hide on confirmed false.
             if (Object.prototype.hasOwnProperty.call(cfg, 'is_system_admin') && !cfg.is_system_admin) {
                 hide('a[data-nav="configure"]');

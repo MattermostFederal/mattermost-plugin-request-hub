@@ -269,7 +269,26 @@ func stubLogLevels(api *plugintest.API) {
 	// One-shot BotComplianceStatement→sections migration: not yet run,
 	// no legacy statement present → marks done without SavePluginConfig.
 	api.On("KVGet", kvBotComplianceStatementMigrated).Return(nil, nil).Maybe()
-	api.On("GetPluginConfig").Return(map[string]any{}).Maybe()
+	// Persist section-schema default keys so applyMissingSectionSchemaDefaults
+	// does not false→true flip PerTeamApprovalChannels (and sibling Allow*
+	// toggles) and start ensureAllTeamApprovalChannels against an unstubbed
+	// GetTeams. Tests that need a truly empty store register GetPluginConfig
+	// before stubLogLevels.
+	api.On("GetPluginConfig").Return(map[string]any{
+		"perteamapprovalchannels":      true,
+		"allowchannelrequests":         true,
+		"allowchanneladminrequests":    true,
+		"allowteamrequests":            true,
+		"allowteamadminrequests":       true,
+		"allowteammemberrequests":      true,
+		"allowbottokenrequests":        true,
+		"allowwebhookrequests":         true,
+		"allowbugreportrequests":       true,
+		"allowbottransferrequests":     true,
+		"allowwebhooktransferrequests": true,
+		"securityapprovergroup":        defaultSecurityApproverGroup,
+		"securityapproverattribute":    defaultSecurityApproverAttribute,
+	}).Maybe()
 	api.On("KVSet", kvBotComplianceStatementMigrated, []byte("1")).Return(nil).Maybe()
 	// BotComplianceEnabled preserve already applied in most tests.
 	api.On("KVGet", kvBotComplianceEnabledPreserveV1).Return([]byte("1"), nil).Maybe()

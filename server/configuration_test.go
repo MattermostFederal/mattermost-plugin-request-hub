@@ -125,14 +125,21 @@ func TestOnConfigurationChange_ParsesRequestLimits(t *testing.T) {
 	stubLogs(api)
 	defer api.AssertExpectations(t)
 	p := newTestPlugin(api)
+	// newTestPlugin leaves PerTeam off; pin it on so section defaults do not
+	// false→true flip and start ensureAllTeamApprovalChannels in the background.
+	prior := *p.getConfiguration()
+	prior.PerTeamApprovalChannels = true
+	p.setConfiguration(&prior)
 	api.On("GetPluginConfig").Return(map[string]any{}).Maybe()
 	api.On("KVGet", kvPrefixMaxLenV48).Return([]byte("1"), nil)
 	api.On("KVGet", kvBotComplianceStatementMigrated).Return([]byte("1"), nil).Maybe()
 	api.On("KVGet", kvBotComplianceEnabledPreserveV1).Return([]byte("1"), nil).Maybe()
+	api.On("KVGet", kvNewInstallDefaultsV1).Return([]byte("1"), nil).Maybe()
 
 	api.On("LoadPluginConfiguration", mock.Anything).Run(func(args mock.Arguments) {
 		dest := args.Get(0).(*configuration)
 		dest.TwoStepApproverMode = twoStepModeSystemAdmin
+		dest.PerTeamApprovalChannels = true
 		dest.MaxPendingRequestsPerUser = "2"
 		dest.RequestExpiryDays = "soon"
 	}).Return(nil)
@@ -151,13 +158,18 @@ func TestOnConfigurationChange_CapsRequestLimits(t *testing.T) {
 	stubLogs(api)
 	defer api.AssertExpectations(t)
 	p := newTestPlugin(api)
+	prior := *p.getConfiguration()
+	prior.PerTeamApprovalChannels = true
+	p.setConfiguration(&prior)
 	api.On("GetPluginConfig").Return(map[string]any{}).Maybe()
 	api.On("KVGet", kvPrefixMaxLenV48).Return([]byte("1"), nil)
 	api.On("KVGet", kvBotComplianceStatementMigrated).Return([]byte("1"), nil).Maybe()
 	api.On("KVGet", kvBotComplianceEnabledPreserveV1).Return([]byte("1"), nil).Maybe()
+	api.On("KVGet", kvNewInstallDefaultsV1).Return([]byte("1"), nil).Maybe()
 	api.On("LoadPluginConfiguration", mock.Anything).Run(func(args mock.Arguments) {
 		dest := args.Get(0).(*configuration)
 		dest.TwoStepApproverMode = twoStepModeSystemAdmin
+		dest.PerTeamApprovalChannels = true
 		dest.MaxPendingRequestsPerUser = "5000"
 		dest.RequestExpiryDays = "99999999999999"
 	}).Return(nil)

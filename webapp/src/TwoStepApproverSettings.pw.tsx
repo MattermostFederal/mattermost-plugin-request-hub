@@ -1,7 +1,7 @@
 import React from 'react';
 
-import {SecurityApproverGroupSetting, TwoStepApproverModeSetting} from './TwoStepApproverSettings';
 import manifest from './manifest';
+import {SecurityApproverGroupSetting, TwoStepApproverModeSetting} from './TwoStepApproverSettings';
 
 import {expect, test} from '../playwright/ct-coverage';
 
