@@ -32,6 +32,7 @@ var helpPages = []string{
 	"team-guest.html",
 	"bot.html",
 	"webhook.html",
+	"user-group.html",
 	"admin.html",
 	"approving.html",
 	"slash.html",

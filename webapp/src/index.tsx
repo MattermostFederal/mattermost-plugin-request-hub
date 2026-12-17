@@ -30,6 +30,8 @@ import {RequestTeamGuestModal} from './RequestTeamGuestModal';
 import {RequestTeamMemberModal} from './RequestTeamMemberModal';
 import {RequestTeamModal} from './RequestTeamModal';
 import {TransferModal} from './RequestTransferModal';
+import {RequestUserGroupManageModal} from './RequestUserGroupManageModal';
+import {RequestUserGroupModal} from './RequestUserGroupModal';
 import {RequestWebhookModal} from './RequestWebhookModal';
 import reducer, {
     getCurrentTeamId,
@@ -77,6 +79,8 @@ export default class Plugin {
         registry.registerRootComponent(RequestAuditExportModal);
         registry.registerRootComponent(RequestBugReportModal);
         registry.registerRootComponent(TransferModal);
+        registry.registerRootComponent(RequestUserGroupModal);
+        registry.registerRootComponent(RequestUserGroupManageModal);
 
         // Each feature is installed independently and defensively: a throw in
         // one (e.g. a DOM hack that trips over unexpected markup) must not abort

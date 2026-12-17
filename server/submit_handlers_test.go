@@ -588,6 +588,8 @@ func TestHandleConfig_ReportsEachRequestType(t *testing.T) {
 		requestTypeBugReport:       false,
 		requestTypeBotTransfer:     false,
 		requestTypeWebhookTransfer: false,
+		requestTypeUserGroup:       false,
+		requestTypeUserGroupManage: false,
 		"enable_mcp":               true,
 		"is_system_admin":          false,
 	}, out)

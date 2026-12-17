@@ -266,6 +266,10 @@ func TestSubmitRoutes_TurnedOffTypeRefusesBeforeReadingTheBody(t *testing.T) {
 		routeBugReportDialog:             bugReportRequestsDisabledMsg,
 		routeSubmitBotTransferWebapp:     botTransferRequestsDisabledMsg,
 		routeSubmitWebhookTransferWebapp: webhookTransferRequestsDisabledMsg,
+		routeUserGroupDialog:             userGroupRequestsDisabledMsg,
+		routeUserGroupManageDialog:       userGroupRequestsDisabledMsg,
+		routeSubmitUserGroupWebapp:       userGroupRequestsDisabledMsg,
+		routeSubmitUserGroupManage:       userGroupRequestsDisabledMsg,
 	}
 	require.Len(t, disabled, len(submitRoutes))
 	for _, route := range submitRoutes {

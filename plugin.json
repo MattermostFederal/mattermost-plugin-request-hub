@@ -50,7 +50,7 @@
                         "key": "AllowTeamAdminApprovers",
                         "display_name": "Team Admins can approve requests",
                         "type": "bool",
-                        "help_text": "When enabled, Team Admins of the approval team can approve or deny channel-creation requests in addition to System Admins. Team Admins of the team a channel is requested in can always act on that request. Channel Admin requests are always reviewed by System Admins and the Team Admins of the channel's own team, whatever this is set to. Nobody but a System Admin can approve their own request."
+                        "help_text": "When enabled, Team Admins of the approval team can approve or deny channel-creation and custom user-group requests in addition to System Admins. Team Admins of the team a channel is requested in can always act on that channel request. Channel Admin requests are always reviewed by System Admins and the Team Admins of the channel's own team, whatever this is set to. Nobody but a System Admin can approve their own request."
                     },
                     {
                         "key": "AllowApprovalTeamAdminsForTeamRequests",
@@ -142,6 +142,13 @@
                         "type": "bool",
                         "default": true,
                         "help_text": "When enabled, the owner of an RH-managed standalone webhook (or anyone eligible under the transfer policy) can request to reassign or retire it. Requires two-step approval (security + system)."
+                    },
+                    {
+                        "key": "AllowUserGroupRequests",
+                        "display_name": "User groups",
+                        "type": "bool",
+                        "default": true,
+                        "help_text": "When enabled, users can request to create and manage custom user groups (add/remove members, edit name or description). Reviewed by System Admins, and by approval-team Team Admins when Allow Team Admin Approvers is on. Routed to mattermost-usergroup-requests. Only custom groups are supported; LDAP and plugin-synced groups are rejected."
                     }
                 ]
             },

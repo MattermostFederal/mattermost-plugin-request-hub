@@ -29,6 +29,7 @@
         'team-guest.html': ['team_guest'],
         'bot.html': ['bot'],
         'webhook.html': ['webhook'],
+        'user-group.html': ['user_group'],
         'agents.html': ['enable_mcp'],
     };
 
@@ -102,7 +103,7 @@
 
             var typeKeys = [
                 'channel', 'channel_admin', 'team', 'team_admin',
-                'team_member', 'team_guest', 'bot', 'webhook',
+                'team_member', 'team_guest', 'bot', 'webhook', 'user_group',
             ];
             typeKeys.forEach(function (key) {
                 if (!enabled(cfg, key)) {
