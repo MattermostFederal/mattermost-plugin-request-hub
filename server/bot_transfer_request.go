@@ -755,6 +755,16 @@ func (p *Plugin) fulfillBotTransferRequest(req *botTransferRequest, actingUser, 
 			errors.Wrap(resumeErr, "the bot was reassigned but the handover could not be recorded; retry Approve to finish the index row and the token rotation"))
 	}
 
+	// Owner deactivation disables owned bots (DeleteAt). AssignBot keeps
+	// that flag, so re-enable before token work so the successor gets a
+	// live bot instead of a hidden one.
+	if bot, botErr := p.API.GetBot(req.BotUserID, true); botErr == nil && bot != nil && bot.DeleteAt != 0 {
+		if enableErr := p.enableBot(req.BotUserID, actingUser.Id); enableErr != nil {
+			partialErrors = append(partialErrors, "bot could not be re-enabled after transfer: "+enableErr.Error()+
+				" — enable it under Integrations → Bot Accounts")
+		}
+	}
+
 	if idxErr := p.updateBotIndexOwner(req.BotUserID, req.NewOwnerUserID); idxErr != nil {
 		partialErrors = append(partialErrors, "bot index owner could not be updated: "+idxErr.Error()+" — transfer rights may still show the previous owner")
 	}

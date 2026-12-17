@@ -105,9 +105,13 @@ test.describe('bot transfer / retire', () => {
                 reason: 'owner_deactivated',
             });
             expect(res.error, JSON.stringify(res)).toBeUndefined();
-            const card = await hub.findCardIn(REQUEST_CHANNELS.bot, `@${username}`);
+            // Prefer the transfer card title over @username — the create card
+            // also mentions the bot and would hand us the wrong request id.
+            const card = await hub.findCardIn(REQUEST_CHANNELS.bot, 'bot transfer/retire request');
             const requestId = cardRequestId(card);
             expect(await hub.slash(approver.username, `approve ${requestId}`)).toContain('Fully approved');
+            // Owner deactivation disables the bot; transfer must re-enable it
+            // so getBot (without include_deleted) sees the new owner.
             await expect.poll(async () => (await (await hub.client(ADMIN)).getBot(botId)).owner_id).toBe(newOwner.id);
         });
     });
