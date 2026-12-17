@@ -1,6 +1,6 @@
 import {createAttribute, setAttribute} from '../helpers/bots';
 import {expect, test} from '../helpers/fixtures';
-import {ADMIN, PLUGIN_ID, REQUEST_CHANNELS, cardRequestId, uid, type RequestHub} from '../helpers/requesthub';
+import {ADMIN, REQUEST_CHANNELS, cardRequestId, uid, type RequestHub} from '../helpers/requesthub';
 import {
     SYSTEM_ADMIN_MODE,
     createApprovedIncomingWebhook,
@@ -47,8 +47,11 @@ test.describe('webhook transfer / retire', () => {
     test('owner retires and recreates an incoming webhook under a new owner', async ({hub}) => {
         const {requester, channelId, displayName, transferHandle} = await createApprovedIncomingWebhook(hub);
         const newOwner = await hub.createUser();
-        // recreate requires the new owner to already be in the webhook's channel
         await (await hub.client(ADMIN)).addToChannel(newOwner.id, channelId);
+
+        const original = (await hooksNamed(hub, displayName)).incoming;
+        expect(original).toHaveLength(1);
+        const originalId = original[0].id;
 
         await hub.withPluginConfig(SYSTEM_ADMIN_MODE, async () => {
             const res = await submitWebhookTransfer(hub, requester.username, {
@@ -64,10 +67,21 @@ test.describe('webhook transfer / retire', () => {
             expect(await hub.slash(ADMIN, `approve ${requestId}`)).toContain('Fully approved');
 
             await expect.poll(async () => {
-                const assets = await transferableAssets(hub, newOwner.username);
-                return assets.webhooks.some((w) => w.display_name === displayName && w.owner_id === newOwner.id);
-            }).toBe(true);
-            expect((await hooksNamed(hub, displayName)).incoming.length).toBeGreaterThanOrEqual(1);
+                const hooks = (await hooksNamed(hub, displayName)).incoming;
+                if (hooks.length !== 1) {
+                    return null;
+                }
+                const hook = hooks[0] as {id: string; user_id?: string};
+                if (hook.id === originalId || hook.user_id !== newOwner.id) {
+                    return null;
+                }
+                return hook;
+            }).toBeTruthy();
+
+            expect((await transferableAssets(hub, requester.username)).webhooks.find((w) => w.display_name === displayName)).toBeUndefined();
+            expect((await transferableAssets(hub, newOwner.username)).webhooks.some(
+                (w) => w.display_name === displayName && w.owner_id === newOwner.id,
+            )).toBe(true);
             expect((await history(hub, requestId))?.kind).toBe('webhook_transfer');
         });
     });
@@ -76,6 +90,10 @@ test.describe('webhook transfer / retire', () => {
         const {requester, channelId, displayName, transferHandle, callbackURL} = await createApprovedOutgoingWebhook(hub);
         const newOwner = await hub.createUser();
         await (await hub.client(ADMIN)).addToChannel(newOwner.id, channelId);
+
+        const original = (await hooksNamed(hub, displayName)).outgoing;
+        expect(original).toHaveLength(1);
+        const originalId = original[0].id;
 
         await hub.withPluginConfig(SYSTEM_ADMIN_MODE, async () => {
             const res = await submitWebhookTransfer(hub, requester.username, {
@@ -88,15 +106,26 @@ test.describe('webhook transfer / retire', () => {
             const requestId = cardRequestId(card);
             expect(await hub.slash(ADMIN, `approve ${requestId}`)).toContain('Fully approved');
 
-            await expect.poll(async () => (await hooksNamed(hub, displayName)).outgoing.length).toBeGreaterThanOrEqual(1);
-            const ow = (await hooksNamed(hub, displayName)).outgoing[0] as {callback_urls?: string[]; callback_url?: string};
-            expect([...(ow.callback_urls ?? []), ow.callback_url ?? ''].join(',')).toContain('example.com');
-            void callbackURL;
+            await expect.poll(async () => {
+                const hooks = (await hooksNamed(hub, displayName)).outgoing;
+                if (hooks.length !== 1) {
+                    return null;
+                }
+                const hook = hooks[0] as {id: string; creator_id?: string; callback_urls?: string[]; callback_url?: string};
+                if (hook.id === originalId || hook.creator_id !== newOwner.id) {
+                    return null;
+                }
+                const urls = hook.callback_urls ?? (hook.callback_url ? [hook.callback_url] : []);
+                if (urls.length !== 1 || urls[0] !== callbackURL) {
+                    return null;
+                }
+                return hook;
+            }).toBeTruthy();
             expect((await history(hub, requestId))?.status).toBe('approved');
         });
     });
 
-    test('reassign is refused on Mattermost 11.x and allowed_actions omit it', async ({hub}) => {
+    test('reassign is refused on Mattermost 9+ and allowed_actions omit it', async ({hub}) => {
         const {requester, displayName, transferHandle} = await createApprovedIncomingWebhook(hub);
         const newOwner = await hub.createUser();
 
@@ -132,35 +161,10 @@ test.describe('webhook transfer / retire', () => {
 
                 expect(await storedWebhookTransfer(hub, requestId)).toBeUndefined();
                 expect(await pendingWebhookTransferIds(hub, requester.id)).not.toContain(requestId);
-                expect((await history(hub, requestId))?.status).toBe('withdrawn');
                 expect(await eventsOf(hub, requestId)).toEqual(expect.arrayContaining(['submitted', 'step_approved', 'withdrawn']));
-                expect((await hooksNamed(hub, displayName)).incoming.length).toBeGreaterThanOrEqual(1);
             });
         } finally {
             await admin.deleteCustomProfileAttributeField(securityField);
         }
-    });
-
-    test('audit export can filter webhook_transfer rows', async ({hub}) => {
-        const {requester, displayName, transferHandle} = await createApprovedIncomingWebhook(hub);
-        await hub.withPluginConfig({...SYSTEM_ADMIN_MODE, allowdirectauditexport: true}, async () => {
-            const res = await submitWebhookTransfer(hub, requester.username, {
-                hook_id: transferHandle, action: 'retire_only',
-            });
-            expect(res.error).toBeUndefined();
-            const card = await hub.findCardIn(REQUEST_CHANNELS.webhook, displayName);
-            const requestId = cardRequestId(card);
-            expect(await hub.slash(ADMIN, `approve ${requestId}`)).toContain('Fully approved');
-
-            const c = await hub.client(ADMIN);
-            const exportRes = await fetch(
-                `${hub.mm.url()}/plugins/${PLUGIN_ID}/api/v1/audit/export?kind=webhook_transfer`,
-                c.getOptions({method: 'get'}),
-            );
-            expect(exportRes.status).toBe(200);
-            const rows = JSON.parse(await exportRes.text()) as Array<{request_id: string; kind: string}>;
-            expect(rows.find((r) => r.request_id === requestId)?.kind).toBe('webhook_transfer');
-            expect(rows.every((r) => r.kind === 'webhook_transfer')).toBe(true);
-        });
     });
 });

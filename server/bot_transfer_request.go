@@ -63,6 +63,16 @@ type botTransferRequest struct {
 	// successor in place finishes the handover rather than refusing a
 	// ticket that supposedly never started one.
 	AssignAttempted bool `json:"assign_attempted,omitempty"`
+	// PrevOwnerWasInactive is captured once before AssignBot: true when the
+	// then-owner had DeleteAt != 0. Re-enable after transfer only when this
+	// is true (owner-deactivation path). An admin-disabled bot with an
+	// active owner stays disabled. Kept on the resume checkpoint so retries
+	// use the same answer even after ownership has moved.
+	PrevOwnerWasInactive bool `json:"prev_owner_was_inactive,omitempty"`
+	// PrevOwnerInactiveRecorded marks that PrevOwnerWasInactive was set.
+	// Absent on tickets filed before this field existed — those fail closed
+	// (no re-enable) rather than trusting the requester-chosen Reason.
+	PrevOwnerInactiveRecorded bool `json:"prev_owner_inactive_recorded,omitempty"`
 
 	ApprovalPostID    string `json:"approval_post_id,omitempty"`
 	ApprovalChannelID string `json:"approval_channel_id,omitempty"`
@@ -307,6 +317,12 @@ func (p *Plugin) botTransferApprovalAttachment(req *botTransferRequest, requeste
 	if req.Action == transferActionRetire {
 		text = "Retire disables the bot and revokes its tracked tokens. Bot-owned webhooks may need manual cleanup when their IDs aren't recorded."
 	}
+	if req.Action == transferActionTransfer {
+		if note := p.botTransferReenableCardNote(req); note != "" {
+			text += "\n\n" + note
+			fields = append(fields, &model.MessageAttachmentField{Title: "Disabled bot", Value: note, Short: false})
+		}
+	}
 	siteURL := "/plugins/" + manifest.Id
 	return &model.MessageAttachment{
 		Title:   exerciseLabel(req.Exercise) + "Bot " + strings.ToLower(transferActionLabel(req.Action)) + " request",
@@ -316,6 +332,50 @@ func (p *Plugin) botTransferApprovalAttachment(req *botTransferRequest, requeste
 		Text:    text,
 		Actions: p.botTransferApprovalActions(req.ID, siteURL),
 	}
+}
+
+// recordBotTransferPrevOwnerInactive captures whether the current owner is
+// inactive before AssignBot. Idempotent for resumes that already recorded it.
+func (p *Plugin) recordBotTransferPrevOwnerInactive(req *botTransferRequest) {
+	if req == nil || req.PrevOwnerInactiveRecorded {
+		return
+	}
+	ownerID, err := p.liveBotOwnerID(req.BotUserID, "")
+	if err != nil || ownerID == "" {
+		// Fail closed: do not re-enable without a positive inactive signal.
+		req.PrevOwnerWasInactive = false
+		req.PrevOwnerInactiveRecorded = true
+		return
+	}
+	active, known := p.userActiveStatus(ownerID)
+	req.PrevOwnerWasInactive = known && !active
+	req.PrevOwnerInactiveRecorded = true
+}
+
+// botTransferReenableCardNote explains when approval will re-enable a disabled
+// bot (previous owner inactive). Empty when the bot is active or when
+// re-enable will not run.
+func (p *Plugin) botTransferReenableCardNote(req *botTransferRequest) string {
+	if req == nil || req.Action != transferActionTransfer {
+		return ""
+	}
+	bot, appErr := p.API.GetBot(req.BotUserID, true)
+	if appErr != nil || bot == nil || bot.DeleteAt == 0 {
+		return ""
+	}
+	willReenable := req.PrevOwnerInactiveRecorded && req.PrevOwnerWasInactive
+	if !req.PrevOwnerInactiveRecorded {
+		// Not yet captured: infer from live previous owner for the card.
+		ownerID, err := p.liveBotOwnerID(req.BotUserID, "")
+		if err == nil {
+			active, known := p.userActiveStatus(ownerID)
+			willReenable = known && !active
+		}
+	}
+	if willReenable {
+		return "This bot is disabled because its owner is inactive; approval will re-enable it after previous-owner tokens are revoked."
+	}
+	return "This bot is disabled; approval will leave it disabled (it was not disabled by owner deactivation). A System Admin can enable it under Integrations → Bot Accounts if that is intentional."
 }
 
 func (p *Plugin) botTransferApprovalAttachmentWithTitledNotice(req *botTransferRequest, requester *model.User, title, notice string) *model.MessageAttachment {
@@ -702,6 +762,10 @@ func (p *Plugin) fulfillBotTransferRequest(req *botTransferRequest, actingUser, 
 		})
 	}
 
+	// Capture previous-owner activity before AssignBot so a resume still knows
+	// whether re-enable is safe (admin-disabled bots must stay disabled).
+	p.recordBotTransferPrevOwnerInactive(req)
+
 	// Transfer. AssignBot is idempotent, so a resumed ticket runs it again
 	// rather than trusting a marker that only says the call was attempted.
 	if assignErr := p.assignBot(req.BotUserID, req.NewOwnerUserID, actingUser.Id); assignErr != nil {
@@ -756,19 +820,23 @@ func (p *Plugin) fulfillBotTransferRequest(req *botTransferRequest, actingUser, 
 	}
 
 	// Owner deactivation disables owned bots (DeleteAt). AssignBot keeps
-	// that flag. Re-enabling would revive previous-owner tokens until
-	// revoke, so revoke first and only EnableBot when revoke succeeded and
-	// the successor is active (including RotateToken=false, which would
-	// otherwise never cut those tokens off).
+	// that flag. Re-enable only when the previous owner was inactive at
+	// capture time — not for admin-disabled bots with an active owner.
+	// Revoke first; never EnableBot when revoke failed.
 	var tokenExpiresAt int64
 	revoked := 0
 	rotated := false
+	reenabled := false
 	bot, botErr := p.API.GetBot(req.BotUserID, true)
 	switch {
 	case botErr != nil:
 		partialErrors = append(partialErrors, "could not check whether bot needs re-enable after transfer: "+botErr.Error()+
 			" — if the bot is disabled, enable it under Integrations → Bot Accounts after confirming tokens")
 	case bot != nil && bot.DeleteAt != 0:
+		if !req.PrevOwnerInactiveRecorded || !req.PrevOwnerWasInactive {
+			partialErrors = append(partialErrors, "bot left disabled: it was disabled before transfer for a reason other than owner deactivation — enable under Integrations → Bot Accounts if that is intentional")
+			break
+		}
 		n, revErr := p.revokeBotTokens(req.BotUserID, actingUser.Id, lease)
 		revoked = n
 		if revErr != nil {
@@ -786,6 +854,8 @@ func (p *Plugin) fulfillBotTransferRequest(req *botTransferRequest, actingUser, 
 			if enableErr := p.enableBot(req.BotUserID, actingUser.Id); enableErr != nil {
 				partialErrors = append(partialErrors, "bot could not be re-enabled after transfer: "+enableErr.Error()+
 					" — enable it under Integrations → Bot Accounts")
+			} else {
+				reenabled = true
 			}
 		}
 	}
@@ -813,6 +883,10 @@ func (p *Plugin) fulfillBotTransferRequest(req *botTransferRequest, actingUser, 
 	outcome := fmt.Sprintf("✅ Fully approved (security + system). Bot **@%s** transferred to %s.",
 		req.BotUsername, p.mentionList([]string{req.NewOwnerUserID}))
 	cardText := fmt.Sprintf("Fully approved. Bot **@%s** now belongs to %s.", req.BotUsername, p.mentionList([]string{req.NewOwnerUserID}))
+	if reenabled {
+		outcome += " The bot was re-enabled after previous-owner deactivation."
+		cardText += " The bot was re-enabled after previous-owner deactivation."
+	}
 	if len(partialErrors) > 0 {
 		outcome = fmt.Sprintf("⚠️ Fully approved with issues. Bot **@%s** transferred to %s.",
 			req.BotUsername, p.mentionList([]string{req.NewOwnerUserID}))
