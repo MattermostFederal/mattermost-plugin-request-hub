@@ -1974,10 +1974,6 @@ func botTransferFulfillFixture(t *testing.T, req *botTransferRequest) (*Plugin, 
 	api.On("GetUser", mock.Anything).Return(func(id string) (*model.User, *model.AppError) {
 		return &model.User{Id: id, Username: "u", Roles: model.SystemUserRoleId}, nil
 	}).Maybe()
-	// Active by default; orphaned-owner suites that need DeleteAt set register
-	// GetBot first so their Once/Return wins over this Maybe.
-	api.On("GetBot", req.BotUserID, true).
-		Return(&model.Bot{UserId: req.BotUserID, OwnerId: req.RequesterID}, nil).Maybe()
 	api.On("GetDirectChannel", mock.Anything, mock.Anything).Return(&model.Channel{Id: "dm1"}, nil).Maybe()
 	api.On("CreatePost", mock.Anything).Return(&model.Post{Id: "p1"}, nil).Maybe()
 	api.On("GetPost", mock.Anything).Return(nil, testAppErr("none")).Maybe()
@@ -2058,16 +2054,19 @@ func TestFulfillBotTransfer_RecordsTheHandoverBeforeRotating(t *testing.T) {
 	raw := recordJSON(t, req)
 	p.assignBotFn = func(string, string, string) error { return nil }
 	p.listBotAccessTokensFn = func(string, string) ([]*model.UserAccessToken, error) { return nil, nil }
+	api := p.API.(*plugintest.API)
+	api.On("GetBot", "bot1", true).
+		Return(&model.Bot{UserId: "bot1", OwnerId: "u_new"}, nil).Maybe()
 
 	var atRotate botTransferRequest
 	rotated := false
-	p.API.(*plugintest.API).On("CreateUserAccessToken", mock.Anything).
+	api.On("CreateUserAccessToken", mock.Anything).
 		Return(func(tok *model.UserAccessToken) (*model.UserAccessToken, *model.AppError) {
 			rotated = true
 			require.NoError(t, json.Unmarshal(store[key], &atRotate))
 			return &model.UserAccessToken{Id: "tok-new", Token: "secret"}, nil
 		}).Maybe()
-	p.API.(*plugintest.API).On("GetUser", "u_new").
+	api.On("GetUser", "u_new").
 		Return(&model.User{Id: "u_new", Username: "newowner", Roles: model.SystemUserRoleId}, nil).Maybe()
 
 	res := fulfillBotTransfer(p, req, raw, key)
@@ -2084,7 +2083,29 @@ func TestFulfillBotTransfer_RecordsTheHandoverBeforeRotating(t *testing.T) {
 func TestFulfillBotTransfer_ReenablesDisabledBotAfterAssign(t *testing.T) {
 	req := newBotTransfer("t-enable")
 	req.Reason = transferReasonOwnerDeactivated
-	p, _, key := botTransferFulfillFixture(t, req)
+	api := &plugintest.API{}
+	// Register before botTransferFulfillFixture stubs so DeleteAt wins.
+	api.On("GetBot", "bot1", true).
+		Return(&model.Bot{UserId: "bot1", OwnerId: "u_new", DeleteAt: 1}, nil)
+	store := memKV(api)
+	stubLogs(api)
+	p := newTestPlugin(api)
+	p.botUserID = "bot"
+	p.auditSink = func(auditEntry, auditEventSpec) {}
+	api.On("GetUser", mock.Anything).Return(func(id string) (*model.User, *model.AppError) {
+		return &model.User{Id: id, Username: "u", Roles: model.SystemUserRoleId}, nil
+	}).Maybe()
+	api.On("GetDirectChannel", mock.Anything, mock.Anything).Return(&model.Channel{Id: "dm1"}, nil).Maybe()
+	api.On("CreatePost", mock.Anything).Return(&model.Post{Id: "p1"}, nil).Maybe()
+	api.On("GetPost", mock.Anything).Return(nil, testAppErr("none")).Maybe()
+	api.On("UpdatePost", mock.Anything).Return(&model.Post{}, nil).Maybe()
+	store[kvBotIndexPrefix+req.BotUserID] = recordJSON(t, &botIndexEntry{
+		BotUserID: req.BotUserID, Username: req.BotUsername,
+		RequesterID: req.RequesterID, OwnerUserID: req.RequesterID,
+	})
+	claim := transferClaim{requestID: req.ID, leaseAt: model.GetMillis()}
+	store[transferAssetClaimKey(pendingKindBotTransfer, req.pendingKey())] = claim.encode()
+	key := kvBotTransferRequestPrefix + req.ID
 	raw := recordJSON(t, req)
 	p.assignBotFn = func(string, string, string) error { return nil }
 	enabled := false
@@ -2093,9 +2114,6 @@ func TestFulfillBotTransfer_ReenablesDisabledBotAfterAssign(t *testing.T) {
 		enabled = true
 		return nil
 	}
-	api := p.API.(*plugintest.API)
-	api.On("GetBot", "bot1", true).
-		Return(&model.Bot{UserId: "bot1", OwnerId: "u_new", DeleteAt: 1}, nil).Once()
 
 	res := fulfillBotTransfer(p, req, raw, key)
 
