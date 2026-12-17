@@ -9,7 +9,7 @@ declare global {
 
 /** Site subpath with no trailing slash (e.g. "/company" or ""). */
 export function sitePrefix(): string {
-    const raw = typeof window !== 'undefined' ? (window.basename || '') : '';
+    const raw = typeof window === 'undefined' ? '' : (window.basename || '');
     return raw.replace(/\/$/, '');
 }
 

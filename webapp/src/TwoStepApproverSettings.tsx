@@ -110,40 +110,44 @@ function mapGroup(g: {id?: string; name?: string; display_name?: string; source?
     };
 }
 
+async function fetchGroupsPage(page: number, perPage: number): Promise<GroupOption[] | null> {
+    const response = await fetch(
+        siteURL(`/api/v4/groups?page=${page}&per_page=${perPage}&include_member_count=false`),
+        {
+            credentials: 'same-origin',
+            headers: mmHeaders(),
+        },
+    );
+    if (!response.ok) {
+        return null;
+    }
+    const data = await response.json();
+    if (!Array.isArray(data)) {
+        return null;
+    }
+    return data.map(mapGroup).filter((g): g is GroupOption => g !== null);
+}
+
 async function fetchGroups(): Promise<GroupOption[]> {
     const perPage = 200;
     const maxPages = 20;
     const all: GroupOption[] = [];
-    try {
-        for (let page = 0; page < maxPages; page++) {
-            const response = await fetch(
-                siteURL(`/api/v4/groups?page=${page}&per_page=${perPage}&include_member_count=false`),
-                {
-                    credentials: 'same-origin',
-                    headers: mmHeaders(),
-                },
-            );
-            if (!response.ok) {
-                break;
-            }
-            const data = await response.json();
-            if (!Array.isArray(data)) {
-                break;
-            }
-            for (const raw of data) {
-                const g = mapGroup(raw);
-                if (g) {
-                    all.push(g);
-                }
-            }
-            if (data.length < perPage) {
-                break;
-            }
+    const load = async (page: number): Promise<void> => {
+        const batch = await fetchGroupsPage(page, perPage);
+        if (!batch) {
+            return;
         }
-        return all.sort((a, b) => a.display_name.localeCompare(b.display_name));
+        all.push(...batch);
+        if (batch.length >= perPage && page + 1 < maxPages) {
+            await load(page + 1);
+        }
+    };
+    try {
+        await load(0);
     } catch {
-        return all;
+        // Keep whatever pages loaded before the failure.
     }
+    return all.sort((a, b) => a.display_name.localeCompare(b.display_name));
 }
 
 type GroupMembersResult = {
