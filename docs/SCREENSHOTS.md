@@ -33,6 +33,7 @@ Guides use HTML `<img width="…">` so GitHub / export viewers match
 | Tall thread RHS | `300` | `mattermost-thread-approver-ask.png`, `mattermost-thread-relay-back.png` |
 | Wide thread DM | `720` | `mattermost-thread-requester-dm.png` |
 | Admin settings rail | `280` | `mattermost-admin-settings.png` |
+| Admin docs banner / routing / allowed types | `720` | `mattermost-admin-docs-banner.png`, `mattermost-admin-approval-routing.png`, `mattermost-admin-allowed-requests.png` |
 | Admin prefixes | `520` | `mattermost-admin-prefixes.png`, `*-prefix-preview.png` |
 
 Structure each guide like the HTML help pages: **How to open** as one-line

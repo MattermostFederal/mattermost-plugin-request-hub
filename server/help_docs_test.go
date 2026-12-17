@@ -32,6 +32,7 @@ var helpPages = []string{
 	"team-guest.html",
 	"bot.html",
 	"webhook.html",
+	"admin.html",
 	"approving.html",
 	"slash.html",
 	"agents.html",
@@ -173,34 +174,56 @@ func TestAgentsPageDocumentsEveryAgentsTool(t *testing.T) {
 	}
 }
 
-// The System Console header is the one place every admin sees a link to
-// the docs. It opens the overview, as the docs subcommand does.
+// The System Console header is a fallback for older servers. The redesigned
+// console hides it, so DocsBanner (first setting) is the link admins see.
 func TestSettingsHeaderLinksToTheDocs(t *testing.T) {
 	want := fmt.Sprintf("/plugins/%s/public/help/docs.html", manifest.Id)
 	require.NotNil(t, manifest.SettingsSchema)
 	require.Contains(t, manifest.SettingsSchema.Header, want)
 }
 
+func TestDocsBannerIsFirstSettingAndLinksToTheDocs(t *testing.T) {
+	want := fmt.Sprintf("(/plugins/%s/public/help/docs.html)", manifest.Id)
+	require.NotNil(t, manifest.SettingsSchema)
+	require.NotEmpty(t, manifest.SettingsSchema.Sections)
+	firstSection := manifest.SettingsSchema.Sections[0]
+	require.Equal(t, "Documentation", firstSection.Key)
+	require.NotEmpty(t, firstSection.Settings)
+	require.Equal(t, "DocsBanner", firstSection.Settings[0].Key)
+	require.Contains(t, firstSection.Settings[0].HelpText, want)
+}
+
 // The pages are served from the bundle, often on servers with no route
-// out, so they load nothing from elsewhere and run no script.
+// out, so they load nothing remote. The only script allowed is the local
+// nav-visibility helper (Configure / AI agents gating).
 func TestHelpPagesAreSelfContained(t *testing.T) {
+	allowedScript := `<script src="nav-visibility.js"></script>`
 	banned := []struct {
 		pattern *regexp.Regexp
 		why     string
 	}{
-		{regexp.MustCompile(`(?i)<script`), "no scripts"},
 		{regexp.MustCompile(`(?i)\son[a-z]+\s*=`), "no inline event handlers"},
 		{regexp.MustCompile(`(?i)(src|href)\s*=\s*"(https?:)?//`), "no remote assets or absolute links"},
 		{regexp.MustCompile(`(?i)@import`), "no imported stylesheets"},
 	}
 	for _, name := range append(append([]string(nil), helpPages...), "styles.css") {
 		body := readHelpFile(t, name)
+		if strings.HasSuffix(name, ".html") {
+			require.Contains(t, body, allowedScript, "%s must load nav-visibility.js", name)
+			require.Contains(t, body, `data-nav="configure"`, "%s must mark the Configure nav link", name)
+			require.Contains(t, body, `data-nav="agents"`, "%s must mark the AI agents nav link", name)
+			stripped := strings.ReplaceAll(body, allowedScript, "")
+			if m := regexp.MustCompile(`(?i)<script`).FindString(stripped); m != "" {
+				t.Errorf("%s contains unexpected script %q; only %s is allowed", name, m, allowedScript)
+			}
+		}
 		for _, b := range banned {
 			if m := b.pattern.FindString(body); m != "" {
 				t.Errorf("%s contains %q: %s", name, m, b.why)
 			}
 		}
 	}
+	require.FileExists(t, filepath.Join(helpDir, "nav-visibility.js"))
 }
 
 // Em dashes are banned in documentation and in the System Console text,

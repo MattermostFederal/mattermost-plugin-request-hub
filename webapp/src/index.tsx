@@ -11,6 +11,7 @@ import BotQuestionnaireTemplateSetting from './BotQuestionnaireTemplateSetting';
 import {installChannelCreationOverride} from './channelCreationOverride';
 import {fetchEnabledRequestTypes} from './client';
 import {ComplianceSectionsEditor} from './ComplianceSectionsEditor';
+import {DocsBanner} from './DocsBanner';
 import ExerciseScenarioSetting from './ExerciseScenarioSetting';
 import {HeaderIcon} from './HeaderIcon';
 import {installIntegrationsPageOverride} from './integrationsPageOverride';
@@ -295,6 +296,13 @@ export default class Plugin {
         // with structured pickers. Each maps to a settings_schema key
         // in plugin.json (whose type is "custom").
         if (registry.registerAdminConsoleCustomSetting) {
+            // First in plugin.json so the banner sits above every other setting.
+            // The redesigned System Console hides settings_schema.header.
+            registry.registerAdminConsoleCustomSetting(
+                'DocsBanner',
+                DocsBanner,
+                {showTitle: false},
+            );
             registry.registerAdminConsoleCustomSetting(
                 'TwoStepApproverMode',
                 TwoStepApproverModeSetting,

@@ -7,6 +7,18 @@ This guide covers plugin configuration, the approval workflow, and how each requ
 ## Initial setup
 
 Configure the plugin in **System Console → Plugins → Mattermost Request Hub**.
+The page opens with a documentation banner (Open Documentation plus guide links).
+In-product configure steps also live at
+`/plugins/com.mattermostfederal.mattermost-plugin-request-hub/public/help/admin.html`.
+
+<img src="images/admin/mattermost-admin-docs-banner.png" alt="System Console documentation banner" width="720">
+
+### Approval team
+
+Create a dedicated team for approval channels (this guide uses **Request Hub**),
+select it under **Approval routing**, and save.
+
+<img src="images/admin/mattermost-admin-approval-routing.png" alt="Approval team set to Request Hub" width="720">
 
 ### Per-type toggles
 
@@ -26,6 +38,8 @@ Each request type can be enabled independently. Defaults after install:
 
 Disabled types are hidden from the Request Hub and slash commands, and the server rejects submissions.
 
+<img src="images/admin/mattermost-admin-allowed-requests.png" alt="Allowed request types in System Console" width="720">
+
 **Upgrade note:** older builds defaulted **Require bot Terms acceptance** to on. Fresh installs leave it off (opt-in). Upgrades that already had other Request Hub settings saved but never stored this toggle keep Terms **on** via a one-shot migration. Configs that already saved `true` or `false` keep that value.
 
 ### Required settings
@@ -38,11 +52,15 @@ Disabled types are hidden from the Request Hub and slash commands, and the serve
 
 Bot and webhook requests require **two distinct approvals**: a security step, then a system step. The system step is always a System Admin. **Bot/webhook two-step approver mode** picks who does the security step:
 
+<img src="images/admin/two-step-approval.png" alt="Two-step review and security approver pool mode" width="720">
+
 | Mode | Security step | System step |
 |------|---------------|-------------|
-| **User Attributes** (default) | Holders of the **Security approver attribute** | A System Admin other than the security approver |
-| **User Groups** | Members of the **Security approver user group** | A System Admin other than the security approver |
-| **System Admins only** | System Admins | System Admins (one System Admin can complete both steps) |
+| **User group** (default on new installs) | Members of the **Security approver user group** | A System Admin other than the security approver |
+| **User Attribute (CPA)** | Holders of the **Security approver attribute** | A System Admin other than the security approver |
+| **Two-step review off** | Backup only: one System Admin can complete both steps | Same |
+
+<img src="images/admin/two-step-security-pool.png" alt="Security approver user group and allow custom groups" width="720">
 
 The System Console shows only the setting for the selected mode.
 
