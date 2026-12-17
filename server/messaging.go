@@ -335,6 +335,15 @@ func (p *Plugin) updateRelayMirror(mirrorID, message string, anchor threadAnchor
 		p.auditRelay(anchor, post, poster, direction, nil, reason, true)
 		return
 	}
+	// Defense in depth: only rewrite posts the plugin bot authored. A stale or
+	// tampered mirror mapping must not UpdatePost another user's message.
+	if mirror.UserId != p.botUserID {
+		p.API.LogWarn("channel-requests: refusing to update relay mirror owned by another user",
+			"mirror_id", mirrorID, "mirror_user_id", mirror.UserId, "bot_user_id", p.botUserID,
+			"direction", direction)
+		p.auditRelay(anchor, post, poster, direction, nil, "the mirrored post is not owned by the plugin bot", true)
+		return
+	}
 	mirror.Message = message
 	_, updateErr := p.API.UpdatePost(mirror)
 	p.auditRelay(anchor, post, poster, direction, updateErr, "", true)

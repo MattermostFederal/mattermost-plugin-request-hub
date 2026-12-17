@@ -76,13 +76,28 @@ func TestResolveApproverGroup_LDAPListFailureIsAnError(t *testing.T) {
 	p := newTestPlugin(api)
 
 	api.On("GetGroupByName", "sec").Return(nil, testAppErr("not found"))
-	api.On("GetGroups", 0, 100, mock.Anything, mock.Anything).Return(nil, testAppErr("search failed"))
+	api.On("GetGroups", 0, 100, mock.Anything, mock.Anything).Return([]*model.Group{}, nil)
 	api.On("GetGroupsBySource", model.GroupSourceLdap).Return(nil, testAppErr("ldap down"))
 
 	_, err := p.resolveApproverGroup("sec")
 
 	require.Error(t, err)
 	require.Contains(t, err.Error(), "failed to list LDAP groups")
+}
+
+func TestResolveApproverGroup_GetGroupsFailureIsAnError(t *testing.T) {
+	api := &plugintest.API{}
+	stubLogs(api)
+	p := newTestPlugin(api)
+
+	api.On("GetGroupByName", "sec").Return(nil, testAppErr("not found"))
+	api.On("GetGroups", 0, 100, mock.Anything, mock.Anything).Return(nil, testAppErr("search failed"))
+	api.On("GetGroupsBySource", model.GroupSourceLdap).Return([]*model.Group{}, nil)
+
+	_, err := p.resolveApproverGroup("sec")
+
+	require.Error(t, err)
+	require.Contains(t, err.Error(), "failed to search groups")
 }
 
 func TestUserInApproverGroup_BlankInputsAreNotMembers(t *testing.T) {
@@ -259,7 +274,7 @@ func TestEnsureApproverSecurityGroup_SkipsOnLookupError(t *testing.T) {
 	})
 	api.On("GetGroupByName", "security-approvers").Return(nil, testAppErr("not found"))
 	api.On("GetGroups", 0, 100, mock.Anything, mock.Anything).Return(nil, testAppErr("search failed"))
-	api.On("GetGroupsBySource", model.GroupSourceLdap).Return(nil, testAppErr("ldap down"))
+	api.On("GetGroupsBySource", model.GroupSourceLdap).Return([]*model.Group{}, nil)
 
 	p.ensureApproverSecurityGroup()
 

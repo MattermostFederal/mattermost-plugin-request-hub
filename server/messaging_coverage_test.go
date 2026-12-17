@@ -299,6 +299,24 @@ func TestMessageHasBeenUpdated_RequesterEditUpdatesApprovalMirror(t *testing.T) 
 	}, &model.Post{Id: "src-dm", Message: "more detail"})
 }
 
+func TestMessageHasBeenUpdated_NonBotMirrorIsDropped(t *testing.T) {
+	p, api := logOnlyPlugin(&configuration{})
+	defer api.AssertExpectations(t)
+	api.On("KVGet", kvRelayMirrorPrefix+"src-ap").Return([]byte("mirror-dm"), nil)
+	api.On("KVGet", kvApprovalPostPrefix+"ap").Return(mustMarshal(t, relayAnchor), nil)
+	api.On("GetUser", "sa1").Return(&model.User{Id: "sa1", Username: "admin", Roles: "system_user system_admin"}, nil)
+	api.On("GetPost", "mirror-dm").Return(&model.Post{
+		Id: "mirror-dm", UserId: "someone-else", ChannelId: "dm", RootId: "dmroot",
+		Message: "not a bot post",
+	}, nil)
+
+	p.MessageHasBeenUpdated(&plugin.Context{}, &model.Post{
+		Id: "src-ap", UserId: "sa1", ChannelId: "appch", RootId: "ap", Message: "fixed typo",
+	}, &model.Post{Id: "src-ap", Message: "typo"})
+
+	api.AssertNotCalled(t, "UpdatePost", mock.Anything)
+}
+
 // --- canRelayApprovalThreadReply / canRelayTwoStepApprover ---
 
 func TestCanRelayApprovalThreadReply_ChannelTicketWithTeamUsesTeamAdmins(t *testing.T) {

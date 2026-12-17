@@ -373,6 +373,8 @@ export const SecurityApproverGroupSetting: React.FC<Props> = (props) => {
     const [userSearching, setUserSearching] = useState(false);
     const [memberBusy, setMemberBusy] = useState(false);
     const searchTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+    const searchSeq = useRef(0);
+    const membersSeq = useRef(0);
     const listId = `${props.id}-group-options`;
 
     const reloadGroups = useCallback(async () => {
@@ -415,16 +417,22 @@ export const SecurityApproverGroupSetting: React.FC<Props> = (props) => {
     const canEditMembers = Boolean(matched && isCustom && allowCustom && !disabled);
 
     const loadMembers = useCallback(async (groupId: string) => {
+        const seq = ++membersSeq.current;
         setMembersLoading(true);
         setMembersError('');
         const list = await fetchGroupMembers(groupId);
+        if (seq !== membersSeq.current) {
+            return;
+        }
         setMembers(list);
         setMembersLoading(false);
     }, []);
 
     useEffect(() => {
         if (mode !== 'usergroup' || !matched?.id) {
+            membersSeq.current += 1;
             setMembers([]);
+            setMembersLoading(false);
             return;
         }
         loadMembers(matched.id);
@@ -441,9 +449,12 @@ export const SecurityApproverGroupSetting: React.FC<Props> = (props) => {
     }
 
     const applyGroupName = (next: string) => {
-        const cleaned = next.trim().replace(/^@/, '');
-        setDraft(cleaned || DEFAULT_SECURITY_GROUP);
-        commit(props, cleaned || DEFAULT_SECURITY_GROUP);
+        const cleaned = next.trim().replace(/^@/, '') || DEFAULT_SECURITY_GROUP;
+        setDraft(cleaned);
+        if (cleaned === current) {
+            return;
+        }
+        commit(props, cleaned);
     };
 
     const onUserQueryChange = (term: string) => {
@@ -452,13 +463,18 @@ export const SecurityApproverGroupSetting: React.FC<Props> = (props) => {
             clearTimeout(searchTimer.current);
         }
         if (term.trim().length < 2) {
+            searchSeq.current += 1;
             setUserHits([]);
             setUserSearching(false);
             return;
         }
         setUserSearching(true);
+        const seq = ++searchSeq.current;
         searchTimer.current = setTimeout(() => {
             searchUsers(term).then((hits) => {
+                if (seq !== searchSeq.current) {
+                    return;
+                }
                 setUserHits(hits.filter((h) => !members.some((m) => m.id === h.id)));
                 setUserSearching(false);
             });

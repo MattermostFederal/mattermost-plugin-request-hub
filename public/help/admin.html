@@ -117,7 +117,7 @@
         <ul>
             <li><strong>Security approver user group</strong>: LDAP and plugin-synced groups always count. A custom group counts only when <strong>Allow custom approver groups</strong> is on.</li>
             <li><strong>Security approver attribute</strong>: create and assign it under System Console &gt; User Management &gt; Attributes (or your Attribute Management UI).</li>
-            <li><strong>Allow custom approver groups</strong>: off by default. Turning it on lets a custom Mattermost group be the security pool; restrict who can manage that group's membership.</li>
+            <li><strong>Allow custom approver groups</strong>: on for fresh installs (a custom Mattermost group can be the security pool). Upgrades that never stored the toggle keep it off. Restrict who can manage that group's membership.</li>
         </ul>
         <p>
             If the group or attribute is missing or has no usable members, bot and webhook cards
@@ -170,9 +170,9 @@
 
         <h2 id="limits-audit">9. Limits, expiry, and audit</h2>
         <ul>
-            <li><strong>Pending requests per user</strong>: how many open requests of each type one user may have (default often 5 or 10; 0 means no limit).</li>
+            <li><strong>Pending requests per user</strong>: how many open requests of each type one user may have (default <strong>10</strong> on fresh installs; upgrades that never stored it keep 5; 0 means no limit).</li>
             <li><strong>Request expiry (days)</strong>: pending tickets older than this can no longer be approved (0 means never). Bot and webhook age from submission, even after the security step.</li>
-            <li><strong>Audit channel detail</strong>: how much is posted to <code>mattermost-audit-requests</code> (decisions only, lifecycle, or everything including relayed messages).</li>
+            <li><strong>Audit channel detail</strong>: default <strong>Everything</strong> on fresh installs (upgrades that never stored it keep lifecycle). How much is posted to <code>mattermost-audit-requests</code> (decisions only, lifecycle, or everything including relayed messages).</li>
             <li><strong>Let System Admins export audit history without approval</strong>: off by default; when off, exports go through an approval request.</li>
         </ul>
         <p><img src="images/admin/audit-log.png" alt="Audit channel detail and export settings" width="720"></p>

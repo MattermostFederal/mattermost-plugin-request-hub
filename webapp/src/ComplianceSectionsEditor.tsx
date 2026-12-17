@@ -329,13 +329,6 @@ export const ComplianceSectionsEditor: React.FC<Props> = (props) => {
     };
 
     const termsRequired = readSiblingBool(props, 'BotComplianceEnabled');
-    const hasCustom = Boolean((props.value || '').trim());
-
-    // Keep the section uncluttered when Terms are not in use. A saved custom
-    // pack still shows so it is never silently hidden.
-    if (!termsRequired && !hasCustom) {
-        return null;
-    }
 
     return (
         <div

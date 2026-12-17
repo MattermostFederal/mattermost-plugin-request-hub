@@ -442,6 +442,32 @@ func (p *Plugin) OnConfigurationChange() error {
 		}
 	}
 
+	// One-shot: v0.8 changed several schema defaults (two-step mode, custom
+	// approver groups, pending limit, audit detail). The server applies a new
+	// default to any key an upgrade never persisted, which would change a live
+	// install. Re-pin BEFORE prefix / statement SavePluginConfig migrations so
+	// those writes cannot persist the new schema defaults and, on re-entry,
+	// make this pass treat the keys as intentionally saved.
+	// Fresh installs keep the new defaults.
+	if migrated, _ := p.API.KVGet(kvNewInstallDefaultsV1); migrated == nil {
+		if preserveLegacySettingDefaults(configuration, storedPluginConfig) {
+			_ = p.API.KVSet(kvNewInstallDefaultsV1, []byte("1"))
+			if cfgMap, mapErr := configurationToMap(configuration); mapErr != nil {
+				_ = p.API.KVDelete(kvNewInstallDefaultsV1)
+				p.API.LogWarn("channel-requests: failed to serialize config for default preservation",
+					"error", mapErr.Error())
+			} else if appErr := p.API.SavePluginConfig(cfgMap); appErr != nil {
+				_ = p.API.KVDelete(kvNewInstallDefaultsV1)
+				p.API.LogWarn("channel-requests: failed to persist default preservation",
+					"error", appErr.Error())
+			} else {
+				p.API.LogInfo("channel-requests: preserved pre-0.8 setting defaults for upgrade that never stored them")
+			}
+		} else {
+			_ = p.API.KVSet(kvNewInstallDefaultsV1, []byte("1"))
+		}
+	}
+
 	// One-shot: persisted ChannelNamePrefixes keep their old |24 default
 	// across plugin uploads. Rewrite those to |48 and SavePluginConfig so
 	// System Console + runtime enforcement both see the new default.
@@ -505,30 +531,6 @@ func (p *Plugin) OnConfigurationChange() error {
 			}
 		} else {
 			_ = p.API.KVSet(kvBotComplianceStatementMigrated, []byte("1"))
-		}
-	}
-
-	// One-shot: v0.8 changed several schema defaults (two-step mode, custom
-	// approver groups, pending limit, audit detail). The server applies a new
-	// default to any key an upgrade never persisted, which would change a live
-	// install. Re-pin the pre-0.8 values on installs that predate the change;
-	// fresh installs keep the new defaults.
-	if migrated, _ := p.API.KVGet(kvNewInstallDefaultsV1); migrated == nil {
-		if preserveLegacySettingDefaults(configuration, storedPluginConfig) {
-			_ = p.API.KVSet(kvNewInstallDefaultsV1, []byte("1"))
-			if cfgMap, mapErr := configurationToMap(configuration); mapErr != nil {
-				_ = p.API.KVDelete(kvNewInstallDefaultsV1)
-				p.API.LogWarn("channel-requests: failed to serialize config for default preservation",
-					"error", mapErr.Error())
-			} else if appErr := p.API.SavePluginConfig(cfgMap); appErr != nil {
-				_ = p.API.KVDelete(kvNewInstallDefaultsV1)
-				p.API.LogWarn("channel-requests: failed to persist default preservation",
-					"error", appErr.Error())
-			} else {
-				p.API.LogInfo("channel-requests: preserved pre-0.8 setting defaults for upgrade that never stored them")
-			}
-		} else {
-			_ = p.API.KVSet(kvNewInstallDefaultsV1, []byte("1"))
 		}
 	}
 
@@ -874,11 +876,11 @@ func applyMissingSectionSchemaDefaults(c *configuration, stored map[string]any) 
 		changed = true
 	}
 
-	// PerTeamApprovalChannels is intentionally omitted: pinning it true on
-	// every OnConfigurationChange would kick ensureAllTeamApprovalChannels in
-	// unit tests and change install behavior beyond the MM-68276 gap that left
-	// request-type Allow* toggles false. Admins still get the schema default
-	// in System Console on servers that apply section defaults.
+	// PerTeamApprovalChannels matches the schema default (true). OnConfigurationChange
+	// only starts ensureAllTeamApprovalChannels on a real false→true flip after a
+	// prior config exists; fresh first loads and tests that persist the key via
+	// stubLoadConfiguration do not race the sweep.
+	setBool("PerTeamApprovalChannels", &c.PerTeamApprovalChannels, true)
 	setBool("AllowChannelRequests", &c.AllowChannelRequests, true)
 	setBool("AllowChannelAdminRequests", &c.AllowChannelAdminRequests, true)
 	setBool("AllowTeamRequests", &c.AllowTeamRequests, true)

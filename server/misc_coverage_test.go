@@ -289,6 +289,7 @@ func TestOnConfigurationChange_MigratesLegacySuffixMax(t *testing.T) {
 	api.On("KVSet", kvPrefixMaxLenV48, []byte("1")).Return(nil)
 	api.On("KVGet", kvBotComplianceStatementMigrated).Return([]byte("1"), nil).Maybe()
 	api.On("KVGet", kvBotComplianceEnabledPreserveV1).Return([]byte("1"), nil).Maybe()
+	api.On("KVGet", kvNewInstallDefaultsV1).Return([]byte("1"), nil).Maybe()
 	api.On("SavePluginConfig", mock.MatchedBy(func(m map[string]any) bool {
 		return m["channelnameprefixes"] == "ops-|Ops|48"
 	})).Return(nil)
@@ -313,6 +314,7 @@ func TestOnConfigurationChange_SuffixMigrationSaveFailureRetriesLater(t *testing
 	// not also SavePluginConfig alongside the failing prefix migration.
 	api.On("GetPluginConfig").Return(map[string]any{
 		"channelnameprefixes":          "ops-|Ops|24",
+		"perteamapprovalchannels":      true,
 		"allowchannelrequests":         true,
 		"allowchanneladminrequests":    true,
 		"allowteamrequests":            true,
@@ -330,6 +332,7 @@ func TestOnConfigurationChange_SuffixMigrationSaveFailureRetriesLater(t *testing
 	api.On("KVSet", kvPrefixMaxLenV48, []byte("1")).Return(nil)
 	api.On("KVGet", kvBotComplianceStatementMigrated).Return([]byte("1"), nil).Maybe()
 	api.On("KVGet", kvBotComplianceEnabledPreserveV1).Return([]byte("1"), nil).Maybe()
+	api.On("KVGet", kvNewInstallDefaultsV1).Return([]byte("1"), nil).Maybe()
 	api.On("SavePluginConfig", mock.Anything).Return(testAppErr("save failed"))
 	api.On("KVDelete", kvPrefixMaxLenV48).Return(nil)
 	stubLogLevels(api)
@@ -351,6 +354,7 @@ func TestOnConfigurationChange_NoLegacySuffixMaxJustMarksDone(t *testing.T) {
 	// Registered before stubLogLevels so this GetPluginConfig wins.
 	api.On("GetPluginConfig").Return(map[string]any{
 		"channelnameprefixes":          "ops-|Ops|32",
+		"perteamapprovalchannels":      true,
 		"allowchannelrequests":         true,
 		"allowchanneladminrequests":    true,
 		"allowteamrequests":            true,
@@ -368,6 +372,7 @@ func TestOnConfigurationChange_NoLegacySuffixMaxJustMarksDone(t *testing.T) {
 	api.On("KVSet", kvPrefixMaxLenV48, []byte("1")).Return(nil)
 	api.On("KVGet", kvBotComplianceStatementMigrated).Return([]byte("1"), nil).Maybe()
 	api.On("KVGet", kvBotComplianceEnabledPreserveV1).Return([]byte("1"), nil).Maybe()
+	api.On("KVGet", kvNewInstallDefaultsV1).Return([]byte("1"), nil).Maybe()
 	stubLogLevels(api)
 
 	require.NoError(t, p.OnConfigurationChange())

@@ -118,17 +118,21 @@ const approvalSection = page.locator('xpath=//*[normalize-space()=\"Approval rou
 if (await approvalSection.count()) {
   await shotLocator(page, approvalSection, 'mattermost-admin-approval-routing.png', 12);
 } else {
-  // Clip from Approval routing through Team Admins toggle
-  const start = await approvalHeading.boundingBox();
+  // Clip from Approval routing through Team Admins toggle. Measure both boxes
+  // at one scroll position so document Y coords stay consistent.
   const endLabel = page.getByText(/Per-team approval channels|Team Admins can approve requests/i).first();
-  await endLabel.scrollIntoViewIfNeeded().catch(() => {});
+  await approvalHeading.scrollIntoViewIfNeeded();
+  await page.waitForTimeout(200);
+  const start = await approvalHeading.boundingBox();
   const end = await endLabel.boundingBox();
   if (start && end) {
+    const top = Math.min(start.y, end.y);
+    const bottom = Math.max(start.y + start.height, end.y + end.height);
     await shotClip(page, {
-      x: Math.max(0, start.x - 16),
-      y: Math.max(0, start.y - 16),
-      width: Math.min(920, (page.viewportSize()?.width ?? 1440) - start.x + 16),
-      height: Math.min(640, end.y + end.height - start.y + 80),
+      x: Math.max(0, Math.min(start.x, end.x) - 16),
+      y: Math.max(0, top - 16),
+      width: Math.min(920, (page.viewportSize()?.width ?? 1440) - Math.min(start.x, end.x) + 16),
+      height: Math.min(640, bottom - top + 80),
     }, 'mattermost-admin-approval-routing.png');
   }
 }
@@ -162,7 +166,9 @@ const prefixHeading = page.getByText(/Channel name prefixes|Channel domain prefi
 if (await prefixHeading.count()) {
   await prefixHeading.scrollIntoViewIfNeeded();
   await page.waitForTimeout(400);
-  await shotLocator(page, prefixHeading.locator('xpath=ancestor::*[contains(@class,\"section\") or contains(@class,\"form-group\") or self::section][1]').or(prefixHeading), 'mattermost-admin-prefixes.png', 20);
+  const prefixAncestor = prefixHeading.locator('xpath=ancestor::*[contains(@class,\"section\") or contains(@class,\"form-group\") or self::section][1]');
+  const prefixTarget = (await prefixAncestor.count()) === 1 ? prefixAncestor : prefixHeading;
+  await shotLocator(page, prefixTarget, 'mattermost-admin-prefixes.png', 20);
   await shotLocator(page, panel, 'mattermost-admin-prefix-preview.png', 4);
 }
 

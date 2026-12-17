@@ -8,6 +8,8 @@
     }
     var pluginId = parts[pluginIdx + 1];
     var page = parts[parts.length - 1] || '';
+    // Site URL subpath: /mattermost/plugins/<id>/... → prefix /mattermost
+    var sitePrefix = pluginIdx > 0 ? parts.slice(0, pluginIdx).join('/') : '';
 
     function hide(selector) {
         document.querySelectorAll(selector).forEach(function (el) {
@@ -16,7 +18,7 @@
         });
     }
 
-    fetch('/plugins/' + encodeURIComponent(pluginId) + '/api/v1/config', {
+    fetch(sitePrefix + '/plugins/' + encodeURIComponent(pluginId) + '/api/v1/config', {
         method: 'GET',
         credentials: 'same-origin',
         headers: {'X-Requested-With': 'XMLHttpRequest'},

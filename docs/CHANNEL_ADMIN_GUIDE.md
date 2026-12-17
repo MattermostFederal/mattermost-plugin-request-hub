@@ -113,7 +113,7 @@ message.
 - **Approver:** ask in the approval Thread (e.g. *Why does this person need Channel Admin?*)
 - **Requester:** see `Message from @admin:` in your DM Thread with the bot
 - **Reply:** answer in that DM Thread; the approval Thread shows `Reply from @you:`
-- **Edit:** fixing a typo on either side updates the mirrored message
+- **Edit:** edits sync for messages relayed after this feature; older mirrored messages without a mapping need a new reply to correct
 
 <p>
 <img src="images/shared/mattermost-thread-approver-ask.png" alt="Approval Thread" width="300">

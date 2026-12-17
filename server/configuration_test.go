@@ -218,6 +218,7 @@ func TestOnConfigurationChange_PreservesLegacyDefaultsOnUpgrade(t *testing.T) {
 	api.On("GetPluginConfig").Return(map[string]any{
 		"approvalteam":                 "appteam",
 		"channelnameprefixes":          "ops-|Ops|32",
+		"perteamapprovalchannels":      true,
 		"allowchannelrequests":         true,
 		"allowchanneladminrequests":    true,
 		"allowteamrequests":            true,
@@ -289,6 +290,7 @@ func TestOnConfigurationChange_FreshInstallKeepsNewDefaults(t *testing.T) {
 func TestApplyMissingSectionSchemaDefaults(t *testing.T) {
 	cfg := &configuration{}
 	require.True(t, applyMissingSectionSchemaDefaults(cfg, map[string]any{}))
+	require.True(t, cfg.PerTeamApprovalChannels)
 	require.True(t, cfg.AllowChannelRequests)
 	require.True(t, cfg.AllowChannelAdminRequests)
 	require.True(t, cfg.AllowBotTokenRequests)
@@ -307,13 +309,14 @@ func TestApplyMissingSectionSchemaDefaults(t *testing.T) {
 	require.False(t, pinned.AllowChannelRequests)
 
 	// Seeded ApprovalTeam (e2e / first console setup) still fills missing Allow*
-	// toggles, but leaves the preserveLegacySettingDefaults keys alone.
+	// toggles and PerTeam, but leaves the preserveLegacySettingDefaults keys alone.
 	seeded := &configuration{}
 	require.True(t, applyMissingSectionSchemaDefaults(seeded, map[string]any{
 		"approvalteam":         "test",
 		"channelnameprefixes":  "proj-|Projects|32",
 		"botcomplianceenabled": false,
 	}))
+	require.True(t, seeded.PerTeamApprovalChannels)
 	require.True(t, seeded.AllowChannelRequests)
 	require.True(t, seeded.AllowTeamAdminRequests)
 	require.True(t, seeded.AllowBotTokenRequests)
@@ -325,6 +328,7 @@ func TestApplyMissingSectionSchemaDefaults(t *testing.T) {
 
 	// All schema keys already persisted: no change.
 	allPersisted := map[string]any{
+		"perteamapprovalchannels": true,
 		"allowchannelrequests": true, "allowchanneladminrequests": true,
 		"allowteamrequests": true, "allowteamadminrequests": true,
 		"allowteammemberrequests": true, "allowbottokenrequests": true,
@@ -360,8 +364,9 @@ func TestOnConfigurationChange_AppliesSectionDefaultsOnFreshInstall(t *testing.T
 		channel, _ := m["allowchannelrequests"].(bool)
 		channelAdmin, _ := m["allowchanneladminrequests"].(bool)
 		bot, _ := m["allowbottokenrequests"].(bool)
+		perTeam, _ := m["perteamapprovalchannels"].(bool)
 		mode, _ := m["twostepapprovermode"].(string)
-		return channel && channelAdmin && bot && mode == twoStepModeUserGroup
+		return channel && channelAdmin && bot && perTeam && mode == twoStepModeUserGroup
 	})).Return(nil).Once()
 	stubLogLevels(api)
 
@@ -369,6 +374,7 @@ func TestOnConfigurationChange_AppliesSectionDefaultsOnFreshInstall(t *testing.T
 	require.True(t, p.getConfiguration().AllowChannelRequests)
 	require.True(t, p.getConfiguration().AllowChannelAdminRequests)
 	require.True(t, p.getConfiguration().AllowBotTokenRequests)
+	require.True(t, p.getConfiguration().PerTeamApprovalChannels)
 	require.Equal(t, twoStepModeUserGroup, p.getConfiguration().TwoStepApproverMode)
 }
 
@@ -400,7 +406,8 @@ func TestOnConfigurationChange_AppliesAllowDefaultsWhenApprovalTeamSeeded(t *tes
 		channel, _ := m["allowchannelrequests"].(bool)
 		teamAdmin, _ := m["allowteamadminrequests"].(bool)
 		bot, _ := m["allowbottokenrequests"].(bool)
-		return channel && teamAdmin && bot
+		perTeam, _ := m["perteamapprovalchannels"].(bool)
+		return channel && teamAdmin && bot && perTeam
 	})).Return(nil).Once()
 	stubLogLevels(api)
 
@@ -408,6 +415,7 @@ func TestOnConfigurationChange_AppliesAllowDefaultsWhenApprovalTeamSeeded(t *tes
 	require.True(t, p.getConfiguration().AllowChannelRequests)
 	require.True(t, p.getConfiguration().AllowTeamAdminRequests)
 	require.True(t, p.getConfiguration().AllowBotTokenRequests)
+	require.True(t, p.getConfiguration().PerTeamApprovalChannels)
 }
 
 func TestPreserveLegacySettingDefaults(t *testing.T) {
@@ -444,6 +452,86 @@ func TestPreserveLegacySettingDefaults(t *testing.T) {
 	require.Equal(t, "10", partial.MaxPendingRequestsPerUser)
 	require.False(t, partial.AllowCustomApproverGroups)
 	require.Equal(t, "lifecycle", partial.AuditChannelDetail)
+}
+
+// Prefix SavePluginConfig used to run before preserveLegacy. On re-entry the
+// new schema defaults would look persisted and skip re-pinning. Preserve must
+// run first so a successful |24→|48 save carries the legacy values.
+func TestOnConfigurationChange_PreserveLegacyWinsBeforePrefixMigration(t *testing.T) {
+	api := &plugintest.API{}
+	p := &Plugin{}
+	p.SetAPI(api)
+	defer api.AssertExpectations(t)
+
+	api.On("LoadPluginConfiguration", mock.Anything).Run(func(args mock.Arguments) {
+		cfg := args.Get(0).(*configuration)
+		cfg.ApprovalTeam = "appteam"
+		cfg.ChannelNamePrefixes = "ops-|Ops|24"
+		cfg.TwoStepApproverMode = twoStepModeUserGroup
+		cfg.AllowCustomApproverGroups = true
+		cfg.MaxPendingRequestsPerUser = "10"
+		cfg.AuditChannelDetail = "all"
+		// Seed Allow* so applyMissingSectionSchemaDefaults does not also save.
+		cfg.AllowChannelRequests = true
+		cfg.AllowChannelAdminRequests = true
+		cfg.AllowTeamRequests = true
+		cfg.AllowTeamAdminRequests = true
+		cfg.AllowTeamMemberRequests = true
+		cfg.AllowBotTokenRequests = true
+		cfg.AllowWebhookRequests = true
+		cfg.AllowBugReportRequests = true
+		cfg.AllowBotTransferRequests = true
+		cfg.AllowWebhookTransferRequests = true
+		cfg.PerTeamApprovalChannels = true
+		cfg.SecurityApproverGroup = defaultSecurityApproverGroup
+		cfg.SecurityApproverAttribute = defaultSecurityApproverAttribute
+	}).Return(nil)
+	api.On("KVGet", kvBotComplianceEnabledPreserveV1).Return([]byte("1"), nil)
+	api.On("KVGet", kvBotComplianceStatementMigrated).Return([]byte("1"), nil)
+	api.On("KVGet", kvNewInstallDefaultsV1).Return(nil, nil).Once()
+	api.On("KVGet", kvPrefixMaxLenV48).Return(nil, nil).Once()
+	api.On("GetPluginConfig").Return(map[string]any{
+		"approvalteam":                 "appteam",
+		"channelnameprefixes":          "ops-|Ops|24",
+		"allowchannelrequests":         true,
+		"allowchanneladminrequests":    true,
+		"allowteamrequests":            true,
+		"allowteamadminrequests":       true,
+		"allowteammemberrequests":      true,
+		"allowbottokenrequests":        true,
+		"allowwebhookrequests":         true,
+		"allowbugreportrequests":       true,
+		"allowbottransferrequests":     true,
+		"allowwebhooktransferrequests": true,
+		"perteamapprovalchannels":      true,
+		"securityapprovergroup":        defaultSecurityApproverGroup,
+		"securityapproverattribute":    defaultSecurityApproverAttribute,
+		// the four re-pinned keys intentionally absent
+	}).Maybe()
+	api.On("KVSet", kvNewInstallDefaultsV1, []byte("1")).Return(nil).Once()
+	api.On("KVSet", kvPrefixMaxLenV48, []byte("1")).Return(nil).Once()
+	api.On("SavePluginConfig", mock.MatchedBy(func(m map[string]any) bool {
+		mode, _ := m["twostepapprovermode"].(string)
+		custom, _ := m["allowcustomapprovergroups"].(bool)
+		maxPending, _ := m["maxpendingrequestsperuser"].(string)
+		detail, _ := m["auditchanneldetail"].(string)
+		prefixes, _ := m["channelnameprefixes"].(string)
+		// Preserve save (before prefix bump) or combined later save both OK;
+		// final in-memory state is asserted below.
+		return mode == twoStepModeAttribute && !custom &&
+			maxPending == legacyMaxPendingRequestsPerUser &&
+			detail == legacyAuditChannelDetail &&
+			(prefixes == "ops-|Ops|24" || prefixes == "ops-|Ops|48")
+	})).Return(nil)
+	stubLogLevels(api)
+
+	require.NoError(t, p.OnConfigurationChange())
+	cfg := p.getConfiguration()
+	require.Equal(t, "ops-|Ops|48", cfg.ChannelNamePrefixes)
+	require.Equal(t, twoStepModeAttribute, cfg.TwoStepApproverMode)
+	require.False(t, cfg.AllowCustomApproverGroups)
+	require.Equal(t, legacyMaxPendingRequestsPerUser, cfg.MaxPendingRequestsPerUser)
+	require.Equal(t, legacyAuditChannelDetail, cfg.AuditChannelDetail)
 }
 
 func TestHasPersistedPluginSetting(t *testing.T) {

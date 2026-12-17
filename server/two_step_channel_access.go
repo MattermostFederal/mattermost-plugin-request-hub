@@ -478,13 +478,14 @@ func (p *Plugin) lookupApproverGroup(groupName string) (match *model.Group, cust
 		return group, false, nil
 	}
 
-	groups, appErr := p.API.GetGroups(0, 100, model.GroupSearchOpts{Q: groupName, FilterAllowReference: true}, nil)
-	if appErr != nil {
-		p.API.LogDebug("two-step channel access: GetGroups failed", "group", groupName, "error", appErr.Error())
-	}
-	for _, g := range groups {
-		if matches(g) {
-			return g, false, nil
+	groups, searchErr := p.API.GetGroups(0, 100, model.GroupSearchOpts{Q: groupName, FilterAllowReference: true}, nil)
+	if searchErr != nil {
+		p.API.LogDebug("two-step channel access: GetGroups failed", "group", groupName, "error", searchErr.Error())
+	} else {
+		for _, g := range groups {
+			if matches(g) {
+				return g, false, nil
+			}
 		}
 	}
 
@@ -496,6 +497,12 @@ func (p *Plugin) lookupApproverGroup(groupName string) (match *model.Group, cust
 		if matches(g) {
 			return g, false, nil
 		}
+	}
+
+	// GetGroups failed and LDAP found nothing: treat as lookup failure, not a
+	// clean miss (ensureApproverSecurityGroup must not CreateGroup).
+	if searchErr != nil {
+		return nil, customBlocked, errors.Wrap(searchErr, "failed to search groups")
 	}
 
 	return nil, customBlocked, nil
