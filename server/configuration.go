@@ -9,6 +9,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/mattermost/mattermost/server/public/model"
 	"github.com/pkg/errors"
 )
 
@@ -181,8 +182,8 @@ type configuration struct {
 
 	// --- 5. Multi-step approver pools (bot / webhook two-step) ---
 	// TwoStepApproverMode selects how the security reviewer is identified:
-	//   "attribute"    — User Attributes / ABAC (CPA) (shipped default)
-	//   "usergroup"    — Mattermost user groups by name
+	//   "usergroup"    — Mattermost user groups by name (fresh-install default)
+	//   "attribute"    — User Attributes / ABAC (CPA) (pre-0.8 default; upgrades keep it)
 	//   "system_admin" — System Admins only (setup backup; one admin can do both steps)
 	// The system step is always System Admins — there is no system pool setting.
 	TwoStepApproverMode string
@@ -221,8 +222,9 @@ type configuration struct {
 
 	// --- 8. Audit ---
 	// AuditChannelDetail picks which request events are posted to the
-	// audit channel: "decisions", "lifecycle" (the default) or "all". The
-	// request history and the server audit log always get every event.
+	// audit channel: "decisions", "lifecycle" (pre-0.8 / upgrade default) or
+	// "all" (fresh-install default). The request history and the server audit
+	// log always get every event.
 	AuditChannelDetail string
 	// AllowDirectAuditExport lets System Admins download the audit export
 	// directly. Off by default: every export is then a request another
@@ -244,10 +246,11 @@ type configuration struct {
 	tokenLifetimeMonths int
 }
 
-// The defaults match plugin.json. The maximums keep the settings in a
-// sensible range.
+// The defaults match plugin.json fresh-install values. Upgrades that never
+// persisted MaxPendingRequestsPerUser keep "5" via preserveLegacySettingDefaults.
+// The maximums keep the settings in a sensible range.
 const (
-	defaultMaxPendingRequests        = 5
+	defaultMaxPendingRequests        = 10
 	defaultRequestExpiryDays         = 30
 	defaultBotTokenLifetime          = 12
 	defaultSecurityApproverGroup     = "security-approvers"
@@ -287,7 +290,8 @@ const (
 )
 
 // AuditChannelLevel returns the configured audit channel detail level.
-// Blank or unknown values get the default, every lifecycle event.
+// Blank or unknown values fall back to lifecycle (upgrade-safe). Fresh
+// installs persist "all" from the schema default.
 func (c *configuration) AuditChannelLevel() int {
 	switch strings.TrimSpace(c.AuditChannelDetail) {
 	case "decisions":
@@ -416,11 +420,12 @@ func (p *Plugin) OnConfigurationChange() error {
 	// and other one-shots can rewrite the map and wipe legacy keys or write
 	// schema defaults that later preserve checks would misread as intentional.
 	storedPluginConfig := p.API.GetPluginConfig()
+	priorInstall := p.looksLikePriorPluginInstall(storedPluginConfig)
 
 	// Fill section-schema defaults in memory before any SavePluginConfig so
 	// legacy/Terms/prefix saves never persist missing Allow* toggles as false
 	// (MM-68276 gap). Persist later if still dirty after those one-shots.
-	sectionDefaultsDirty := applyMissingSectionSchemaDefaults(configuration, storedPluginConfig)
+	sectionDefaultsDirty := applyMissingSectionSchemaDefaultsWithPrior(configuration, storedPluginConfig, priorInstall)
 
 	// Carry a stored legacy BotComplianceStatement through pre-conversion
 	// saves: configurationToMap omits that key, and wiping it before the
@@ -442,9 +447,14 @@ func (p *Plugin) OnConfigurationChange() error {
 	// save fails, the re-pinned values stay on `configuration` and a later
 	// Terms save still writes the legacy values.
 	// Fresh installs keep the new defaults.
-	if migrated, _ := p.API.KVGet(kvNewInstallDefaultsV1); migrated == nil {
-		if preserveLegacySettingDefaults(configuration, storedPluginConfig) {
-			_ = p.API.KVSet(kvNewInstallDefaultsV1, []byte("1"))
+	//
+	// Atomic claim so HA nodes do not all think they own the one-shot; the
+	// loser skips preserve (the winner already re-pinned or marked fresh).
+	if claimed, _ := p.API.KVSetWithOptions(kvNewInstallDefaultsV1, []byte("1"), model.PluginKVSetOptions{
+		Atomic:   true,
+		OldValue: nil,
+	}); claimed {
+		if preserveLegacySettingDefaults(configuration, storedPluginConfig, priorInstall) {
 			if cfgMap, mapErr := configurationToMap(configuration); mapErr != nil {
 				_ = p.API.KVDelete(kvNewInstallDefaultsV1)
 				p.API.LogWarn("channel-requests: failed to serialize config for default preservation",
@@ -460,8 +470,6 @@ func (p *Plugin) OnConfigurationChange() error {
 					p.API.LogInfo("channel-requests: preserved pre-0.8 setting defaults for upgrade that never stored them")
 				}
 			}
-		} else {
-			_ = p.API.KVSet(kvNewInstallDefaultsV1, []byte("1"))
 		}
 	}
 
@@ -471,7 +479,7 @@ func (p *Plugin) OnConfigurationChange() error {
 	// audit defaults on an upgrade that must keep the pre-0.8 values.
 	// Upgrades that never persisted the toggle keep Terms on; fresh installs stay off.
 	if preserved, _ := p.API.KVGet(kvBotComplianceEnabledPreserveV1); preserved == nil {
-		if !hasPersistedBotComplianceEnabled(storedPluginConfig) && looksLikePriorPluginInstall(storedPluginConfig) {
+		if !hasPersistedBotComplianceEnabled(storedPluginConfig) && priorInstall {
 			configuration.BotComplianceEnabled = true
 			_ = p.API.KVSet(kvBotComplianceEnabledPreserveV1, []byte("1"))
 			if cfgMap, mapErr := configurationToMap(configuration); mapErr != nil {
@@ -573,15 +581,30 @@ func (p *Plugin) OnConfigurationChange() error {
 	// predate MM-68276 only apply top-level settings_schema.settings defaults;
 	// with the console redesign every setting lives under sections, so bools
 	// that default true would otherwise load as false (notably 11.3).
+	//
+	// Merge only still-missing keys into a fresh GetPluginConfig snapshot so
+	// an HA peer that already re-pinned legacy defaults is not overwritten by
+	// this node's full local configurationToMap (usergroup/10/all).
 	if sectionDefaultsDirty {
-		if cfgMap, mapErr := configurationToMap(configuration); mapErr != nil {
-			p.API.LogWarn("channel-requests: failed to serialize config for section schema defaults",
-				"error", mapErr.Error())
-		} else if appErr := p.API.SavePluginConfig(cfgMap); appErr != nil {
-			p.API.LogWarn("channel-requests: failed to persist section schema defaults",
-				"error", appErr.Error())
-		} else {
-			p.API.LogInfo("channel-requests: applied settings_schema.sections defaults missing from server config")
+		freshStored := p.API.GetPluginConfig()
+		patch, patchErr := missingSectionDefaultsPatch(configuration, freshStored, priorInstall)
+		switch {
+		case patchErr != nil:
+			p.API.LogWarn("channel-requests: failed to build section schema defaults patch",
+				"error", patchErr.Error())
+		case len(patch) == 0:
+			// Another node already persisted the missing keys.
+		default:
+			merged := clonePluginConfigMap(freshStored)
+			for k, v := range patch {
+				merged[k] = v
+			}
+			if appErr := p.API.SavePluginConfig(merged); appErr != nil {
+				p.API.LogWarn("channel-requests: failed to persist section schema defaults",
+					"error", appErr.Error())
+			} else {
+				p.API.LogInfo("channel-requests: applied settings_schema.sections defaults missing from server config")
+			}
 		}
 	}
 
@@ -825,10 +848,35 @@ func hasPersistedBotComplianceEnabled(cfg map[string]any) bool {
 	return false
 }
 
-// looksLikePriorPluginInstall is true when persisted settings show this is
-// not a blank first enable (so an absent BotComplianceEnabled key means
-// "used the old schema default of on", not "fresh opt-in install").
-func looksLikePriorPluginInstall(cfg map[string]any) bool {
+// priorInstallMigrationKVKeys are one-shot flags older builds set on first
+// activation. Their presence means the plugin already ran on this server, even
+// when plugin settings were never saved (ApprovalTeam blank, etc.).
+var priorInstallMigrationKVKeys = []string{
+	kvPrefixMaxLenV48,
+	kvBotComplianceStatementMigrated,
+	kvBotComplianceEnabledPreserveV1,
+}
+
+// looksLikePriorPluginInstall is true when this server already ran an older
+// Request Hub build (migration KV flags), or still carries a legacy
+// BotComplianceStatement / non-empty BotComplianceSections. ApprovalTeam or
+// Allow* alone are not enough: e2e and first-console setup often seed those
+// before enable on a fresh install, which must keep the new schema defaults.
+// An absent BotComplianceEnabled key then means "used the old schema default
+// of on" only when this returns true.
+func (p *Plugin) looksLikePriorPluginInstall(cfg map[string]any) bool {
+	for _, key := range priorInstallMigrationKVKeys {
+		if v, _ := p.API.KVGet(key); v != nil {
+			return true
+		}
+	}
+	return looksLikePriorPluginInstallConfig(cfg)
+}
+
+// looksLikePriorPluginInstallConfig is the config-only half (no KV). Used by
+// unit tests of content markers and by applyMissingSectionSchemaDefaults when
+// the caller already resolved the KV signal.
+func looksLikePriorPluginInstallConfig(cfg map[string]any) bool {
 	if len(cfg) == 0 {
 		return false
 	}
@@ -836,11 +884,7 @@ func looksLikePriorPluginInstall(cfg map[string]any) bool {
 		return true
 	}
 	for _, key := range []string{
-		"ApprovalTeam", "approvalteam",
-		"ChannelNamePrefixes", "channelnameprefixes",
 		"BotComplianceSections", "botcompliancesections",
-		"AllowChannelRequests", "allowchannelrequests",
-		"AllowBotTokenRequests", "allowbottokenrequests",
 	} {
 		if v, ok := cfg[key]; ok && !isEmptyPluginSetting(v) {
 			return true
@@ -869,12 +913,15 @@ func isEmptyPluginSetting(v any) bool {
 // anything changed. Callers should persist when true so later loads and
 // withPluginConfig snapshots see the values.
 //
-// Request-type Allow* toggles are always filled when missing — even if
-// ApprovalTeam/prefixes make looksLikePriorPluginInstall true (e2e seeds
-// those before enable). Settings that overlap preserveLegacySettingDefaults
-// only get the new schema defaults on blank first enables so upgrades keep
-// pre-0.8 values.
+// Request-type Allow* toggles are always filled when missing — even on prior
+// installs (e2e seeds ApprovalTeam before enable). Settings that overlap
+// preserveLegacySettingDefaults only get the new schema defaults on blank
+// first enables so upgrades keep pre-0.8 values.
 func applyMissingSectionSchemaDefaults(c *configuration, stored map[string]any) bool {
+	return applyMissingSectionSchemaDefaultsWithPrior(c, stored, looksLikePriorPluginInstallConfig(stored))
+}
+
+func applyMissingSectionSchemaDefaultsWithPrior(c *configuration, stored map[string]any, priorInstall bool) bool {
 	changed := false
 	setBool := func(key string, dest *bool, def bool) {
 		if hasPersistedPluginSetting(stored, key) {
@@ -931,7 +978,7 @@ func applyMissingSectionSchemaDefaults(c *configuration, stored map[string]any) 
 	// Fresh installs only: upgrades rely on preserveLegacySettingDefaults for
 	// these four so a missing key keeps the pre-0.8 value instead of the new
 	// schema default.
-	if !looksLikePriorPluginInstall(stored) {
+	if !priorInstall {
 		setBool("AllowCustomApproverGroups", &c.AllowCustomApproverGroups, false)
 		setString("TwoStepApproverMode", &c.TwoStepApproverMode, twoStepModeUserGroup)
 		setString("MaxPendingRequestsPerUser", &c.MaxPendingRequestsPerUser, "10")
@@ -941,13 +988,57 @@ func applyMissingSectionSchemaDefaults(c *configuration, stored map[string]any) 
 	return changed
 }
 
+// missingSectionDefaultsPatch returns only the schema-default keys that are
+// still absent from stored, with values taken from c (already filled in
+// memory). Used for the HA-safe final SavePluginConfig so peers that already
+// wrote legacy pins are not overwritten by a full local snapshot.
+func missingSectionDefaultsPatch(c *configuration, stored map[string]any, priorInstall bool) (map[string]any, error) {
+	full, err := configurationToMap(c)
+	if err != nil {
+		return nil, err
+	}
+	keys := []string{
+		"perteamapprovalchannels",
+		"allowchannelrequests", "allowchanneladminrequests",
+		"allowteamrequests", "allowteamadminrequests", "allowteammemberrequests",
+		"allowbottokenrequests", "allowwebhookrequests", "allowbugreportrequests",
+		"allowbottransferrequests", "allowwebhooktransferrequests",
+		"securityapprovergroup", "securityapproverattribute",
+		"botquestionnairecardfields",
+	}
+	if !priorInstall {
+		keys = append(keys,
+			"allowcustomapprovergroups", "twostepapprovermode",
+			"maxpendingrequestsperuser", "auditchanneldetail",
+		)
+	}
+	patch := make(map[string]any)
+	for _, key := range keys {
+		if hasPersistedPluginSetting(stored, key) {
+			continue
+		}
+		if v, ok := full[key]; ok {
+			patch[key] = v
+		}
+	}
+	return patch, nil
+}
+
+func clonePluginConfigMap(in map[string]any) map[string]any {
+	out := make(map[string]any, len(in))
+	for k, v := range in {
+		out[k] = v
+	}
+	return out
+}
+
 // preserveLegacySettingDefaults re-pins the pre-0.8 defaults on an install
 // that predates the schema-default change and never persisted these keys, so
 // swapping in the new bundle does not silently alter behavior. It mutates c
 // and reports whether anything changed. Fresh installs (no prior-install
 // markers) keep the new defaults the server already applied from the schema.
-func preserveLegacySettingDefaults(c *configuration, stored map[string]any) bool {
-	if !looksLikePriorPluginInstall(stored) {
+func preserveLegacySettingDefaults(c *configuration, stored map[string]any, priorInstall bool) bool {
+	if !priorInstall {
 		return false
 	}
 	changed := false

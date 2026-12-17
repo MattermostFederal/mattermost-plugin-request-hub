@@ -34,7 +34,7 @@ Same **Request a Bot Account** form from every entry point.
 - **Dropdown:** channel More actions → **Request a Bot**
 - **Hub:** right App Bar **plug** → Requests → **Request a Bot**
 - **Slash:** `/mattermost-request-hub bot` (or skip the form with
-  `/mattermost-request-hub bot <username> <Display name> --purpose <text> --backup-owner @user [--owner @user] [--accept-compliance]`,
+  `/mattermost-request-hub bot <username> <Display name> --purpose <text> [--backup-owner @user] [--owner @user] [--accept-compliance]`,
   run in the channel that will be the bot's home; access tokens and webhooks
   for the bot are only in the form)
 - **Agent:** when **Offer tools to Agents** is on, ask an agent from the
@@ -255,7 +255,7 @@ one other System Admin when the approver mode is System Admins only).
 |---------|---------|
 | **Approval team** | Owns `mattermost-bot-requests`. Required. |
 | **Allow bot account requests** | Enables bot entry points. Default **on**. |
-| **Bot/webhook two-step approver mode** | Who does the security step: holders of a User Attribute (default), members of a user group, or System Admins. The system step is always a System Admin. |
+| **Bot/webhook two-step approver mode** | Who does the security step: members of a user group (default on new installs), holders of a User Attribute (what upgrades keep), or System Admins. The system step is always a System Admin. |
 | **Security approver attribute** / **Security approver user group** | The security pool for the chosen mode (defaults `security_approver` and `security-approvers`). System Admins do **not** cover the security step. |
 | **Allow custom approver groups** | Off by default. Lets a custom group be the security approver group. |
 

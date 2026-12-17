@@ -53,6 +53,43 @@ func TestResolveApproverGroup_DisplayNameMatches(t *testing.T) {
 	require.Equal(t, "g-ldap", group.Id)
 }
 
+func TestResolveApproverGroup_CustomMatchesNameOnlyNotDisplayName(t *testing.T) {
+	api := &plugintest.API{}
+	stubLogs(api)
+	p := newTestPlugin(api)
+	p.setConfiguration(&configuration{AllowCustomApproverGroups: true})
+
+	other := "custom-sec"
+	custom := &model.Group{Id: "g-custom", Name: &other, DisplayName: "Security Reviewers", Source: model.GroupSourceCustom}
+	api.On("GetGroupByName", "security reviewers").Return(nil, testAppErr("not found"))
+	api.On("GetGroups", 0, 100, mock.Anything, mock.Anything).Return([]*model.Group{custom}, nil)
+	api.On("GetGroupsBySource", model.GroupSourceLdap).Return([]*model.Group{}, nil)
+
+	_, err := p.resolveApproverGroup("security reviewers")
+
+	require.Error(t, err)
+	require.Contains(t, err.Error(), "not found")
+}
+
+func TestResolveApproverGroup_PrefersLDAPOverCustomDisplayLookalike(t *testing.T) {
+	api := &plugintest.API{}
+	stubLogs(api)
+	p := newTestPlugin(api)
+	p.setConfiguration(&configuration{AllowCustomApproverGroups: true})
+
+	customName := "other-custom"
+	ldapName := "security-approvers"
+	custom := &model.Group{Id: "g-custom", Name: &customName, DisplayName: "security-approvers", Source: model.GroupSourceCustom}
+	ldap := &model.Group{Id: "g-ldap", Name: &ldapName, DisplayName: "Security Approvers", Source: model.GroupSourceLdap}
+	api.On("GetGroupByName", "security-approvers").Return(nil, testAppErr("not found"))
+	api.On("GetGroups", 0, 100, mock.Anything, mock.Anything).Return([]*model.Group{custom, ldap}, nil)
+
+	group, err := p.resolveApproverGroup("security-approvers")
+
+	require.NoError(t, err)
+	require.Equal(t, "g-ldap", group.Id)
+}
+
 func TestResolveApproverGroup_DeletedGroupIsSkipped(t *testing.T) {
 	api := &plugintest.API{}
 	stubLogs(api)
@@ -279,6 +316,31 @@ func TestEnsureApproverSecurityGroup_SkipsOnLookupError(t *testing.T) {
 	p.ensureApproverSecurityGroup()
 
 	api.AssertNotCalled(t, "CreateGroup", mock.Anything)
+}
+
+func TestEnsureApproverSecurityGroup_CreateFailureQuietWhenNowResolvable(t *testing.T) {
+	api := &plugintest.API{}
+	stubLogs(api)
+	p := newTestPlugin(api)
+	p.setConfiguration(&configuration{
+		TwoStepApproverMode:       twoStepModeUserGroup,
+		AllowCustomApproverGroups: true,
+		SecurityApproverGroup:     "security-approvers",
+	})
+	name := "security-approvers"
+	existing := &model.Group{Id: "g-race", Name: &name, Source: model.GroupSourceCustom}
+
+	// First pass: missing. After CreateGroup fails, re-lookup finds the
+	// concurrent create and stays quiet (no LogWarn).
+	api.On("GetGroupByName", "security-approvers").Return(nil, testAppErr("not found")).Once()
+	api.On("GetGroups", 0, 100, mock.Anything, mock.Anything).Return([]*model.Group{}, nil)
+	api.On("GetGroupsBySource", model.GroupSourceLdap).Return([]*model.Group{}, nil)
+	api.On("CreateGroup", mock.Anything).Return(nil, testAppErr("already exists")).Once()
+	api.On("GetGroupByName", "security-approvers").Return(existing, nil).Once()
+
+	p.ensureApproverSecurityGroup()
+
+	api.AssertNotCalled(t, "LogWarn", mock.Anything, mock.Anything, mock.Anything, mock.Anything, mock.Anything)
 }
 
 func TestSlugifyGroupName(t *testing.T) {

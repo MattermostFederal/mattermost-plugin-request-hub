@@ -1,7 +1,8 @@
 import React, {useCallback, useEffect, useMemo, useRef, useState} from 'react';
 
-import {readSiblingBoolOr, readSiblingSetting} from './adminConsoleSiblings';
+import {readSavedSiblingBoolOr, readSiblingBoolOr, readSiblingSetting} from './adminConsoleSiblings';
 import {getCSRFToken} from './client';
+import {siteURL} from './sitePath';
 
 // Mode-gated System Console settings for bot/webhook two-step approval.
 // TwoStepApproverMode is a master "require a separate security approver"
@@ -95,30 +96,53 @@ function normalizeMode(raw: string): Mode {
     }
 }
 
+function mapGroup(g: {id?: string; name?: string; display_name?: string; source?: string}): GroupOption | null {
+    const id = (g.id || '').trim();
+    const name = (g.name || '').trim();
+    if (!id || !name) {
+        return null;
+    }
+    return {
+        id,
+        name,
+        display_name: (g.display_name || g.name || '').trim(),
+        source: (g.source || '').trim() || 'custom',
+    };
+}
+
 async function fetchGroups(): Promise<GroupOption[]> {
+    const perPage = 200;
+    const maxPages = 20;
+    const all: GroupOption[] = [];
     try {
-        const response = await fetch('/api/v4/groups?page=0&per_page=200&include_member_count=false', {
-            credentials: 'same-origin',
-            headers: mmHeaders(),
-        });
-        if (!response.ok) {
-            return [];
+        for (let page = 0; page < maxPages; page++) {
+            const response = await fetch(
+                siteURL(`/api/v4/groups?page=${page}&per_page=${perPage}&include_member_count=false`),
+                {
+                    credentials: 'same-origin',
+                    headers: mmHeaders(),
+                },
+            );
+            if (!response.ok) {
+                break;
+            }
+            const data = await response.json();
+            if (!Array.isArray(data)) {
+                break;
+            }
+            for (const raw of data) {
+                const g = mapGroup(raw);
+                if (g) {
+                    all.push(g);
+                }
+            }
+            if (data.length < perPage) {
+                break;
+            }
         }
-        const data = await response.json();
-        if (!Array.isArray(data)) {
-            return [];
-        }
-        return data.
-            map((g: {id?: string; name?: string; display_name?: string; source?: string}) => ({
-                id: (g.id || '').trim(),
-                name: (g.name || '').trim(),
-                display_name: (g.display_name || g.name || '').trim(),
-                source: (g.source || '').trim() || 'custom',
-            })).
-            filter((g: GroupOption) => g.name !== '' && g.id !== '').
-            sort((a: GroupOption, b: GroupOption) => a.display_name.localeCompare(b.display_name));
+        return all.sort((a, b) => a.display_name.localeCompare(b.display_name));
     } catch {
-        return [];
+        return all;
     }
 }
 
@@ -130,7 +154,7 @@ type GroupMembersResult = {
 async function fetchGroupMembersPage(groupId: string, page: number, perPage: number): Promise<GroupMembersResult> {
     try {
         const response = await fetch(
-            `/api/v4/groups/${encodeURIComponent(groupId)}/members?page=${page}&per_page=${perPage}`,
+            siteURL(`/api/v4/groups/${encodeURIComponent(groupId)}/members?page=${page}&per_page=${perPage}`),
             {
                 credentials: 'same-origin',
                 headers: mmHeaders(),
@@ -187,7 +211,7 @@ async function searchUsers(term: string): Promise<UserHit[]> {
         return [];
     }
     try {
-        const response = await fetch('/api/v4/users/search', {
+        const response = await fetch(siteURL('/api/v4/users/search'), {
             method: 'POST',
             credentials: 'same-origin',
             headers: mmHeaders(true),
@@ -215,7 +239,7 @@ async function searchUsers(term: string): Promise<UserHit[]> {
 
 async function addGroupMembers(groupId: string, userIds: string[]): Promise<string | null> {
     try {
-        const response = await fetch(`/api/v4/groups/${encodeURIComponent(groupId)}/members`, {
+        const response = await fetch(siteURL(`/api/v4/groups/${encodeURIComponent(groupId)}/members`), {
             method: 'POST',
             credentials: 'same-origin',
             headers: mmHeaders(true),
@@ -233,7 +257,7 @@ async function addGroupMembers(groupId: string, userIds: string[]): Promise<stri
 
 async function removeGroupMembers(groupId: string, userIds: string[]): Promise<string | null> {
     try {
-        const response = await fetch(`/api/v4/groups/${encodeURIComponent(groupId)}/members`, {
+        const response = await fetch(siteURL(`/api/v4/groups/${encodeURIComponent(groupId)}/members`), {
             method: 'DELETE',
             credentials: 'same-origin',
             headers: mmHeaders(true),
@@ -251,7 +275,7 @@ async function removeGroupMembers(groupId: string, userIds: string[]): Promise<s
 
 async function fetchAttributeFields(): Promise<AttrOption[]> {
     try {
-        const response = await fetch('/api/v4/custom_profile_attributes/fields', {
+        const response = await fetch(siteURL('/api/v4/custom_profile_attributes/fields'), {
             credentials: 'same-origin',
             headers: {'X-Requested-With': 'XMLHttpRequest'},
         });
@@ -287,6 +311,15 @@ export const TwoStepApproverModeSetting: React.FC<Props> = (props) => {
     const mode = normalizeMode(value);
     const twoStepOn = mode !== 'system_admin';
 
+    // Remember the last attribute/usergroup choice so turning two-step back on
+    // restores it instead of always jumping to usergroup.
+    const lastPoolMode = useRef<Mode>(mode === 'system_admin' ? 'usergroup' : mode);
+    useEffect(() => {
+        if (mode === 'usergroup' || mode === 'attribute') {
+            lastPoolMode.current = mode;
+        }
+    }, [mode]);
+
     const selectMode = (next: Mode) => {
         commit(props, next);
     };
@@ -306,14 +339,14 @@ export const TwoStepApproverModeSetting: React.FC<Props> = (props) => {
                     type='checkbox'
                     checked={twoStepOn}
                     disabled={disabled}
-                    onChange={(e) => selectMode(e.target.checked ? 'usergroup' : 'system_admin')}
+                    onChange={(e) => selectMode(e.target.checked ? lastPoolMode.current : 'system_admin')}
                     style={{marginTop: 3}}
                 />
                 <span>
                     <strong>{'Require a separate security approver (two-step review)'}</strong>
                     <br/>
                     <span style={{opacity: 0.75, fontSize: 13}}>
-                        {'On (recommended): a security approver signs off, then a System Admin. Off: one System Admin completes both steps — a setup backup, not for production.'}
+                        {'On (recommended): a security approver signs off, then a System Admin. Off: one System Admin completes both steps - a setup backup, not for production.'}
                     </span>
                 </span>
             </label>
@@ -370,7 +403,7 @@ export const TwoStepApproverModeSetting: React.FC<Props> = (props) => {
                 className='help-text'
                 style={{marginTop: 10}}
             >
-                {'The second approval is always a System Admin, and must be a different person than the security approver — except in the backup mode, where one admin covers both steps.'}
+                {'The second approval is always a System Admin, and must be a different person than the security approver - except in the backup mode, where one admin covers both steps.'}
             </p>
         </div>
     );
@@ -380,9 +413,11 @@ export const SecurityApproverGroupSetting: React.FC<Props> = (props) => {
     const {value, disabled} = props;
     const mode = normalizeMode(readSiblingSetting(props, 'TwoStepApproverMode'));
 
-    // Schema default is off; treat an unset sibling as off so custom-group
-    // membership stays locked until an admin opts in.
-    const allowCustom = readSiblingBoolOr(props, 'AllowCustomApproverGroups', false);
+    // Live value drives messaging about turning the toggle on; membership
+    // edits require the saved (persisted) value so unsaved flips do not unlock
+    // add/remove before Save.
+    const allowCustomLive = readSiblingBoolOr(props, 'AllowCustomApproverGroups', false);
+    const allowCustomSaved = readSavedSiblingBoolOr(props, 'AllowCustomApproverGroups', false);
     const [groups, setGroups] = useState<GroupOption[]>([]);
     const [loading, setLoading] = useState(true);
     const [draft, setDraft] = useState((value || '').trim() || DEFAULT_SECURITY_GROUP);
@@ -393,9 +428,12 @@ export const SecurityApproverGroupSetting: React.FC<Props> = (props) => {
     const [userHits, setUserHits] = useState<UserHit[]>([]);
     const [userSearching, setUserSearching] = useState(false);
     const [memberBusy, setMemberBusy] = useState(false);
+    const memberBusyRef = useRef(false);
     const searchTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
     const searchSeq = useRef(0);
     const membersSeq = useRef(0);
+    const membersRef = useRef<GroupMember[]>([]);
+    membersRef.current = members;
 
     // Track the selected group id for mutation refresh so a mid-flight
     // selection change does not apply add/remove results to the wrong group.
@@ -405,7 +443,6 @@ export const SecurityApproverGroupSetting: React.FC<Props> = (props) => {
     const reloadGroups = useCallback(async () => {
         const list = await fetchGroups();
         setGroups(list);
-        setLoading(false);
         return list;
     }, []);
 
@@ -421,8 +458,8 @@ export const SecurityApproverGroupSetting: React.FC<Props> = (props) => {
         let cancelled = false;
         setLoading(true);
         reloadGroups().then(() => {
-            if (cancelled) {
-                // Ignore late responses after unmount / mode change.
+            if (!cancelled) {
+                setLoading(false);
             }
         });
         return () => {
@@ -446,7 +483,7 @@ export const SecurityApproverGroupSetting: React.FC<Props> = (props) => {
     selectedGroupIdRef.current = matched?.id;
 
     const isCustom = matched?.source === 'custom';
-    const canEditMembers = Boolean(matched && isCustom && allowCustom && !disabled);
+    const canEditMembers = Boolean(matched && isCustom && allowCustomSaved && !disabled);
 
     const loadMembers = useCallback(async (groupId: string) => {
         const seq = ++membersSeq.current;
@@ -516,54 +553,59 @@ export const SecurityApproverGroupSetting: React.FC<Props> = (props) => {
                 if (seq !== searchSeq.current) {
                     return;
                 }
-                setUserHits(hits.filter((h) => !members.some((m) => m.id === h.id)));
+                setUserHits(hits.filter((h) => !membersRef.current.some((m) => m.id === h.id)));
                 setUserSearching(false);
             });
         }, 250);
     };
 
+    const setBusy = (busy: boolean) => {
+        memberBusyRef.current = busy;
+        setMemberBusy(busy);
+    };
+
     const addUser = async (user: UserHit) => {
         const groupId = matched?.id;
-        if (!groupId || memberBusy) {
+        if (!groupId || memberBusyRef.current) {
             return;
         }
-        setMemberBusy(true);
+        setBusy(true);
         setMembersError('');
         const err = await addGroupMembers(groupId, [user.id]);
         if (err) {
             setMembersError(err);
-            setMemberBusy(false);
+            setBusy(false);
             return;
         }
         setUserQuery('');
         setUserHits([]);
         if (selectedGroupIdRef.current !== groupId) {
-            setMemberBusy(false);
+            setBusy(false);
             return;
         }
         await loadMembers(groupId);
-        setMemberBusy(false);
+        setBusy(false);
     };
 
     const removeUser = async (userId: string) => {
         const groupId = matched?.id;
-        if (!groupId || memberBusy) {
+        if (!groupId || memberBusyRef.current) {
             return;
         }
-        setMemberBusy(true);
+        setBusy(true);
         setMembersError('');
         const err = await removeGroupMembers(groupId, [userId]);
         if (err) {
             setMembersError(err);
-            setMemberBusy(false);
+            setBusy(false);
             return;
         }
         if (selectedGroupIdRef.current !== groupId) {
-            setMemberBusy(false);
+            setBusy(false);
             return;
         }
         await loadMembers(groupId);
-        setMemberBusy(false);
+        setBusy(false);
     };
 
     return (
@@ -645,14 +687,24 @@ export const SecurityApproverGroupSetting: React.FC<Props> = (props) => {
                             {'Membership for LDAP/plugin-synced groups is managed outside this console. Listed below for reference.'}
                         </p>
                     )}
-                    {isCustom && !allowCustom && (
+                    {isCustom && !allowCustomSaved && (
                         <p
                             className='help-text'
                             style={{marginTop: 0}}
                         >
-                            {'Turn on Allow custom approver groups to use this custom group as the security pool and manage its members here.'}
+                            {allowCustomLive ?
+                                'Save plugin settings to apply Allow custom approver groups, then manage members here.' :
+                                'Turn on Allow custom approver groups and save to use this custom group as the security pool and manage its members here.'}
                         </p>
                     )}
+                    {canEditMembers ? (
+                        <p
+                            className='help-text'
+                            style={{marginTop: 0}}
+                        >
+                            {'Member changes apply immediately; they do not wait for Save on this page.'}
+                        </p>
+                    ) : null}
 
                     {(() => {
                         if (membersLoading) {
@@ -763,7 +815,7 @@ export const SecurityApproverGroupSetting: React.FC<Props> = (props) => {
                     className='help-text'
                     style={{marginTop: 10}}
                 >
-                    {allowCustom ?
+                    {allowCustomLive || allowCustomSaved ?
                         'No matching group yet. Save plugin settings to create this custom group, then add members here.' :
                         'No matching group yet. Create an LDAP/plugin-synced group with this name, or turn on Allow custom approver groups.'}
                 </p>

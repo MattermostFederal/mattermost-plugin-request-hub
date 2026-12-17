@@ -296,6 +296,7 @@ func stubLogLevels(api *plugintest.API) {
 	// Pre-0.8 default preservation already applied in most tests.
 	api.On("KVGet", kvNewInstallDefaultsV1).Return([]byte("1"), nil).Maybe()
 	api.On("KVSet", kvNewInstallDefaultsV1, mock.Anything).Return(nil).Maybe()
+	api.On("KVSetWithOptions", kvNewInstallDefaultsV1, mock.Anything, mock.Anything).Return(false, nil).Maybe()
 	// Fresh installs may persist settings_schema.sections defaults when the
 	// server never wrote them (MM-68276 gap on 11.3). Tests that assert a
 	// specific SavePluginConfig must register it before this stub.

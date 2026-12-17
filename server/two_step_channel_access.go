@@ -447,11 +447,14 @@ func normalizeApproverGroupName(groupName string) string {
 	return strings.TrimPrefix(groupName, "@")
 }
 
-// lookupApproverGroup does the quiet name/display-name search for the security
-// approver pool. It returns the matching group, or nil with customBlocked set
-// when the only match is a custom group while AllowCustomApproverGroups is off.
-// It neither warns nor returns a not-found error, so callers decide how to
-// react: resolveApproverGroup reports, ensureApproverSecurityGroup heals.
+// lookupApproverGroup does the quiet search for the security approver pool.
+// LDAP and plugin-synced groups match by name or display name and are
+// preferred. A custom group matches by name only (its display name is chosen
+// by whoever manages it), and only while AllowCustomApproverGroups is on.
+// It returns the match, or nil with customBlocked set when the only match is
+// a custom group while that setting is off. It neither warns nor returns a
+// not-found error, so callers decide how to react: resolveApproverGroup
+// reports, ensureApproverSecurityGroup heals.
 func (p *Plugin) lookupApproverGroup(groupName string) (match *model.Group, customBlocked bool, err error) {
 	groupName = normalizeApproverGroupName(groupName)
 	if groupName == "" {
@@ -459,23 +462,47 @@ func (p *Plugin) lookupApproverGroup(groupName string) (match *model.Group, cust
 	}
 
 	want := strings.ToLower(groupName)
+	// ensureApproverSecurityGroup creates the custom group under this slug.
+	wantCustomName := slugifyGroupName(groupName)
 	allowCustom := p.getConfiguration().AllowCustomApproverGroups
-	matches := func(g *model.Group) bool {
+	var customMatch *model.Group
+
+	// consider returns g when it is a preferred (non-custom) match. A custom
+	// match is only remembered as the fallback.
+	consider := func(g *model.Group) *model.Group {
 		if g == nil || g.DeleteAt != 0 {
-			return false
+			return nil
 		}
-		if (g.Name == nil || strings.ToLower(*g.Name) != want) && strings.ToLower(g.DisplayName) != want {
-			return false
+		name := ""
+		if g.Name != nil {
+			name = strings.ToLower(*g.Name)
 		}
-		if g.Source == model.GroupSourceCustom && !allowCustom {
-			customBlocked = true
-			return false
+		if g.Source == model.GroupSourceCustom {
+			if name == "" || (name != want && name != wantCustomName) {
+				return nil
+			}
+			if !allowCustom {
+				customBlocked = true
+			} else if customMatch == nil {
+				customMatch = g
+			}
+			return nil
 		}
-		return true
+		if name == want || strings.ToLower(g.DisplayName) == want {
+			return g
+		}
+		return nil
 	}
 
-	if group, appErr := p.API.GetGroupByName(groupName); appErr == nil && matches(group) {
-		return group, false, nil
+	// Group names are unique, so an exact-name hit is final even for a custom
+	// group; the LDAP preference only breaks ties among search results.
+	if group, appErr := p.API.GetGroupByName(groupName); appErr == nil {
+		if m := consider(group); m != nil {
+			return m, false, nil
+		}
+		if customMatch != nil {
+			return customMatch, false, nil
+		}
 	}
 
 	groups, searchErr := p.API.GetGroups(0, 100, model.GroupSearchOpts{Q: groupName, FilterAllowReference: true}, nil)
@@ -483,20 +510,27 @@ func (p *Plugin) lookupApproverGroup(groupName string) (match *model.Group, cust
 		p.API.LogDebug("two-step channel access: GetGroups failed", "group", groupName, "error", searchErr.Error())
 	} else {
 		for _, g := range groups {
-			if matches(g) {
-				return g, false, nil
+			if m := consider(g); m != nil {
+				return m, false, nil
 			}
 		}
 	}
 
 	bySource, appErr := p.API.GetGroupsBySource(model.GroupSourceLdap)
 	if appErr != nil {
+		if customMatch != nil {
+			return customMatch, false, nil
+		}
 		return nil, customBlocked, errors.Wrap(appErr, "failed to list LDAP groups")
 	}
 	for _, g := range bySource {
-		if matches(g) {
-			return g, false, nil
+		if m := consider(g); m != nil {
+			return m, false, nil
 		}
+	}
+
+	if customMatch != nil {
+		return customMatch, false, nil
 	}
 
 	// GetGroups failed and LDAP found nothing: treat as lookup failure, not a
@@ -509,8 +543,8 @@ func (p *Plugin) lookupApproverGroup(groupName string) (match *model.Group, cust
 }
 
 // resolveApproverGroup finds the group configured as the security approver
-// pool, by name or display name. LDAP and plugin-synced groups are accepted;
-// a custom group is accepted only when AllowCustomApproverGroups is on,
+// pool. LDAP and plugin-synced groups match by name or display name; a custom
+// group matches by name only and is accepted only when AllowCustomApproverGroups is on,
 // because a custom group's managers choose its members. Returns an error
 // when no usable group can be found; it never returns (nil, nil).
 func (p *Plugin) resolveApproverGroup(groupName string) (*model.Group, error) {
@@ -578,8 +612,11 @@ func (p *Plugin) ensureApproverSecurityGroup() {
 		AllowReference: true,
 	})
 	if appErr != nil {
-		// A concurrent create or a name clash is benign; the pool resolves on
-		// the next pass.
+		// A concurrent create (another node, a racing save) is benign when the
+		// pool now resolves.
+		if again, _, lookupErr := p.lookupApproverGroup(name); lookupErr == nil && again != nil {
+			return
+		}
 		p.API.LogWarn("two-step channel access: failed to auto-create security approver group",
 			"group", name, "error", appErr.Error())
 		return

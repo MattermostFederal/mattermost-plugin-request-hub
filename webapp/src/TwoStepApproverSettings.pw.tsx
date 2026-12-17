@@ -51,6 +51,25 @@ test.describe('TwoStepApproverModeSetting', () => {
         expect(changes.some(([id]) => id === SIBLING)).toBe(false);
     });
 
+    test('re-enabling two-step restores the prior attribute pool', async ({mount, page}) => {
+        const Harness: React.FC = () => {
+            const [value, setValue] = React.useState('attribute');
+            return (
+                <TwoStepApproverModeSetting
+                    id={ID}
+                    value={value}
+                    onChange={(_id, v) => setValue(String(v))}
+                />
+            );
+        };
+        await mount(<Harness/>);
+        await page.getByRole('checkbox').click();
+        await expect(page.getByRole('checkbox')).not.toBeChecked();
+        await page.getByRole('checkbox').click();
+        await expect(page.getByRole('checkbox')).toBeChecked();
+        await expect(page.getByRole('radio', {name: /User Attribute/})).toBeChecked();
+    });
+
     test('turning the toggle off selects the System Admin backup mode', async ({mount, page}) => {
         const changes: Change[] = [];
         await mount(

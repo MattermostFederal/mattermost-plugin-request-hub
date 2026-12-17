@@ -254,7 +254,8 @@ func stubLoadConfiguration(api *plugintest.API, cfg configuration) {
 	api.On("KVGet", kvPrefixMaxLenV48).Return([]byte("1"), nil)
 	api.On("KVGet", kvBotComplianceStatementMigrated).Return([]byte("1"), nil)
 	api.On("KVGet", kvBotComplianceEnabledPreserveV1).Return([]byte("1"), nil)
-	api.On("KVGet", kvNewInstallDefaultsV1).Return([]byte("1"), nil)
+	// Atomic claim (replaces KVGet of kvNewInstallDefaultsV1): already done.
+	api.On("KVSetWithOptions", kvNewInstallDefaultsV1, mock.Anything, mock.Anything).Return(false, nil).Maybe()
 	api.On("GetPluginConfig").Return(stored).Maybe()
 	api.On("SavePluginConfig", mock.Anything).Return(nil).Maybe()
 }

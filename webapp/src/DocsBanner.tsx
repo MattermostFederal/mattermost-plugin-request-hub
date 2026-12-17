@@ -1,21 +1,22 @@
 import manifest from 'manifest';
-import React from 'react';
+import React, {useMemo} from 'react';
 
-const DOCS_BASE = `/plugins/${manifest.id}/public/help`;
-
-const GUIDE_LINKS = [
-    {label: 'Configure', href: `${DOCS_BASE}/admin.html`},
-    {label: 'Overview', href: `${DOCS_BASE}/docs.html`},
-    {label: 'How to open', href: `${DOCS_BASE}/open.html`},
-    {label: 'Approving', href: `${DOCS_BASE}/approving.html`},
-    {label: 'Slash commands', href: `${DOCS_BASE}/slash.html`},
-    {label: 'Troubleshooting', href: `${DOCS_BASE}/troubleshooting.html`},
-];
+import {siteURL} from './sitePath';
 
 // DocsBanner sits at the top of the System Console plugin page. The redesigned
 // console hides settings_schema.header, so this custom setting is the link
 // admins see to the bundled public/help guides.
 export const DocsBanner: React.FC = () => {
+    const docsBase = useMemo(() => siteURL(`/plugins/${manifest.id}/public/help`), []);
+    const guideLinks = useMemo(() => [
+        {label: 'Configure', href: `${docsBase}/admin.html`},
+        {label: 'Overview', href: `${docsBase}/docs.html`},
+        {label: 'How to open', href: `${docsBase}/open.html`},
+        {label: 'Approving', href: `${docsBase}/approving.html`},
+        {label: 'Slash commands', href: `${docsBase}/slash.html`},
+        {label: 'Troubleshooting', href: `${docsBase}/troubleshooting.html`},
+    ], [docsBase]);
+
     return (
         <div
             style={{
@@ -62,7 +63,7 @@ export const DocsBanner: React.FC = () => {
                     </div>
                 </div>
                 <a
-                    href={`${DOCS_BASE}/docs.html`}
+                    href={`${docsBase}/docs.html`}
                     target='_blank'
                     rel='noopener noreferrer'
                     style={{
@@ -90,7 +91,7 @@ export const DocsBanner: React.FC = () => {
                     borderTop: '1px solid rgba(148, 163, 184, 0.25)',
                 }}
             >
-                {GUIDE_LINKS.map((link) => (
+                {guideLinks.map((link) => (
                     <a
                         key={link.href}
                         href={link.href}

@@ -944,7 +944,8 @@ func (p *Plugin) botRequestDialog(homeRef string) model.Dialog {
 				Name:        fieldBotBackupOwner,
 				Type:        "select",
 				DataSource:  "users",
-				HelpText:    "Someone other than the owner who can look after the bot when the owner can't.",
+				Optional:    true,
+				HelpText:    "Optional. Someone other than the owner who can look after the bot when the owner can't.",
 			},
 		},
 	}

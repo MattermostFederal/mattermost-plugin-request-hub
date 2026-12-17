@@ -387,10 +387,15 @@ func TestOnConfigurationChange_FreshInstallKeepsBotComplianceDisabled(t *testing
 	api.On("LoadPluginConfiguration", mock.Anything).Run(func(args mock.Arguments) {
 		args.Get(0).(*configuration).BotComplianceEnabled = false
 	}).Return(nil)
-	api.On("KVGet", kvPrefixMaxLenV48).Return([]byte("1"), nil)
-	api.On("KVGet", kvBotComplianceStatementMigrated).Return([]byte("1"), nil)
-	api.On("KVGet", kvBotComplianceEnabledPreserveV1).Return(nil, nil).Once()
+	// No prior-install migration KV: fresh install must not force Terms on.
+	// These are also re-read later in the one-shot blocks, so use Maybe.
+	api.On("KVGet", kvPrefixMaxLenV48).Return(nil, nil).Maybe()
+	api.On("KVGet", kvBotComplianceStatementMigrated).Return(nil, nil).Maybe()
+	api.On("KVGet", kvBotComplianceEnabledPreserveV1).Return(nil, nil).Maybe()
 	api.On("GetPluginConfig").Return(map[string]any{}).Maybe()
+	api.On("KVSetWithOptions", kvNewInstallDefaultsV1, []byte("1"), mock.Anything).Return(true, nil).Once()
+	api.On("KVSet", kvPrefixMaxLenV48, []byte("1")).Return(nil).Maybe()
+	api.On("KVSet", kvBotComplianceStatementMigrated, []byte("1")).Return(nil).Maybe()
 	api.On("KVSet", kvBotComplianceEnabledPreserveV1, []byte("1")).Return(nil).Once()
 	stubLogLevels(api)
 
@@ -405,10 +410,34 @@ func TestHasPersistedBotComplianceEnabled(t *testing.T) {
 	require.True(t, hasPersistedBotComplianceEnabled(map[string]any{"botcomplianceenabled": true}))
 }
 
-func TestLooksLikePriorPluginInstall(t *testing.T) {
-	require.False(t, looksLikePriorPluginInstall(nil))
-	require.False(t, looksLikePriorPluginInstall(map[string]any{}))
-	require.True(t, looksLikePriorPluginInstall(map[string]any{"ApprovalTeam": "appteam"}))
-	require.True(t, looksLikePriorPluginInstall(map[string]any{"allowchannelrequests": true}))
-	require.False(t, looksLikePriorPluginInstall(map[string]any{"ApprovalTeam": ""}))
+func TestLooksLikePriorPluginInstallConfig(t *testing.T) {
+	// ApprovalTeam / Allow* alone are not prior: e2e and first-console setup
+	// seed those before enable on a fresh install.
+	require.False(t, looksLikePriorPluginInstallConfig(nil))
+	require.False(t, looksLikePriorPluginInstallConfig(map[string]any{}))
+	require.False(t, looksLikePriorPluginInstallConfig(map[string]any{"ApprovalTeam": "appteam"}))
+	require.False(t, looksLikePriorPluginInstallConfig(map[string]any{"allowchannelrequests": true}))
+	require.True(t, looksLikePriorPluginInstallConfig(map[string]any{
+		"botcompliancesections": `[{"id":"statement","title":"T","text":"x","required":true}]`,
+	}))
+	require.True(t, looksLikePriorPluginInstallConfig(map[string]any{
+		"botcompliancestatement": "legacy terms",
+	}))
+}
+
+func TestLooksLikePriorPluginInstall_MigrationKV(t *testing.T) {
+	api := &plugintest.API{}
+	p := &Plugin{}
+	p.SetAPI(api)
+	defer api.AssertExpectations(t)
+
+	// Blank config + a migration flag from an earlier build → prior.
+	api.On("KVGet", kvPrefixMaxLenV48).Return([]byte("1"), nil).Once()
+	require.True(t, p.looksLikePriorPluginInstall(map[string]any{}))
+
+	// No migration KV and no content markers → fresh, even with ApprovalTeam.
+	api.On("KVGet", kvPrefixMaxLenV48).Return(nil, nil).Once()
+	api.On("KVGet", kvBotComplianceStatementMigrated).Return(nil, nil).Once()
+	api.On("KVGet", kvBotComplianceEnabledPreserveV1).Return(nil, nil).Once()
+	require.False(t, p.looksLikePriorPluginInstall(map[string]any{"approvalteam": "seeded"}))
 }

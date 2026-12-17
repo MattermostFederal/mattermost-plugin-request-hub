@@ -110,7 +110,8 @@ func TestMessageHasBeenPosted_DirectMessages(t *testing.T) {
 			return post.ChannelId == "appch" && post.RootId == "ap" &&
 				post.Message == "**Reply from @req:**\n> more detail"
 		})).Return(&model.Post{Id: "mirror-ap"}, nil)
-		api.On("KVSet", kvRelayMirrorPrefix+"src-dm", []byte("mirror-ap")).Return(nil)
+		api.On("KVSetWithOptions", kvRelayMirrorPrefix+"src-dm", []byte("mirror-ap"),
+			model.PluginKVSetOptions{ExpireInSeconds: relayMirrorTTLSeconds}).Return(true, nil)
 
 		p.MessageHasBeenPosted(&plugin.Context{}, &model.Post{
 			Id: "src-dm", UserId: "u1", ChannelId: "dm", RootId: "dmroot", Message: "more detail",
@@ -212,7 +213,8 @@ func TestMessageHasBeenPosted_ChannelPosts(t *testing.T) {
 			return post.ChannelId == "dm" && post.RootId == "dmroot" && post.UserId == "bot-user-id" &&
 				post.Message == "**Message from @admin:** which team?"
 		})).Return(&model.Post{Id: "mirror-dm"}, nil)
-		api.On("KVSet", kvRelayMirrorPrefix+"src-ap", []byte("mirror-dm")).Return(nil)
+		api.On("KVSetWithOptions", kvRelayMirrorPrefix+"src-ap", []byte("mirror-dm"),
+			model.PluginKVSetOptions{ExpireInSeconds: relayMirrorTTLSeconds}).Return(true, nil)
 
 		post := reply()
 		post.Id = "src-ap"

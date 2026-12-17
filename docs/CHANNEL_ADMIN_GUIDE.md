@@ -180,7 +180,7 @@ requests, in **System Console → Plugins → Mattermost Request Hub**:
 | **Allow channel admin requests** | Enables Channel Admin entry points. |
 | **Team Admins can approve requests** | Applies to channel-creation requests only. Channel Admin requests are always reviewed by System Admins and the Team Admins of the *requested channel's* team, whatever this is set to. |
 | **Per-team approval channels** | Default on. Same per-team routing as channel creation: requests go to that team's `mattermost-channel-requests` when it has a Team Admin or System Admin. |
-| **Pending requests per user** | How many Channel Admin requests one user can have waiting for review (each request type is counted separately), up to `1000`. Default `5`; `0` means no limit. |
+| **Pending requests per user** | How many Channel Admin requests one user can have waiting for review (each request type is counted separately), up to `1000`. Default `10` on new installs (upgrades keep `5`); `0` means no limit. |
 | **Request expiry (days)** | Pending requests older than this can no longer be approved. At most `3650`. Default `30`; `0` means requests never expire. |
 
 See the [channel-creation guide](CHANNEL_CREATION_GUIDE.md#admin-setup) for the full settings

@@ -316,8 +316,8 @@
             <code>approve</code> and <code>deny</code>, and approving does the real thing: it creates the channel,
             team, bot or webhook, changes the persona's team membership, or sends the guest invite. A bot's token
             and an incoming webhook's URL go to the requesting persona's request thread, which nobody can sign in
-            to read. Bot and webhook requests still need both approval steps, so in the default user attribute
-            mode they can only be approved once the attribute is set up. Seeded requests don't count toward any
+            to read. Bot and webhook requests still need both approval steps, so in the default user group
+            mode they can only be approved once the security group exists and has members. Seeded requests don't count toward any
             real user's pending limit. Channel names use the first configured prefix and must pass its suffix
             rule.
         </p>
@@ -445,11 +445,11 @@
         <p>Asks for a guest invite to those channels of the current team. See <a href="team-guest.html" data-nav="team_guest">Guest invites</a>.</p>
 
         <h3 id="bot"><code>/mattermost-request-hub bot</code></h3>
-<pre><code>/mattermost-request-hub bot &lt;username&gt; &lt;Display name&gt; --purpose &lt;text&gt; --backup-owner @user [--owner @user] [--accept-compliance]</code></pre>
+<pre><code>/mattermost-request-hub bot &lt;username&gt; &lt;Display name&gt; --purpose &lt;text&gt; [--backup-owner @user] [--owner @user] [--accept-compliance]</code></pre>
         <p>
             The username is one word; the display name can be several. <code>--purpose</code> (which becomes the
-            bot's profile description) and <code>--backup-owner</code> (someone other than the bot's owner who can
-            look after it, not a bot) are required. The channel you run
+            bot's profile description) is required. <code>--backup-owner</code> (someone other than the bot's owner who can
+            look after it, not a bot) is optional. The channel you run
             the command in is the bot's home, so run it in a public or private channel of a team. Access tokens and
             webhooks for the bot are only in the form. While bot requesters must accept the compliance statement, the command without
             <code>--accept-compliance</code> replies with the statement and submits nothing; run it again with the

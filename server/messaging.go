@@ -22,8 +22,14 @@ const (
 	// post created on the other side. Stored as relay_mirror_{sourcePostID} →
 	// mirrorPostID. Used by MessageHasBeenUpdated so edits (typo fixes, etc.)
 	// update the already-relayed copy. Posts relayed before this key existed
-	// have no mapping and cannot sync edits.
+	// have no mapping and cannot sync edits. Keys expire after
+	// relayMirrorTTLSeconds so abandoned mirrors do not grow KV forever.
 	kvRelayMirrorPrefix = "relay_mirror_"
+
+	// relayMirrorTTLSeconds is how long a source→mirror mapping is kept.
+	// Longer than the default request expiry so follow-up edits still sync
+	// after approval; 90 days balances that against unbounded KV growth.
+	relayMirrorTTLSeconds = 90 * 24 * 60 * 60
 
 	// colorPending is the sidebar color for the initial "ticket submitted" DM card.
 	// colorApproved and colorDenied are used when the root DM card is updated on outcome.
@@ -307,7 +313,8 @@ func (p *Plugin) storeRelayMirror(sourcePostID, mirrorPostID string) {
 	if sourcePostID == "" || mirrorPostID == "" {
 		return
 	}
-	if appErr := p.API.KVSet(kvRelayMirrorPrefix+sourcePostID, []byte(mirrorPostID)); appErr != nil {
+	opts := model.PluginKVSetOptions{ExpireInSeconds: relayMirrorTTLSeconds}
+	if _, appErr := p.API.KVSetWithOptions(kvRelayMirrorPrefix+sourcePostID, []byte(mirrorPostID), opts); appErr != nil {
 		p.API.LogWarn("failed to store relay mirror lookup", "post_id", sourcePostID, "mirror_post_id", mirrorPostID, "error", appErr.Error())
 	}
 }

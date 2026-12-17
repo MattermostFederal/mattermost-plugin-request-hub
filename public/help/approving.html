@@ -181,7 +181,7 @@
         </p>
 
         <h3>Mode: User Attributes (ABAC / CPA)</h3>
-        <p>Default. Uses Mattermost User Attributes (custom profile attributes).</p>
+        <p>Uses Mattermost User Attributes (custom profile attributes). Upgrades from before 0.8 that never stored the mode keep this one.</p>
         <ol>
             <li>System Console &rarr; User Management &rarr; Attributes: create an attribute (admin-managed or LDAP/SAML-synced).</li>
             <li>Set <strong>Security approver attribute</strong> to its name (default <code>security_approver</code>; blank uses the default).</li>
@@ -189,12 +189,12 @@
         </ol>
 
         <h3>Mode: User Groups</h3>
-        <p>Use when ABAC is not available. LDAP and plugin-synced groups always work. A custom group works only when <em>Allow custom approver groups</em> is on; anyone who can manage a custom group's members can make themselves a security approver, so restrict who manages custom groups before you turn it on.</p>
+        <p>Default on new installs. LDAP and plugin-synced groups always work. A custom group works only when <em>Allow custom approver groups</em> is on; anyone who can manage a custom group's members can make themselves a security approver, so restrict who manages custom groups before you turn it on.</p>
         <ol>
             <li>Create the group (System Console &rarr; User Management &rarr; Groups). The default name is
                 <code>security-approvers</code>. Create it, or set the plugin field to yours.</li>
             <li>Set mode to <strong>User Groups</strong>.</li>
-            <li>Confirm <strong>Security approver user group</strong> matches the group <em>name/handle</em> or its display name.</li>
+            <li>Confirm <strong>Security approver user group</strong> matches the group <em>name/handle</em>. LDAP and synced groups also match by display name; custom groups match by name only.</li>
         </ol>
 
         <h3>Mode: System Admins only (no ABAC)</h3>

@@ -30,10 +30,7 @@ export function readSiblingBool(props: SiblingProps, key: string): boolean {
     return readSiblingBoolOr(props, key, false);
 }
 
-// readSiblingBoolOr is readSiblingBool with an explicit fallback when the
-// sibling was never written (neither live state nor saved config).
-export function readSiblingBoolOr(props: SiblingProps, key: string, whenUnset: boolean): boolean {
-    const v = readRaw(props, key);
+function asBool(v: unknown, whenUnset: boolean): boolean {
     if (typeof v === 'boolean') {
         return v;
     }
@@ -44,6 +41,19 @@ export function readSiblingBoolOr(props: SiblingProps, key: string, whenUnset: b
         return whenUnset;
     }
     return Boolean(v);
+}
+
+// readSiblingBoolOr is readSiblingBool with an explicit fallback when the
+// sibling was never written (neither live state nor saved config).
+export function readSiblingBoolOr(props: SiblingProps, key: string, whenUnset: boolean): boolean {
+    return asBool(readRaw(props, key), whenUnset);
+}
+
+// readSavedSiblingBoolOr reads only the persisted config (ignores unsaved
+// currentState). Use when a UI action must not unlock until Save.
+export function readSavedSiblingBoolOr(props: SiblingProps, key: string, whenUnset: boolean): boolean {
+    const pick = (cfg?: Record<string, unknown>) => (cfg ? cfg[key] ?? cfg[key.toLowerCase()] : undefined);
+    return asBool(pick(pluginConfig(props.config)), whenUnset);
 }
 
 // siblingSettingId rewrites the trailing key of a
