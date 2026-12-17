@@ -45,8 +45,10 @@ test.describe('webhook transfer / retire', () => {
     });
 
     test('owner retires and recreates an incoming webhook under a new owner', async ({hub}) => {
-        const {requester, displayName, transferHandle} = await createApprovedIncomingWebhook(hub);
+        const {requester, channelId, displayName, transferHandle} = await createApprovedIncomingWebhook(hub);
         const newOwner = await hub.createUser();
+        // recreate requires the new owner to already be in the webhook's channel
+        await (await hub.client(ADMIN)).addToChannel(newOwner.id, channelId);
 
         await hub.withPluginConfig(SYSTEM_ADMIN_MODE, async () => {
             const res = await submitWebhookTransfer(hub, requester.username, {
@@ -71,8 +73,9 @@ test.describe('webhook transfer / retire', () => {
     });
 
     test('owner retires and recreates an outgoing webhook under a new owner', async ({hub}) => {
-        const {requester, displayName, transferHandle, callbackURL} = await createApprovedOutgoingWebhook(hub);
+        const {requester, channelId, displayName, transferHandle, callbackURL} = await createApprovedOutgoingWebhook(hub);
         const newOwner = await hub.createUser();
+        await (await hub.client(ADMIN)).addToChannel(newOwner.id, channelId);
 
         await hub.withPluginConfig(SYSTEM_ADMIN_MODE, async () => {
             const res = await submitWebhookTransfer(hub, requester.username, {

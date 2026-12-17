@@ -86,6 +86,9 @@ test.describe('bot transfer / retire', () => {
     test('a deactivated owner marks the bot orphaned and SysAdmin can transfer it', async ({hub}) => {
         const {requester, username, botId} = await createApprovedBot(hub);
         const newOwner = await hub.createUser();
+        // Orphaned transfer must be submitted by a SysAdmin; a second SysAdmin
+        // approves because the submitter cannot approve their own ticket.
+        const approver = await hub.createUser({systemAdmin: true});
         await (await hub.client(ADMIN)).updateUserActive(requester.id, false);
 
         await hub.withPluginConfig(SYSTEM_ADMIN_MODE, async () => {
@@ -104,7 +107,7 @@ test.describe('bot transfer / retire', () => {
             expect(res.error, JSON.stringify(res)).toBeUndefined();
             const card = await hub.findCardIn(REQUEST_CHANNELS.bot, `@${username}`);
             const requestId = cardRequestId(card);
-            expect(await hub.slash(ADMIN, `approve ${requestId}`)).toContain('Fully approved');
+            expect(await hub.slash(approver.username, `approve ${requestId}`)).toContain('Fully approved');
             await expect.poll(async () => (await (await hub.client(ADMIN)).getBot(botId)).owner_id).toBe(newOwner.id);
         });
     });
