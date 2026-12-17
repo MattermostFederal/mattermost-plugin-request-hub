@@ -7,6 +7,13 @@ import {createChannel, submitIncoming, submitOutgoing} from './webhooks';
 
 export type SubmitReply = {message?: string; error?: string};
 
+export type RequestHistory = {kind: string; status: string; events: Array<{event: string}>};
+
+export const requestHistory = (hub: RequestHub, requestId: string) => hub.kv<RequestHistory>(`history_${requestId}`);
+
+export const historyEvents = async (hub: RequestHub, requestId: string) =>
+    ((await requestHistory(hub, requestId))?.events ?? []).map((e) => e.event);
+
 export type TransferableAsset = {
     asset_type: 'bot' | 'webhook';
     asset_id: string;
@@ -84,18 +91,6 @@ export async function pendingBotTransferIds(hub: RequestHub, userId: string): Pr
 
 export async function pendingWebhookTransferIds(hub: RequestHub, userId: string): Promise<string[]> {
     return ((await hub.kv<Array<{id: string}>>(`pending_webhook_transfer_${userId}`)) ?? []).map((e) => e.id);
-}
-
-export async function joinWebhookChannel(hub: RequestHub, ...users: TestUser[]) {
-    const admin = await hub.client(ADMIN);
-    const channelId = await hub.channelId(REQUEST_CHANNELS.webhook);
-    for (const u of users) {
-        await admin.addToChannel(u.id, channelId).catch(async (error) => {
-            await admin.getChannelMember(channelId, u.id).catch(() => {
-                throw error;
-            });
-        });
-    }
 }
 
 export type ApprovedBot = {

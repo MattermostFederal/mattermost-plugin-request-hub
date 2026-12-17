@@ -752,7 +752,7 @@ func (p *Plugin) fulfillBotTransferRequest(req *botTransferRequest, actingUser, 
 			outcome = fmt.Sprintf("⚠️ Fully approved with issues. Bot **@%s** retired.", req.BotUsername)
 			cardText = fmt.Sprintf("Fully approved with issues. Bot **@%s** was disabled, but: %s.", req.BotUsername, escapeMarkdown(strings.Join(partialErrors, "; "))) + followUp
 		}
-		p.auditTransferApproved(cards, req, actingUser, requester, revoked, 0, false, partialErrors)
+		p.auditTransferApproved(cards, req, actingUser, requester, revoked, 0, false, partialErrors, false)
 		return p.finish(cards, "", outcome, ticketClose{
 			RequesterID: req.RequesterID, DMRootPostID: req.DMRootPostID, DMChannelID: req.DMChannelID,
 			Approved: true, ApproverUsername: actingUser.Username,
@@ -893,7 +893,7 @@ func (p *Plugin) fulfillBotTransferRequest(req *botTransferRequest, actingUser, 
 		cardText = fmt.Sprintf("Fully approved with issues. Bot **@%s** transferred to %s, but: %s.",
 			req.BotUsername, p.mentionList([]string{req.NewOwnerUserID}), escapeMarkdown(strings.Join(partialErrors, "; ")))
 	}
-	p.auditTransferApproved(cards, req, actingUser, requester, revoked, tokenExpiresAt, rotated, partialErrors)
+	p.auditTransferApproved(cards, req, actingUser, requester, revoked, tokenExpiresAt, rotated, partialErrors, reenabled)
 	return p.finish(cards, "", outcome, ticketClose{
 		RequesterID: req.RequesterID, DMRootPostID: req.DMRootPostID, DMChannelID: req.DMChannelID,
 		Approved: true, ApproverUsername: actingUser.Username,
@@ -1079,7 +1079,7 @@ func (p *Plugin) botTransferReconcileAdvice(req *botTransferRequest) string {
 	return "Nothing on the bot was changed — ask the requester to submit it again."
 }
 
-func (p *Plugin) auditTransferApproved(cards decisionCards, req *botTransferRequest, actingUser, requester *model.User, tokensRevoked int, tokenExpiresAt int64, rotated bool, partialErrors []string) {
+func (p *Plugin) auditTransferApproved(cards decisionCards, req *botTransferRequest, actingUser, requester *model.User, tokensRevoked int, tokenExpiresAt int64, rotated bool, partialErrors []string, reenabled bool) {
 	verb := strings.ToLower(transferActionLabel(req.Action))
 	event, problems := eventApproved, ""
 	if len(partialErrors) > 0 {
@@ -1087,13 +1087,17 @@ func (p *Plugin) auditTransferApproved(cards decisionCards, req *botTransferRequ
 	}
 	detail := map[string]any{
 		"bot_user_id": req.BotUserID, "action": req.Action, "tokens_revoked": tokensRevoked,
-		"rotated": rotated, "token_expires_at": tokenExpiresAt,
+		"rotated": rotated, "token_expires_at": tokenExpiresAt, "bot_reenabled": reenabled,
 	}
 	if req.Action == transferActionTransfer {
 		detail["new_owner_id"] = req.NewOwnerUserID
 	}
-	p.decisionEvent(cards, event, fmt.Sprintf("@%s gave final approval; bot @%s %sd for %s%s",
-		actingUser.Username, req.BotUsername, verb, requesterUsername(requester, req.RequesterID), problems), detail)
+	note := ""
+	if reenabled {
+		note = "; bot re-enabled after previous-owner deactivation"
+	}
+	p.decisionEvent(cards, event, fmt.Sprintf("@%s gave final approval; bot @%s %sd for %s%s%s",
+		actingUser.Username, req.BotUsername, verb, requesterUsername(requester, req.RequesterID), problems, note), detail)
 }
 
 func requesterOrPlaceholder(requester *model.User, requesterID string) *model.User {

@@ -5,17 +5,14 @@ import {
     SYSTEM_ADMIN_MODE,
     createApprovedIncomingWebhook,
     createApprovedOutgoingWebhook,
+    historyEvents,
     pendingWebhookTransferIds,
+    requestHistory,
     storedWebhookTransfer,
     submitWebhookTransfer,
     transferableAssets,
 } from '../helpers/transfer';
 import {hooksNamed} from '../helpers/webhooks';
-
-type History = {kind: string; status: string; events: Array<{event: string}>};
-
-const history = (hub: RequestHub, requestId: string) => hub.kv<History>(`history_${requestId}`);
-const eventsOf = async (hub: RequestHub, requestId: string) => ((await history(hub, requestId))?.events ?? []).map((e) => e.event);
 
 const REASSIGN_UNSUPPORTED = "This Mattermost version keeps the original creator on a webhook, so Reassign can't move ownership — use Retire & recreate instead.";
 
@@ -39,8 +36,8 @@ test.describe('webhook transfer / retire', () => {
             expect(await hub.slash(ADMIN, `approve ${requestId}`)).toContain('Fully approved');
             await expect.poll(async () => (await hooksNamed(hub, displayName)).incoming).toEqual([]);
             expect((await transferableAssets(hub, requester.username)).webhooks.find((w) => w.display_name === displayName)).toBeUndefined();
-            expect((await history(hub, requestId))?.kind).toBe('webhook_transfer');
-            expect((await history(hub, requestId))?.status).toBe('approved');
+            expect((await requestHistory(hub, requestId))?.kind).toBe('webhook_transfer');
+            expect((await requestHistory(hub, requestId))?.status).toBe('approved');
         });
     });
 
@@ -82,7 +79,7 @@ test.describe('webhook transfer / retire', () => {
             expect((await transferableAssets(hub, newOwner.username)).webhooks.some(
                 (w) => w.display_name === displayName && w.owner_id === newOwner.id,
             )).toBe(true);
-            expect((await history(hub, requestId))?.kind).toBe('webhook_transfer');
+            expect((await requestHistory(hub, requestId))?.kind).toBe('webhook_transfer');
         });
     });
 
@@ -121,7 +118,7 @@ test.describe('webhook transfer / retire', () => {
                 }
                 return hook;
             }).toBeTruthy();
-            expect((await history(hub, requestId))?.status).toBe('approved');
+            expect((await requestHistory(hub, requestId))?.status).toBe('approved');
         });
     });
 
@@ -161,7 +158,7 @@ test.describe('webhook transfer / retire', () => {
 
                 expect(await storedWebhookTransfer(hub, requestId)).toBeUndefined();
                 expect(await pendingWebhookTransferIds(hub, requester.id)).not.toContain(requestId);
-                expect(await eventsOf(hub, requestId)).toEqual(expect.arrayContaining(['submitted', 'step_approved', 'withdrawn']));
+                expect(await historyEvents(hub, requestId)).toEqual(expect.arrayContaining(['submitted', 'step_approved', 'withdrawn']));
             });
         } finally {
             await admin.deleteCustomProfileAttributeField(securityField);

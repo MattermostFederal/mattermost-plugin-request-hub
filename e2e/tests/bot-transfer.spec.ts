@@ -4,16 +4,13 @@ import {ADMIN, REQUEST_CHANNELS, cardRequestId, uid, type RequestHub} from '../h
 import {
     SYSTEM_ADMIN_MODE,
     createApprovedBot,
+    historyEvents,
     pendingBotTransferIds,
+    requestHistory,
     storedBotTransfer,
     submitBotTransfer,
     transferableAssets,
 } from '../helpers/transfer';
-
-type History = {kind: string; status: string; events: Array<{event: string}>};
-
-const history = (hub: RequestHub, requestId: string) => hub.kv<History>(`history_${requestId}`);
-const eventsOf = async (hub: RequestHub, requestId: string) => ((await history(hub, requestId))?.events ?? []).map((e) => e.event);
 
 const getPost = async (hub: RequestHub, postId: string) => (await hub.client(ADMIN)).getPost(postId);
 
@@ -58,10 +55,10 @@ test.describe('bot transfer / retire', () => {
             expect(tokensAfter.map((t) => t.id).sort()).toEqual(tokenIdsBefore);
             expect(tokensAfter.every((t) => t.is_active !== false)).toBe(true);
 
-            const h = (await history(hub, requestId))!;
+            const h = (await requestHistory(hub, requestId))!;
             expect(h.kind).toBe('bot_transfer');
             expect(h.status).toBe('approved');
-            expect(await eventsOf(hub, requestId)).toEqual(expect.arrayContaining(['submitted', 'approved']));
+            expect(await historyEvents(hub, requestId)).toEqual(expect.arrayContaining(['submitted', 'approved']));
             await hub.findAudit(requestId);
         });
     });
@@ -99,8 +96,8 @@ test.describe('bot transfer / retire', () => {
 
             const assets = await transferableAssets(hub, requester.username);
             expect(assets.bots.find((b) => b.asset_id === botId)).toBeUndefined();
-            expect((await history(hub, requestId))?.kind).toBe('bot_transfer');
-            expect((await history(hub, requestId))?.status).toBe('approved');
+            expect((await requestHistory(hub, requestId))?.kind).toBe('bot_transfer');
+            expect((await requestHistory(hub, requestId))?.status).toBe('approved');
         });
     });
 
@@ -158,8 +155,8 @@ test.describe('bot transfer / retire', () => {
 
                 expect(await storedBotTransfer(hub, requestId)).toBeUndefined();
                 expect(await pendingBotTransferIds(hub, requester.id)).not.toContain(requestId);
-                expect((await history(hub, requestId))?.status).toBe('withdrawn');
-                expect(await eventsOf(hub, requestId)).toEqual(expect.arrayContaining(['submitted', 'step_approved', 'withdrawn']));
+                expect((await requestHistory(hub, requestId))?.status).toBe('withdrawn');
+                expect(await historyEvents(hub, requestId)).toEqual(expect.arrayContaining(['submitted', 'step_approved', 'withdrawn']));
                 expect((await admin.getBot(botId)).owner_id).toBe(requester.id);
             });
         } finally {
