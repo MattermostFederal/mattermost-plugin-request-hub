@@ -91,13 +91,13 @@ test('each request type has its own limit', async ({hub}) => {
 test('a limit of 0 means no limit', async ({hub}) => {
     const user = await hub.createUser();
     await hub.withPluginConfig({maxpendingrequestsperuser: '0'}, async () => {
-        // One more than the default limit of 5.
-        for (let i = 0; i < 6; i++) {
+        // Well above the schema default of 10; a limit of 0 must not refuse.
+        for (let i = 0; i < 11; i++) {
             expect(await submitChannel(hub, user.username, reqName())).toEqual({message: SUBMITTED});
         }
     });
-    expect(await pendingIds(hub, 'channel', user.id)).toHaveLength(6);
-    expect(await storedRequests(hub, 'channel', user.id)).toHaveLength(6);
+    expect(await pendingIds(hub, 'channel', user.id)).toHaveLength(11);
+    expect(await storedRequests(hub, 'channel', user.id)).toHaveLength(11);
 });
 
 test('a duplicate request is refused; another user may request the same channel', async ({hub}) => {
@@ -283,21 +283,21 @@ test('invalid limit and expiry settings fall back with a warning', async ({hub})
     const logStart = hub.logLineCount();
     await hub.withPluginConfig({maxpendingrequestsperuser: 'lots', requestexpirydays: '-3'}, async () => {
         const warnings = pluginLogs(hub, logStart, 'channel-requests: setting must be a whole number 0 or greater; using the default');
-        expect(warnings).toContainEqual(expect.objectContaining({level: 'warn', setting: 'MaxPendingRequestsPerUser', value: 'lots', default: '5'}));
+        expect(warnings).toContainEqual(expect.objectContaining({level: 'warn', setting: 'MaxPendingRequestsPerUser', value: 'lots', default: '10'}));
         expect(warnings).toContainEqual(expect.objectContaining({level: 'warn', setting: 'RequestExpiryDays', value: '-3', default: '30'}));
 
-        // The default limit of 5 applies.
+        // The schema default of 10 applies.
         const ids: string[] = [];
-        for (let i = 0; i < 5; i++) {
+        for (let i = 0; i < 10; i++) {
             ids.push(await submitOk(hub, user, reqName()));
         }
         const refused = reqName();
-        expect(await submitChannel(hub, user.username, refused)).toEqual({error: limitText(5)});
+        expect(await submitChannel(hub, user.username, refused)).toEqual({error: limitText(10)});
         await expectNothingFor(hub, user, refused, ids);
 
         // The default expiry of 30 days applies.
         await hub.rewindRequest('channel', user.id, ids[0], 29);
-        expect(await submitChannel(hub, user.username, reqName())).toEqual({error: limitText(5)});
+        expect(await submitChannel(hub, user.username, reqName())).toEqual({error: limitText(10)});
         await hub.rewindRequest('channel', user.id, ids[0], 2);
         await submitOk(hub, user, reqName());
     });

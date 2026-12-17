@@ -2,6 +2,7 @@ import manifest from 'manifest';
 import React from 'react';
 
 import ExerciseScenarioSetting from './ExerciseScenarioSetting';
+import {ExerciseScenarioSettingHarness} from './ExerciseScenarioSettingHarness';
 
 import {expect, test} from '../playwright/ct-coverage';
 
@@ -56,9 +57,8 @@ test.describe('ExerciseScenarioSetting', () => {
     test('typing in the editor emits the raw value', async ({mount, page}) => {
         const changes: string[] = [];
         await mount(
-            <ExerciseScenarioSetting
+            <ExerciseScenarioSettingHarness
                 id={ID}
-                value=''
                 config={config(true)}
                 onChange={(_id, v) => changes.push(v)}
             />,

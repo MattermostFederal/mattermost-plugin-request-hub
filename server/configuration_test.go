@@ -592,13 +592,13 @@ func TestMissingSectionDefaultsPatch_SkipsAlreadyPersistedLegacyPins(t *testing.
 	// the new schema defaults and sectionDefaultsDirty is true — the patch
 	// must not include the preserve keys (or any already-present Allow*).
 	c := &configuration{
-		AllowChannelRequests:      true,
-		PerTeamApprovalChannels:   true,
-		TwoStepApproverMode:       twoStepModeUserGroup,
-		MaxPendingRequestsPerUser: "10",
-		AuditChannelDetail:        "all",
-		SecurityApproverGroup:     defaultSecurityApproverGroup,
-		SecurityApproverAttribute: defaultSecurityApproverAttribute,
+		AllowChannelRequests:       true,
+		PerTeamApprovalChannels:    true,
+		TwoStepApproverMode:        twoStepModeUserGroup,
+		MaxPendingRequestsPerUser:  "10",
+		AuditChannelDetail:         "all",
+		SecurityApproverGroup:      defaultSecurityApproverGroup,
+		SecurityApproverAttribute:  defaultSecurityApproverAttribute,
 		BotQuestionnaireCardFields: "data",
 	}
 	stored := map[string]any{

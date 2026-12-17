@@ -3,6 +3,7 @@ package main
 import (
 	"encoding/json"
 	"fmt"
+	"maps"
 	"reflect"
 	"regexp"
 	"sort"
@@ -1045,9 +1046,7 @@ func (p *Plugin) persistMissingSectionDefaults(c *configuration, priorInstall bo
 	}
 
 	merged := clonePluginConfigMap(freshStored)
-	for k, v := range patch {
-		merged[k] = v
-	}
+	maps.Copy(merged, patch)
 	if appErr := p.API.SavePluginConfig(merged); appErr != nil {
 		p.API.LogWarn("channel-requests: failed to persist section schema defaults",
 			"error", appErr.Error())
@@ -1094,9 +1093,7 @@ func missingSectionDefaultsPatch(c *configuration, stored map[string]any, priorI
 
 func clonePluginConfigMap(in map[string]any) map[string]any {
 	out := make(map[string]any, len(in))
-	for k, v := range in {
-		out[k] = v
-	}
+	maps.Copy(out, in)
 	return out
 }
 

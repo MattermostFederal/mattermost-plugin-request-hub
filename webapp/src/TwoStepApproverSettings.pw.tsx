@@ -2,6 +2,7 @@ import React from 'react';
 
 import manifest from './manifest';
 import {SecurityApproverGroupSetting, TwoStepApproverModeSetting} from './TwoStepApproverSettings';
+import {TwoStepApproverModeHarness} from './TwoStepApproverModeHarness';
 
 import {expect, test} from '../playwright/ct-coverage';
 
@@ -52,17 +53,12 @@ test.describe('TwoStepApproverModeSetting', () => {
     });
 
     test('re-enabling two-step restores the prior attribute pool', async ({mount, page}) => {
-        const Harness: React.FC = () => {
-            const [value, setValue] = React.useState('attribute');
-            return (
-                <TwoStepApproverModeSetting
-                    id={ID}
-                    value={value}
-                    onChange={(_id, v) => setValue(String(v))}
-                />
-            );
-        };
-        await mount(<Harness/>);
+        await mount(
+            <TwoStepApproverModeHarness
+                id={ID}
+                initialValue='attribute'
+            />,
+        );
         await page.getByRole('checkbox').click();
         await expect(page.getByRole('checkbox')).not.toBeChecked();
         await page.getByRole('checkbox').click();
