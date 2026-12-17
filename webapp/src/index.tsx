@@ -9,6 +9,7 @@ import {AuditHistoryModal} from './AuditHistoryModal';
 import BotQuestionnaireTemplateSetting from './BotQuestionnaireTemplateSetting';
 import {installChannelCreationOverride} from './channelCreationOverride';
 import {fetchEnabledRequestTypes} from './client';
+import {ComplianceSectionsEditor} from './ComplianceSectionsEditor';
 import {HeaderIcon} from './HeaderIcon';
 import {installIntegrationsPageOverride} from './integrationsPageOverride';
 import {installMembersPanelButton} from './membersPanelButton';
@@ -20,17 +21,19 @@ import {RequestBugReportModal} from './RequestBugReportModal';
 import {RequestChannelAdminModal} from './RequestChannelAdminModal';
 import {RequestChannelModal} from './RequestChannelModal';
 import {RequestHubModal} from './RequestHubModal';
-import {RequestIncomingWebhookModal} from './RequestIncomingWebhookModal';
-import {RequestOutgoingWebhookModal} from './RequestOutgoingWebhookModal';
 import {RequestTeamAdminModal} from './RequestTeamAdminModal';
 import {RequestTeamGuestModal} from './RequestTeamGuestModal';
 import {RequestTeamMemberModal} from './RequestTeamMemberModal';
 import {RequestTeamModal} from './RequestTeamModal';
-import {BotTransferModal, WebhookTransferModal} from './RequestTransferModal';
+import {TransferModal} from './RequestTransferModal';
+import {RequestWebhookModal} from './RequestWebhookModal';
 import reducer, {
     getCurrentTeamId,
     getChannelType,
     getCurrentChannelId,
+    currentUserCanCreateAllChannelTypesInTeam,
+    isCurrentUserChannelAdmin,
+    isCurrentUserSystemAdmin,
     isCurrentUserTeamAdmin,
     openAdminRequestModal,
     openBotRequestModal,
@@ -65,13 +68,11 @@ export default class Plugin {
         registry.registerRootComponent(RequestTeamMemberModal);
         registry.registerRootComponent(RequestTeamGuestModal);
         registry.registerRootComponent(RequestBotModal);
-        registry.registerRootComponent(RequestIncomingWebhookModal);
-        registry.registerRootComponent(RequestOutgoingWebhookModal);
+        registry.registerRootComponent(RequestWebhookModal);
         registry.registerRootComponent(AuditHistoryModal);
         registry.registerRootComponent(RequestAuditExportModal);
         registry.registerRootComponent(RequestBugReportModal);
-        registry.registerRootComponent(BotTransferModal);
-        registry.registerRootComponent(WebhookTransferModal);
+        registry.registerRootComponent(TransferModal);
 
         // Each feature is installed independently and defensively: a throw in
         // one (e.g. a DOM hack that trips over unexpected markup) must not abort
@@ -99,9 +100,10 @@ export default class Plugin {
         // fallback.
         safe('members-panel button', () => installMembersPanelButton(store));
 
-        // For non-admins, reroute the native sidebar "Create new channel" action to the request
-        // workflow and rename it to "Request new channel". Also injects a "Request new channel"
-        // item when the native one has been stripped by permissions.
+        // For users without create-channel scheme permissions, reroute the sidebar
+        // "Create new channel" action to Request Hub (or inject "Request new channel"
+        // when Mattermost stripped the native item). Users who can create on the
+        // current team keep the native flow.
         safe('channel-creation override', () => installChannelCreationOverride(store));
 
         // Team sidebar dropdown overrides:
@@ -131,6 +133,9 @@ export default class Plugin {
 
         // "Request a Channel" sits with the other request items under More actions.
         // (Sidebar "+" and the Requests hub button are the other entry points.)
+        // Hidden only when the scheme already lets the user create BOTH public
+        // and private channels on this team (System Admin, or granted both); a
+        // user who can make just one type keeps the tile for the other.
         safe('channel-header menu: request channel', () => registry.registerChannelHeaderMenuAction(
             'Request a Channel',
             async () => {
@@ -142,24 +147,31 @@ export default class Plugin {
                 }
                 store.dispatch(openRequestModal());
             },
+            (state: GlobalState) => !currentUserCanCreateAllChannelTypesInTeam(state, getCurrentTeamId(state)),
         ));
 
         // Channel name dropdown menu item. Members who can't manage the channel
         // themselves can request that someone be made a Channel Admin; the
         // request goes to an admin for approval. Shown only in public/private
         // channels — DMs and group messages have no Channel Admin role, so the
-        // item is hidden there via shouldRender.
+        // item is hidden there via shouldRender. Hidden for existing Channel
+        // Admins and System Admins — they can manage members themselves.
         safe('channel-header menu: request channel admin', () => registry.registerChannelHeaderMenuAction(
             'Request Channel Admin',
             (channelId: string) => {
                 store.dispatch(openAdminRequestModal(channelId));
             },
             (state: GlobalState) => {
-                const type = getChannelType(state, getCurrentChannelId(state));
+                const channelId = getCurrentChannelId(state);
+                if (isCurrentUserChannelAdmin(state, channelId)) {
+                    return false;
+                }
+                const type = getChannelType(state, channelId);
                 return type === 'O' || type === 'P';
             },
         ));
 
+        // Hidden for System Admins — they create teams directly.
         safe('channel-header menu: request team', () => registry.registerChannelHeaderMenuAction(
             'Request a Team',
             async () => {
@@ -171,6 +183,7 @@ export default class Plugin {
                 }
                 store.dispatch(openTeamCreationModal());
             },
+            (state: GlobalState) => !isCurrentUserSystemAdmin(state),
         ));
 
         // Hidden for existing Team Admins — they don't need to request a role they already hold.
@@ -191,6 +204,8 @@ export default class Plugin {
             },
         ));
 
+        // Hidden for Team Admins on the current team (and System Admins) —
+        // they can add members without filing a request.
         safe('channel-header menu: request team members', () => registry.registerChannelHeaderMenuAction(
             'Request Team Members',
             async () => {
@@ -201,6 +216,10 @@ export default class Plugin {
                     return;
                 }
                 store.dispatch(openTeamMemberRequestModal());
+            },
+            (state: GlobalState) => {
+                const teamId = getCurrentTeamId(state);
+                return !isCurrentUserTeamAdmin(state, teamId);
             },
         ));
 
@@ -257,7 +276,7 @@ export default class Plugin {
         ));
 
         safe('channel-header menu: request bot', () => registry.registerChannelHeaderMenuAction(
-            'Request a Bot',
+            'Bot requests',
             async () => {
                 const enabled = await fetchEnabledRequestTypes();
                 if (!enabled.bot) {
@@ -291,6 +310,11 @@ export default class Plugin {
             registry.registerAdminConsoleCustomSetting(
                 'ApprovalTeam',
                 TeamPicker,
+                {showTitle: true},
+            );
+            registry.registerAdminConsoleCustomSetting(
+                'BotComplianceSections',
+                ComplianceSectionsEditor,
                 {showTitle: true},
             );
             registry.registerAdminConsoleCustomSetting(

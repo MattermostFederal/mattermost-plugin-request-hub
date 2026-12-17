@@ -23,6 +23,7 @@ export type BotRequestBody = {
     outgoing_webhook_callback_url?: string;
     compliance_accepted?: boolean;
     compliance_text_hash?: string;
+    compliance_section_hashes?: Record<string, string>;
     purpose?: string;
     backup_owner?: string;
     home_team_id?: string;
@@ -68,25 +69,45 @@ export const DECLARED = {
 
 export const BOT_FORM_ROUTE = '/api/v1/bot_form';
 
+type BotFormCompliance = {
+    enabled?: boolean;
+    sha256?: string;
+    sections?: Array<{id: string; sha256: string}>;
+};
+
+const botFormCompliance = async (hub: RequestHub, username: string) =>
+    (await hub.pluginFetch<{compliance: BotFormCompliance}>(username, BOT_FORM_ROUTE)).compliance;
+
 // complianceHash is the SHA-256 of the compliance statement username is
 // shown now, which a REST submission must send while the statement is
 // required (undefined while it isn't).
 export const complianceHash = async (hub: RequestHub, username: string) =>
-    (await hub.pluginFetch<{compliance: {sha256?: string}}>(username, BOT_FORM_ROUTE)).compliance.sha256;
+    (await botFormCompliance(hub, username)).sha256;
 
-// submitBot accepts the compliance statement, which is required by default,
-// with the hash of the statement shown now, and declares DECLARED with a
-// home of town-square, unless body says otherwise.
-export const submitBot = async (hub: RequestHub, username: string, body: BotRequestBody) =>
-    hub.pluginFetch<SubmitReply>(username, SUBMIT_BOT_ROUTE, {
+const complianceSectionHashes = (compliance: BotFormCompliance) => {
+    const out: Record<string, string> = {};
+    for (const s of compliance.sections ?? []) {
+        out[s.id] = s.sha256;
+    }
+    return out;
+};
+
+// submitBot accepts the compliance statement when enabled, with the pack
+// hash and per-section hashes shown now, and declares DECLARED with a home
+// of town-square, unless body says otherwise.
+export const submitBot = async (hub: RequestHub, username: string, body: BotRequestBody) => {
+    const compliance = await botFormCompliance(hub, username);
+    return hub.pluginFetch<SubmitReply>(username, SUBMIT_BOT_ROUTE, {
         display_name: 'E2E Bot',
         compliance_accepted: true,
-        compliance_text_hash: await complianceHash(hub, username),
+        compliance_text_hash: compliance.sha256,
+        compliance_section_hashes: complianceSectionHashes(compliance),
         ...DECLARED,
         home_team_id: hub.teamId,
         home_channel_id: await hub.channelId('town-square'),
         ...body,
     });
+};
 
 // The slash flag that accepts the compliance statement.
 export const ACCEPT = '--accept-compliance';

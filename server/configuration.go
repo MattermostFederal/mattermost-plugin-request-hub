@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"reflect"
 	"regexp"
+	"sort"
 	"strconv"
 	"strings"
 
@@ -15,6 +16,14 @@ import (
 // the 24→48 default-suffix-max migration. Prevents SavePluginConfig from
 // re-entering OnConfigurationChange in a loop.
 const kvPrefixMaxLenV48 = "migration_prefix_maxlen_v48"
+
+// kvBotComplianceStatementMigrated marks that a legacy BotComplianceStatement
+// string was considered for one-shot conversion into BotComplianceSections.
+const kvBotComplianceStatementMigrated = "migration_bot_compliance_statement_v1"
+
+// kvBotComplianceEnabledPreserveV1 marks that upgrades which never persisted
+// BotComplianceEnabled were considered for keeping the old default-on value.
+const kvBotComplianceEnabledPreserveV1 = "migration_bot_compliance_enabled_preserve_v1"
 
 // Previous / current shipped defaults for the numeric third field in
 // ChannelNamePrefixes. Uploading a new bundle does not rewrite persisted
@@ -35,12 +44,15 @@ const (
 	requestTypeTeamGuest    = "team_guest"
 	requestTypeWebhook      = "webhook"
 	requestTypeBot          = "bot"
+	// requestTypeBotManage is an owner update to an RH-indexed bot (token,
+	// webhooks, membership, home, disable). Uses the same AllowBotTokenRequests toggle.
+	requestTypeBotManage = "bot_manage"
 	// requestTypeAuditExport is a security approver's request for a copy
 	// of the audit history. It has no toggle: who may ask is set by the
 	// security approver pool.
 	requestTypeAuditExport = "audit_export"
 	// requestTypeBugReport is a user report about Request Hub (bug or
-	// feedback) posted to the audit channel for System Admin acknowledge.
+	// feedback) posted to Mattermost: Bug Reports for System Admin acknowledge.
 	requestTypeBugReport = "bug_report"
 	// requestTypeBotTransfer transfers or retires an RH-managed bot. It
 	// needs the same two-step (security + system) approval as a bot request.
@@ -129,11 +141,11 @@ type configuration struct {
 	AllowTeamMemberRequests   bool
 	AllowTeamGuestRequests    bool
 	AllowBotTokenRequests     bool // covers full bot-account requests
-	// BotComplianceEnabled makes bot requesters accept a compliance
-	// statement; BotComplianceStatement replaces the built-in one when set
-	// (see BotComplianceText).
-	BotComplianceEnabled   bool
-	BotComplianceStatement string
+	// BotComplianceEnabled opts in to requiring bot requesters accept Terms.
+	// BotComplianceSections is JSON [{id,title,text,required},...]. When blank,
+	// the built-in multi-section pack is used (see defaultBotComplianceSections).
+	BotComplianceEnabled  bool
+	BotComplianceSections string
 	// BotQuestionnaireRequired makes bot requests carry a completed bot
 	// questionnaire (see bot_questionnaire.go). BotQuestionnaireCardFields
 	// names the answers shown on the approval card. The template itself is
@@ -327,7 +339,7 @@ func (c *configuration) RequestEnabled(requestType string) bool {
 		return c.AllowTeamGuestRequests
 	case requestTypeWebhook:
 		return c.AllowWebhookRequests
-	case requestTypeBot:
+	case requestTypeBot, requestTypeBotManage:
 		return c.AllowBotTokenRequests
 	case requestTypeBugReport:
 		return c.AllowBugReportRequests
@@ -369,10 +381,49 @@ func (p *Plugin) setConfiguration(configuration *configuration) {
 }
 
 func (p *Plugin) OnConfigurationChange() error {
+	// System Console always reads/writes plugin setting keys in lowercase
+	// (custom_plugin_settings lowercases schema keys). Plugin-side
+	// SavePluginConfig historically wrote PascalCase from json.Marshal, so
+	// both casings can coexist. Go's JSON unmarshal is case-insensitive, so
+	// the pair makes RequestEnabled (hub tiles, docs, slash) flip on each
+	// load; keeping only PascalCase also breaks the admin UI (it can't see
+	// the value and falls back to schema defaults). Normalize to lowercase.
+	p.normalizePluginSettingKeyCase()
+
 	configuration := new(configuration)
 
 	if err := p.API.LoadPluginConfiguration(configuration); err != nil {
 		return errors.Wrap(err, "failed to load plugin configuration")
+	}
+
+	// Snapshot stored settings before any SavePluginConfig migration. Prefix
+	// and other one-shots can rewrite the map and wipe legacy keys or write
+	// schema defaults that later preserve checks would misread as intentional.
+	storedPluginConfig := p.API.GetPluginConfig()
+
+	// One-shot: older builds defaulted Require bot Terms to on. Schema default
+	// is now off (opt-in). Run BEFORE other SavePluginConfig migrations so a
+	// prefix / statement rewrite cannot persist BotComplianceEnabled=false and
+	// make a later preserve pass see the key as intentionally saved.
+	// Upgrades that never persisted the toggle keep Terms on; fresh installs stay off.
+	if preserved, _ := p.API.KVGet(kvBotComplianceEnabledPreserveV1); preserved == nil {
+		if !hasPersistedBotComplianceEnabled(storedPluginConfig) && looksLikePriorPluginInstall(storedPluginConfig) {
+			configuration.BotComplianceEnabled = true
+			_ = p.API.KVSet(kvBotComplianceEnabledPreserveV1, []byte("1"))
+			if cfgMap, mapErr := configurationToMap(configuration); mapErr != nil {
+				_ = p.API.KVDelete(kvBotComplianceEnabledPreserveV1)
+				p.API.LogWarn("channel-requests: failed to serialize config for BotComplianceEnabled preserve",
+					"error", mapErr.Error())
+			} else if appErr := p.API.SavePluginConfig(cfgMap); appErr != nil {
+				_ = p.API.KVDelete(kvBotComplianceEnabledPreserveV1)
+				p.API.LogWarn("channel-requests: failed to persist BotComplianceEnabled preserve",
+					"error", appErr.Error())
+			} else {
+				p.API.LogInfo("channel-requests: preserved Require bot Terms acceptance=true for upgrade that never stored the setting")
+			}
+		} else {
+			_ = p.API.KVSet(kvBotComplianceEnabledPreserveV1, []byte("1"))
+		}
 	}
 
 	// One-shot: persisted ChannelNamePrefixes keep their old |24 default
@@ -397,6 +448,54 @@ func (p *Plugin) OnConfigurationChange() error {
 			}
 		} else {
 			_ = p.API.KVSet(kvPrefixMaxLenV48, []byte("1"))
+		}
+	}
+
+	// One-shot: pre-sections installs stored a single BotComplianceStatement
+	// string. Convert it into a one-section BotComplianceSections pack and
+	// clear the legacy key so requesters keep the same accepted wording.
+	if migrated, _ := p.API.KVGet(kvBotComplianceStatementMigrated); migrated == nil {
+		statement := legacyBotComplianceStatement(storedPluginConfig)
+		sectionsEmpty := strings.TrimSpace(configuration.BotComplianceSections) == ""
+		if sectionsEmpty && statement != "" {
+			migratedSections := []botComplianceSection{{
+				ID:       "statement",
+				Title:    "Terms and Conditions",
+				Text:     statement,
+				Required: true,
+			}}
+			if packed, err := json.Marshal(migratedSections); err != nil {
+				p.API.LogWarn("channel-requests: failed to serialize BotComplianceStatement migration",
+					"error", err.Error())
+				_ = p.API.KVSet(kvBotComplianceStatementMigrated, []byte("1"))
+			} else {
+				configuration.BotComplianceSections = string(packed)
+				_ = p.API.KVSet(kvBotComplianceStatementMigrated, []byte("1"))
+				if cfgMap, mapErr := configurationToMap(configuration); mapErr != nil {
+					_ = p.API.KVDelete(kvBotComplianceStatementMigrated)
+					p.API.LogWarn("channel-requests: failed to serialize config for BotComplianceStatement migration",
+						"error", mapErr.Error())
+				} else {
+					delete(cfgMap, "BotComplianceStatement")
+					cfgMap["BotComplianceStatement"] = ""
+					if appErr := p.API.SavePluginConfig(cfgMap); appErr != nil {
+						_ = p.API.KVDelete(kvBotComplianceStatementMigrated)
+						p.API.LogWarn("channel-requests: failed to persist BotComplianceStatement migration",
+							"error", appErr.Error())
+					} else {
+						p.API.LogInfo("channel-requests: migrated BotComplianceStatement into BotComplianceSections")
+					}
+				}
+			}
+		} else {
+			_ = p.API.KVSet(kvBotComplianceStatementMigrated, []byte("1"))
+		}
+	}
+
+	if raw := strings.TrimSpace(configuration.BotComplianceSections); raw != "" {
+		if _, ok := parseBotComplianceSections(raw); !ok {
+			p.API.LogError("channel-requests: BotComplianceSections is invalid; bot submissions that require Terms are blocked until an admin fixes Custom Terms",
+				"length", len(raw))
 		}
 	}
 
@@ -459,7 +558,7 @@ func (p *Plugin) OnConfigurationChange() error {
 			}
 			if newTeam != "" && p.botUserID != "" {
 				// Set the new Approval team up now rather than on the first
-				// request or the next restart: all five shared channels,
+				// request or the next restart: all shared ticket channels,
 				// System Admins in each, and the security pool in bot and
 				// webhook channels, whatever the Team Admin toggles say.
 				for _, ch := range p.primaryTicketChannels() {
@@ -601,8 +700,78 @@ func bumpLegacyDefaultSuffixMax(raw string) (string, bool) {
 	return strings.Join(lines, "\n"), true
 }
 
+// legacyBotComplianceStatement reads the pre-sections BotComplianceStatement
+// key from the persisted plugin config map (removed from the settings schema).
+func legacyBotComplianceStatement(cfg map[string]any) string {
+	if cfg == nil {
+		return ""
+	}
+	for _, key := range []string{"BotComplianceStatement", "botcompliancestatement"} {
+		if v, ok := cfg[key].(string); ok {
+			if s := strings.TrimSpace(v); s != "" {
+				return s
+			}
+		}
+	}
+	return ""
+}
+
+// hasPersistedBotComplianceEnabled reports whether the admin (or a prior
+// save) wrote BotComplianceEnabled explicitly. Mattermost map keys may be
+// either schema casing.
+func hasPersistedBotComplianceEnabled(cfg map[string]any) bool {
+	if cfg == nil {
+		return false
+	}
+	for _, key := range []string{"BotComplianceEnabled", "botcomplianceenabled"} {
+		if _, ok := cfg[key]; ok {
+			return true
+		}
+	}
+	return false
+}
+
+// looksLikePriorPluginInstall is true when persisted settings show this is
+// not a blank first enable (so an absent BotComplianceEnabled key means
+// "used the old schema default of on", not "fresh opt-in install").
+func looksLikePriorPluginInstall(cfg map[string]any) bool {
+	if len(cfg) == 0 {
+		return false
+	}
+	if legacyBotComplianceStatement(cfg) != "" {
+		return true
+	}
+	for _, key := range []string{
+		"ApprovalTeam", "approvalteam",
+		"ChannelNamePrefixes", "channelnameprefixes",
+		"BotComplianceSections", "botcompliancesections",
+		"AllowChannelRequests", "allowchannelrequests",
+		"AllowBotTokenRequests", "allowbottokenrequests",
+	} {
+		if v, ok := cfg[key]; ok && !isEmptyPluginSetting(v) {
+			return true
+		}
+	}
+	return false
+}
+
+func isEmptyPluginSetting(v any) bool {
+	switch t := v.(type) {
+	case nil:
+		return true
+	case string:
+		return strings.TrimSpace(t) == ""
+	case bool:
+		return false
+	default:
+		return false
+	}
+}
+
 // configurationToMap JSON-round-trips exported settings into the map shape
-// SavePluginConfig expects. Unexported computed fields are omitted.
+// SavePluginConfig expects. Keys are lowercased to match System Console
+// (Mattermost lowercases plugin schema keys on read/write). Unexported
+// computed fields are omitted.
 func configurationToMap(c *configuration) (map[string]any, error) {
 	b, err := json.Marshal(c)
 	if err != nil {
@@ -612,7 +781,103 @@ func configurationToMap(c *configuration) (map[string]any, error) {
 	if err := json.Unmarshal(b, &m); err != nil {
 		return nil, err
 	}
-	return m, nil
+	out := make(map[string]any, len(m))
+	for k, v := range m {
+		out[strings.ToLower(k)] = v
+	}
+	return out, nil
+}
+
+// normalizePluginSettingsMap rewrites setting keys to lowercase. When both
+// "AllowX" and "allowx" exist, the lowercase value wins (System Console's
+// last write). Non-setting keys are kept as-is.
+func normalizePluginSettingsMap(raw, canonicalLower map[string]any) (cleaned map[string]any, changed bool) {
+	if len(raw) == 0 || len(canonicalLower) == 0 {
+		return raw, false
+	}
+	cleaned = make(map[string]any, len(raw))
+	seenLower := make(map[string]struct{}, len(canonicalLower))
+
+	// Prefer exact lowercase keys first so admin saves win over PascalCase.
+	for k, v := range raw {
+		lk := strings.ToLower(k)
+		if _, isSetting := canonicalLower[lk]; !isSetting {
+			continue
+		}
+		if k == lk {
+			cleaned[lk] = v
+			seenLower[lk] = struct{}{}
+		}
+	}
+	for k, v := range raw {
+		lk := strings.ToLower(k)
+		if _, isSetting := canonicalLower[lk]; !isSetting {
+			cleaned[k] = v
+			continue
+		}
+		if _, have := seenLower[lk]; have {
+			continue
+		}
+		cleaned[lk] = v
+		seenLower[lk] = struct{}{}
+	}
+	if len(cleaned) != len(raw) {
+		return cleaned, true
+	}
+	for k := range raw {
+		if ck, ok := cleaned[k]; !ok || ck != raw[k] {
+			return cleaned, true
+		}
+		lk := strings.ToLower(k)
+		if _, isSetting := canonicalLower[lk]; isSetting && k != lk {
+			return cleaned, true
+		}
+	}
+	return cleaned, false
+}
+
+// misCasedPluginSettingKeys lists persisted keys that match a setting under
+// case-insensitive compare but are not already lowercase.
+func misCasedPluginSettingKeys(raw, canonicalLower map[string]any) []string {
+	if len(raw) == 0 || len(canonicalLower) == 0 {
+		return nil
+	}
+	var out []string
+	for k := range raw {
+		lk := strings.ToLower(k)
+		if _, ok := canonicalLower[lk]; ok && k != lk {
+			out = append(out, k)
+		}
+	}
+	sort.Strings(out)
+	return out
+}
+
+// normalizePluginSettingKeyCase rewrites persisted plugin settings to
+// lowercase keys. SavePluginConfig re-enters OnConfigurationChange; the
+// second pass finds nothing to change and returns immediately.
+func (p *Plugin) normalizePluginSettingKeyCase() {
+	raw := p.API.GetPluginConfig()
+	if len(raw) == 0 {
+		return
+	}
+	canonical, err := configurationToMap(&configuration{})
+	if err != nil {
+		p.API.LogWarn("channel-requests: could not build canonical settings map", "error", err.Error())
+		return
+	}
+	cleaned, changed := normalizePluginSettingsMap(raw, canonical)
+	if !changed {
+		return
+	}
+	moved := misCasedPluginSettingKeys(raw, canonical)
+	if appErr := p.API.SavePluginConfig(cleaned); appErr != nil {
+		p.API.LogWarn("channel-requests: failed to normalize plugin setting key case",
+			"keys", strings.Join(moved, ","), "error", appErr.Error())
+		return
+	}
+	p.API.LogInfo("channel-requests: normalized plugin setting keys to lowercase",
+		"keys", strings.Join(moved, ","))
 }
 
 // parsePrefixList parses the admin's multi-line prefix-list setting.

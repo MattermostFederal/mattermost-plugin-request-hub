@@ -3,6 +3,7 @@ package main
 import (
 	"fmt"
 	"net/http"
+	"strings"
 
 	"github.com/mattermost/mattermost/server/public/model"
 )
@@ -299,17 +300,8 @@ func (p *Plugin) botApprovalBlocker(req *botRequest, requester *model.User, requ
 			return "The bot owner is no longer an active user. Deny this request instead."
 		}
 	}
-	for _, hook := range []struct{ channelID, webhookType string }{
-		{req.IncomingWebhookChannelID, webhookTypeIncoming},
-		{req.OutgoingWebhookChannelID, webhookTypeOutgoing},
-	} {
-		if hook.channelID == "" {
-			continue
-		}
-		channel, appErr := p.API.GetChannel(hook.channelID)
-		if msg := p.webhookChannelBlocker(hook.channelID, hook.webhookType, channel, appErr, requester); msg != "" {
-			return msg
-		}
+	if msg := p.webhookSpecsChannelBlocker(effectiveBotWebhooks(req), requester); msg != "" {
+		return msg
 	}
 	return p.botHomeBlocker(req, requester)
 }
@@ -330,21 +322,145 @@ func (p *Plugin) webhookCreatorBlocker(actingUserID, teamID, webhookType string)
 	return fmt.Sprintf("You can't give the final approval: it creates an %s webhook, which needs permission to manage other people's %s webhooks in that team (Team Admins and System Admins have it). Ask someone who has it to approve.", webhookType, webhookType)
 }
 
-// botWebhookCreatorBlocker applies webhookCreatorBlocker to each webhook a
-// bot request asks for.
-func (p *Plugin) botWebhookCreatorBlocker(req *botRequest, actingUserID string) string {
-	for _, hook := range []struct{ channelID, webhookType string }{
-		{req.IncomingWebhookChannelID, webhookTypeIncoming},
-		{req.OutgoingWebhookChannelID, webhookTypeOutgoing},
-	} {
-		if hook.channelID == "" {
-			continue
+// webhookSpecsChannelBlocker applies webhookChannelBlocker to every webhook
+// in specs, not just the first of each type.
+func (p *Plugin) webhookSpecsChannelBlocker(specs []botWebhookSpec, requester *model.User) string {
+	for _, spec := range specs {
+		channel, appErr := p.API.GetChannel(spec.ChannelID)
+		if msg := p.webhookChannelBlocker(spec.ChannelID, spec.Type, channel, appErr, requester); msg != "" {
+			return msg
 		}
-		channel, appErr := p.API.GetChannel(hook.channelID)
+	}
+	return ""
+}
+
+// webhookSpecsCreatorBlocker applies webhookCreatorBlocker to each webhook in
+// specs.
+func (p *Plugin) webhookSpecsCreatorBlocker(specs []botWebhookSpec, actingUserID string) string {
+	for _, spec := range specs {
+		channel, appErr := p.API.GetChannel(spec.ChannelID)
 		if appErr != nil || channel == nil {
 			return approvalCheckRetryText
 		}
-		if msg := p.webhookCreatorBlocker(actingUserID, channel.TeamId, hook.webhookType); msg != "" {
+		if msg := p.webhookCreatorBlocker(actingUserID, channel.TeamId, spec.Type); msg != "" {
+			return msg
+		}
+	}
+	return ""
+}
+
+// botWebhookCreatorBlocker applies webhookCreatorBlocker to each webhook a
+// bot request still has to create.
+func (p *Plugin) botWebhookCreatorBlocker(req *botRequest, actingUserID string) string {
+	return p.webhookSpecsCreatorBlocker(effectiveBotWebhooks(req), actingUserID)
+}
+
+// botManageApprovalBlocker re-checks a bot update ticket on every approve,
+// including a remainder retry: the requester is still active and still the
+// bot's owner, the bot is neither retired nor disabled, join/home membership
+// still holds when membership has not been applied yet, and the requester can
+// still use the channel of each webhook left to create.
+func (p *Plugin) botManageApprovalBlocker(req *botManageRequest, requester *model.User, requesterErr *model.AppError) string {
+	if msg := p.requesterBlocker(req.RequesterID, requester, requesterErr); msg != "" {
+		return msg
+	}
+	index, err := p.loadBotIndex(req.BotUserID)
+	if err != nil {
+		p.API.LogWarn("failed to load bot index for manage approval", "bot_user_id", req.BotUserID, "error", err.Error())
+		return approvalCheckRetryText
+	}
+	if index == nil {
+		return "The bot is no longer managed by Request Hub. Deny this request instead."
+	}
+	if index.RetiredAt != 0 {
+		return "The bot has been retired. Deny this request instead."
+	}
+	if botIndexOwner(*index) != req.RequesterID {
+		return "The requester no longer owns this bot. Deny this request instead."
+	}
+	bot, botErr := p.API.GetBot(req.BotUserID, true)
+	if lookupFailed(botErr) {
+		p.API.LogWarn("failed to load bot for manage approval", "bot_user_id", req.BotUserID, "error", botErr.Error())
+		return approvalCheckRetryText
+	}
+	if botErr != nil || bot == nil {
+		return "The bot no longer exists. Deny this request instead."
+	}
+	if bot.DeleteAt != 0 {
+		return "The bot is disabled. Deny this request instead."
+	}
+	// Live OwnerId wins when set; index-only agreement is not enough after a
+	// transfer/Console reassignment that left the RH index stale.
+	if owner := strings.TrimSpace(bot.OwnerId); owner != "" && owner != req.RequesterID {
+		return "The requester no longer owns this bot. Deny this request instead."
+	}
+	if msg := p.botManageMembershipBlocker(req, index, requester); msg != "" {
+		return msg
+	}
+	return p.webhookSpecsChannelBlocker(req.Webhooks, requester)
+}
+
+// botManageMembershipBlocker re-checks join teams/channels and a new home
+// before membership is applied. Mirrors botHomeBlocker on create so a
+// requester who left a private channel after submit cannot keep the bot in
+// after approval. Skipped once MembershipApplied (remainder is webhooks only)
+// or when the ticket only disables the bot.
+func (p *Plugin) botManageMembershipBlocker(req *botManageRequest, index *botIndexEntry, requester *model.User) string {
+	if req.MembershipApplied || req.DisableBot {
+		return ""
+	}
+	allowedTeams := map[string]bool{}
+	if index != nil {
+		if teamID := strings.TrimSpace(index.HomeTeamID); teamID != "" {
+			allowedTeams[teamID] = true
+		}
+	}
+	if teamID := strings.TrimSpace(req.HomeTeamID); teamID != "" {
+		team, teamErr := p.API.GetTeam(teamID)
+		if msg := p.teamBlocker(teamID, team, teamErr); msg != "" {
+			return msg
+		}
+		if msg := p.requesterTeamBlocker(teamID, requester); msg != "" {
+			return msg
+		}
+		allowedTeams[teamID] = true
+	}
+	for _, teamID := range req.JoinTeamIDs {
+		teamID = strings.TrimSpace(teamID)
+		if teamID == "" {
+			continue
+		}
+		team, teamErr := p.API.GetTeam(teamID)
+		if msg := p.teamBlocker(teamID, team, teamErr); msg != "" {
+			return msg
+		}
+		if msg := p.requesterTeamBlocker(teamID, requester); msg != "" {
+			return msg
+		}
+		allowedTeams[teamID] = true
+	}
+	if channelID := strings.TrimSpace(req.HomeChannelID); channelID != "" {
+		homeTeamID := strings.TrimSpace(req.HomeTeamID)
+		if homeTeamID == "" {
+			return "The new home team is missing. Deny this request instead."
+		}
+		if msg := p.botChannelStillValid(homeTeamID, channelID, requester); msg != "" {
+			return msg
+		}
+	}
+	for _, channelID := range req.JoinChannelIDs {
+		channelID = strings.TrimSpace(channelID)
+		if channelID == "" || channelID == strings.TrimSpace(req.HomeChannelID) {
+			continue
+		}
+		ch, appErr := p.API.GetChannel(channelID)
+		if appErr != nil || ch == nil {
+			return "A channel the bot was asked to join is no longer available."
+		}
+		if !allowedTeams[ch.TeamId] {
+			return "A channel the bot was asked to join is not on one of the selected teams."
+		}
+		if msg := p.botChannelStillValid(ch.TeamId, channelID, requester); msg != "" {
 			return msg
 		}
 	}

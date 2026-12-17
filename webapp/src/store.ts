@@ -124,9 +124,19 @@ export type GlobalState = {
             // Admin" action from users who are already Channel Admins.
             myMembers?: Record<string, {roles?: string; scheme_admin?: boolean}>;
         };
+
+        // Role definitions from the permission scheme (System / Team scheme).
+        // permissions lists are the source of truth for create-channel rights.
+        roles?: {
+            roles?: Record<string, {permissions?: string[]}>;
+        };
     };
     [pluginKey: string]: unknown;
 };
+
+/** Mattermost team-scope permissions for native channel creation. */
+export const PERMISSION_CREATE_PUBLIC_CHANNEL = 'create_public_channel';
+export const PERMISSION_CREATE_PRIVATE_CHANNEL = 'create_private_channel';
 
 export const isRequestModalOpen = (state: GlobalState): boolean => {
     const pluginState = state[`plugins-${manifest.id}`] as PluginState | undefined;
@@ -203,14 +213,22 @@ export const isWebhookTransferModalOpen = (state: GlobalState): boolean => {
     return Boolean(pluginState?.webhookTransferModalOpen);
 };
 
-// isCurrentUserTeamAdmin returns true when the logged-in user is already a
-// Team Admin (or System Admin) in the given team. Used to hide the
-// "Request Team Admin" menu item for users who already have that role.
-export const isCurrentUserTeamAdmin = (state: GlobalState, teamId: string): boolean => {
+// isCurrentUserSystemAdmin is true when the logged-in user holds system_admin.
+// Used to hide request tiles/menus that System Admins can already do themselves
+// (channel, channel admin, team, team members).
+export const isCurrentUserSystemAdmin = (state: GlobalState): boolean => {
     const users = state?.entities?.users;
     const currentUserId = users?.currentUserId ?? '';
     const systemRoles = (currentUserId ? users?.profiles?.[currentUserId]?.roles : '') ?? '';
-    if (systemRoles.split(' ').includes('system_admin')) {
+    return systemRoles.split(' ').includes('system_admin');
+};
+
+// isCurrentUserTeamAdmin returns true when the logged-in user is already a
+// Team Admin (or System Admin) in the given team. Used to hide the
+// "Request Team Admin" / "Request Team Members" affordances for users who
+// already have that authority on the current team.
+export const isCurrentUserTeamAdmin = (state: GlobalState, teamId: string): boolean => {
+    if (isCurrentUserSystemAdmin(state)) {
         return true;
     }
     const myMember = teamId ? state.entities?.teams?.myMembers?.[teamId] : undefined;
@@ -220,6 +238,69 @@ export const isCurrentUserTeamAdmin = (state: GlobalState, teamId: string): bool
 
     // scheme_admin and roles are non-optional on TeamMembership.
     return myMember.scheme_admin || myMember.roles.split(' ').includes('team_admin');
+};
+
+function roleNamesForUserInTeam(state: GlobalState, teamId: string): string[] {
+    const users = state.entities?.users;
+    const currentUserId = users?.currentUserId ?? '';
+    const systemRoles = ((currentUserId ? users?.profiles?.[currentUserId]?.roles : '') ?? '').
+        split(/\s+/).
+        filter(Boolean);
+    const teamRoles = ((teamId ? state.entities?.teams?.myMembers?.[teamId]?.roles : '') ?? '').
+        split(/\s+/).
+        filter(Boolean);
+    return [...systemRoles, ...teamRoles];
+}
+
+// haveITeamPermission mirrors Mattermost's client check: system role
+// permissions apply everywhere; team membership roles apply on that team.
+export const haveITeamPermission = (state: GlobalState, teamId: string, permission: string): boolean => {
+    const roleDefs = state.entities?.roles?.roles ?? {};
+    for (const roleName of roleNamesForUserInTeam(state, teamId)) {
+        const perms = roleDefs[roleName]?.permissions;
+        if (perms?.includes(permission)) {
+            return true;
+        }
+    }
+    return false;
+};
+
+// currentUserCanCreateChannelInTeam is true when the permission scheme
+// grants create_public_channel or create_private_channel for this team.
+// System Admins short-circuit via the system_admin role string even before
+// role permission lists are loaded into Redux.
+export const currentUserCanCreateChannelInTeam = (state: GlobalState, teamId: string): boolean => {
+    const users = state.entities?.users;
+    const currentUserId = users?.currentUserId ?? '';
+    const systemRoles = (currentUserId ? users?.profiles?.[currentUserId]?.roles : '') ?? '';
+    if (systemRoles.split(/\s+/).includes('system_admin')) {
+        return true;
+    }
+    if (!teamId) {
+        return false;
+    }
+    return haveITeamPermission(state, teamId, PERMISSION_CREATE_PUBLIC_CHANNEL) ||
+        haveITeamPermission(state, teamId, PERMISSION_CREATE_PRIVATE_CHANNEL);
+};
+
+// currentUserCanCreateAllChannelTypesInTeam is true only when the permission
+// scheme grants BOTH create_public_channel and create_private_channel for this
+// team (System Admins short-circuit). The "Request a Channel" tile hides only
+// in this case: a user who can make just one type (for example a scheme that
+// allows public channels but routes private ones through requests) still needs
+// the request flow for the other, so the tile must stay for them.
+export const currentUserCanCreateAllChannelTypesInTeam = (state: GlobalState, teamId: string): boolean => {
+    const users = state.entities?.users;
+    const currentUserId = users?.currentUserId ?? '';
+    const systemRoles = (currentUserId ? users?.profiles?.[currentUserId]?.roles : '') ?? '';
+    if (systemRoles.split(/\s+/).includes('system_admin')) {
+        return true;
+    }
+    if (!teamId) {
+        return false;
+    }
+    return haveITeamPermission(state, teamId, PERMISSION_CREATE_PUBLIC_CHANNEL) &&
+        haveITeamPermission(state, teamId, PERMISSION_CREATE_PRIVATE_CHANNEL);
 };
 
 export const getCurrentTeamId = (state: GlobalState): string => state.entities?.teams?.currentTeamId ?? '';

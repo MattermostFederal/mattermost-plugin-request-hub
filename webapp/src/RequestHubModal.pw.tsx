@@ -5,6 +5,8 @@ import manifest from './manifest';
 import {RequestBotModal} from './RequestBotModal';
 import {RequestChannelAdminModal} from './RequestChannelAdminModal';
 import {RequestHubModal} from './RequestHubModal';
+import {TransferModal} from './RequestTransferModal';
+import {RequestWebhookModal} from './RequestWebhookModal';
 import {StoreHarness} from './StoreHarness';
 
 import {expect, test} from '../playwright/ct-coverage';
@@ -35,9 +37,9 @@ const ALL_TILES = [
     'Request Team Admin',
     'Request Team Members',
     'Request Guest Invite',
-    'Request a Bot',
-    'Request Incoming Webhook',
-    'Request Outgoing Webhook',
+    'Bot requests',
+    'Request a Webhook',
+    'Transfer or Retire',
 ];
 
 // The tiles left outside a public or private channel.
@@ -46,13 +48,15 @@ const OUTSIDE_TEAM_CHANNEL = [
     'Request a Team',
     'Request Team Admin',
     'Request Team Members',
-    'Request a Bot',
+    'Bot requests',
+    'Transfer or Retire',
 ];
 
 // tiles returns the titles of the request tiles, in order. A tile's
-// accessible name is its title followed by its description.
+// accessible name is its title followed by its description. Footer rows
+// (audit, docs, bug report) are excluded by the name pattern.
 async function tiles(page: Page): Promise<string[]> {
-    const names = await page.getByRole('dialog').getByRole('button', {name: /^Request /}).evaluateAll(
+    const names = await page.getByRole('dialog').getByRole('button', {name: /^(Request |Bot requests|Transfer or Retire)/}).evaluateAll(
         (els) => els.map((el) => (el.textContent ?? '').replace(/^[^A-Za-z]+/, '')),
     );
     return names.map((name) => ALL_TILES.filter((t) => name.startsWith(t)).sort((a, b) => b.length - a.length)[0] ?? name);
@@ -73,6 +77,8 @@ test.describe('RequestHubModal', () => {
     });
 
     test('hides the types an admin turned off', async ({mount, page}) => {
+        // Create toggles off; transfer stays on by default so owners can still
+        // hand off or retire existing bots/webhooks.
         await routeConfig(page, {bot: false, webhook: false, team_guest: false, channel: false});
         await mount(<StoreHarness pluginState={open}><RequestHubModal/></StoreHarness>);
         await configLoaded(page);
@@ -81,6 +87,7 @@ test.describe('RequestHubModal', () => {
             'Request a Team',
             'Request Team Admin',
             'Request Team Members',
+            'Transfer or Retire',
         ]);
     });
 
@@ -96,7 +103,7 @@ test.describe('RequestHubModal', () => {
         await routeConfig(page, {bot: false});
         await mount(<StoreHarness pluginState={open}><RequestHubModal/></StoreHarness>);
         await configLoaded(page);
-        await expect.poll(() => tiles(page)).not.toContain('Request a Bot');
+        await expect.poll(() => tiles(page)).not.toContain('Bot requests');
         await page.getByRole('button', {name: 'Close'}).click();
 
         await page.unroute(`${API}/config`);
@@ -125,7 +132,7 @@ test.describe('RequestHubModal', () => {
         });
     }
 
-    test('hides the Outgoing Webhook tile in a private channel', async ({mount, page}) => {
+    test('keeps Request a Webhook in a private channel', async ({mount, page}) => {
         await routeConfig(page);
         await mount(
             <StoreHarness
@@ -134,10 +141,10 @@ test.describe('RequestHubModal', () => {
             ><RequestHubModal/></StoreHarness>,
         );
         await configLoaded(page);
-        await expect.poll(() => tiles(page)).toEqual(ALL_TILES.filter((t) => t !== 'Request Outgoing Webhook'));
+        await expect.poll(() => tiles(page)).toEqual(ALL_TILES);
     });
 
-    test('hides the webhook tiles with no current team', async ({mount, page}) => {
+    test('hides the webhook tile with no current team', async ({mount, page}) => {
         await routeConfig(page);
         await mount(
             <StoreHarness
@@ -147,33 +154,149 @@ test.describe('RequestHubModal', () => {
         );
         await configLoaded(page);
         await expect(page.getByText('Request Guest Invite')).toBeVisible();
-        expect(await tiles(page)).not.toContain('Request Incoming Webhook');
-        expect(await tiles(page)).not.toContain('Request Outgoing Webhook');
+        expect(await tiles(page)).not.toContain('Request a Webhook');
     });
 
-    test('hides Request Team Admin from a Team Admin', async ({mount, page}) => {
+    test('hides Team Admin, Team Members, and Channel from a Team Admin who can create channels', async ({mount, page}) => {
         await routeConfig(page);
         await mount(
             <StoreHarness
                 pluginState={open}
                 entities={{
+                    users: {currentUserId: 'me', profiles: {me: {roles: 'system_user'}}},
                     teams: {
                         currentTeamId: 'team1',
                         teams: {team1: {id: 'team1', display_name: 'Team One', name: 'team-one'}},
                         myMembers: {team1: {roles: 'team_user team_admin', scheme_admin: false}},
+                    },
+                    roles: {
+                        roles: {
+                            team_admin: {permissions: ['create_public_channel', 'create_private_channel']},
+                            team_user: {permissions: []},
+                            system_user: {permissions: []},
+                        },
                     },
                 }}
             ><RequestHubModal/></StoreHarness>,
         );
         await configLoaded(page);
         await expect(page.getByText('Request Guest Invite')).toBeVisible();
-        expect(await tiles(page)).not.toContain('Request Team Admin');
+        const shown = await tiles(page);
+        expect(shown).not.toContain('Request Team Admin');
+        expect(shown).not.toContain('Request Team Members');
+        expect(shown).not.toContain('Request a Channel');
+        expect(shown).toContain('Request a Team');
+        expect(shown).toContain('Request Channel Admin');
+    });
+
+    test('keeps Request a Channel for a member who can create only public channels', async ({mount, page}) => {
+        await routeConfig(page);
+        await mount(
+            <StoreHarness
+                pluginState={open}
+                entities={{
+                    users: {currentUserId: 'me', profiles: {me: {roles: 'system_user'}}},
+                    teams: {
+                        currentTeamId: 'team1',
+                        teams: {team1: {id: 'team1', display_name: 'Team One', name: 'team-one'}},
+                        myMembers: {team1: {roles: 'team_user', scheme_admin: false}},
+                    },
+                    roles: {
+                        roles: {
+                            team_user: {permissions: ['create_public_channel']},
+                            system_user: {permissions: []},
+                        },
+                    },
+                }}
+            ><RequestHubModal/></StoreHarness>,
+        );
+        await configLoaded(page);
+        await expect(page.getByText('Request Guest Invite')).toBeVisible();
+        const shown = await tiles(page);
+
+        // Private channels still route through requests, so the tile stays.
+        expect(shown).toContain('Request a Channel');
+    });
+
+    test('keeps Request a Channel for a Team Admin whose scheme has no create permission', async ({mount, page}) => {
+        await routeConfig(page);
+        await mount(
+            <StoreHarness
+                pluginState={open}
+                entities={{
+                    users: {currentUserId: 'me', profiles: {me: {roles: 'system_user'}}},
+                    teams: {
+                        currentTeamId: 'team1',
+                        teams: {team1: {id: 'team1', display_name: 'Team One', name: 'team-one'}},
+                        myMembers: {team1: {roles: 'team_user team_admin', scheme_admin: false}},
+                    },
+                    roles: {
+                        roles: {
+                            team_admin: {permissions: []},
+                            team_user: {permissions: []},
+                            system_user: {permissions: []},
+                        },
+                    },
+                }}
+            ><RequestHubModal/></StoreHarness>,
+        );
+        await configLoaded(page);
+        await expect(page.getByText('Request Guest Invite')).toBeVisible();
+        const shown = await tiles(page);
+        expect(shown).not.toContain('Request Team Admin');
+        expect(shown).not.toContain('Request Team Members');
+        expect(shown).toContain('Request a Channel');
+    });
+
+    test('hides Request Channel Admin from a Channel Admin', async ({mount, page}) => {
+        await routeConfig(page);
+        await mount(
+            <StoreHarness
+                pluginState={open}
+                entities={{
+                    users: {currentUserId: 'me', profiles: {me: {roles: 'system_user'}}},
+                    channels: {
+                        currentChannelId: 'chan1',
+                        channels: {chan1: {display_name: 'Town Square', type: 'O'}},
+                        myMembers: {chan1: {roles: 'channel_user channel_admin', scheme_admin: false}},
+                    },
+                }}
+            ><RequestHubModal/></StoreHarness>,
+        );
+        await configLoaded(page);
+        await expect(page.getByText('Request Guest Invite')).toBeVisible();
+        const shown = await tiles(page);
+        expect(shown).not.toContain('Request Channel Admin');
+        expect(shown).toContain('Request a Channel');
+        expect(shown).toContain('Request Team Admin');
+    });
+
+    test('hides channel, channel admin, team, and team member tiles from a System Admin', async ({mount, page}) => {
+        await routeConfig(page);
+        await mount(
+            <StoreHarness
+                pluginState={open}
+                entities={{
+                    users: {currentUserId: 'me', profiles: {me: {roles: 'system_user system_admin'}}},
+                }}
+            ><RequestHubModal/></StoreHarness>,
+        );
+        await configLoaded(page);
+        await expect(page.getByText('Request Guest Invite')).toBeVisible();
+        const shown = await tiles(page);
+        expect(shown).not.toContain('Request a Channel');
+        expect(shown).not.toContain('Request Channel Admin');
+        expect(shown).not.toContain('Request a Team');
+        expect(shown).not.toContain('Request Team Admin');
+        expect(shown).not.toContain('Request Team Members');
+        expect(shown).toContain('Bot requests');
+        expect(shown).toContain('Request a Webhook');
     });
 
     test('a tile closes the hub and opens its form', async ({mount, page}) => {
         await routeConfig(page);
         await mount(<StoreHarness pluginState={open}><RequestHubModal/><RequestBotModal/></StoreHarness>);
-        await page.getByText('Request a Bot', {exact: true}).click();
+        await page.getByText('Bot requests', {exact: true}).click();
         await expect(page.getByText(TITLE)).toBeHidden();
         await expect(page.getByText('Request a Bot Account')).toBeVisible();
     });
@@ -192,6 +315,64 @@ test.describe('RequestHubModal', () => {
         const docs = page.getByRole('link', {name: /Documentation/});
         await expect(docs).toHaveAttribute('href', `/plugins/${manifest.id}/public/help/docs.html`);
         await expect(docs).toHaveAttribute('target', '_blank');
+    });
+
+    test('puts bug report under documentation as a full-width row', async ({mount, page}) => {
+        await routeConfig(page);
+        await mount(<StoreHarness pluginState={open}><RequestHubModal/></StoreHarness>);
+        await configLoaded(page);
+        expect(await tiles(page)).not.toContain('Report a Bug or Feedback');
+        const bug = page.getByRole('button', {name: /Report a Bug or Feedback/});
+        await expect(bug).toBeVisible();
+        const docsBox = await page.getByRole('link', {name: /Documentation/}).boundingBox();
+        const bugBox = await bug.boundingBox();
+        expect(docsBox && bugBox && bugBox.y > docsBox.y).toBe(true);
+    });
+
+    test('hides transfer when bot and webhook transfer are both off', async ({mount, page}) => {
+        await routeConfig(page, {bot_transfer: false, webhook_transfer: false});
+        await mount(<StoreHarness pluginState={open}><RequestHubModal/></StoreHarness>);
+        await configLoaded(page);
+        expect(await tiles(page)).not.toContain('Transfer or Retire');
+    });
+
+    test('keeps transfer when bot create is off but bot transfer is on', async ({mount, page}) => {
+        await routeConfig(page, {bot: false, webhook: false, webhook_transfer: false});
+        await mount(<StoreHarness pluginState={open}><RequestHubModal/></StoreHarness>);
+        await configLoaded(page);
+        expect(await tiles(page)).toContain('Transfer or Retire');
+        expect(await tiles(page)).not.toContain('Bot requests');
+    });
+
+    test('keeps transfer when only webhook transfer is on', async ({mount, page}) => {
+        await routeConfig(page, {bot: false, bot_transfer: false});
+        await mount(<StoreHarness pluginState={open}><RequestHubModal/></StoreHarness>);
+        await configLoaded(page);
+        expect(await tiles(page)).toContain('Transfer or Retire');
+        expect(await tiles(page)).not.toContain('Bot requests');
+    });
+
+    test('the Request a Webhook tile opens the webhook form on incoming', async ({mount, page}) => {
+        await routeConfig(page);
+        await mount(<StoreHarness pluginState={open}><RequestHubModal/><RequestWebhookModal/></StoreHarness>);
+        await configLoaded(page);
+        await page.getByRole('button', {name: /^Request a Webhook/}).click();
+        await expect(page.getByText(TITLE)).toBeHidden();
+        await expect(page.getByRole('heading', {name: 'Request an Incoming Webhook'})).toBeVisible();
+        await expect(page.getByRole('radio', {name: 'Incoming Webhook'})).toBeChecked();
+    });
+
+    test('the Transfer or Retire tile opens the transfer form', async ({mount, page}) => {
+        await routeConfig(page, {webhook: false, webhook_transfer: false});
+        await page.route(`${API}/transferable_assets`, (route) => route.fulfill({
+            contentType: 'application/json',
+            body: JSON.stringify({bots: [{asset_id: 'b1', display_name: '@svcbot', orphaned: false}], webhooks: []}),
+        }));
+        await mount(<StoreHarness pluginState={open}><RequestHubModal/><TransferModal/></StoreHarness>);
+        await configLoaded(page);
+        await page.getByRole('button', {name: /^Transfer or Retire/}).click();
+        await expect(page.getByText(TITLE)).toBeHidden();
+        await expect(page.getByText('Transfer or retire a bot')).toBeVisible();
     });
 
     test('the close button, Escape and the overlay close it', async ({mount, page}) => {

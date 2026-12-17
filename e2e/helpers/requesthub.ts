@@ -21,6 +21,7 @@ export const REQUEST_CHANNELS = {
     webhook: 'mattermost-webhook-requests',
     team: 'mattermost-team-requests',
     audit: 'mattermost-audit-requests',
+    bug: 'mattermost-bug-reports',
 } as const;
 export const APPROVAL_CHANNEL = REQUEST_CHANNELS.channel;
 
@@ -38,6 +39,9 @@ export const USERS = ['alice', 'bob', 'carol', 'tadmin'] as const;
 export type PluginConfig = Record<string, unknown>;
 export const DEFAULT_PLUGIN_CONFIG: PluginConfig = {
     approvalteam: TEAM,
+    // Persist explicitly so the Terms opt-in preserve migration does not treat
+    // this seeded config as a pre-opt-in upgrade and force Terms on.
+    botcomplianceenabled: false,
     // Specs submit bots over REST; the questionnaire spec turns it on.
     botquestionnairerequired: false,
     botquestionnairecardfields: 'data',

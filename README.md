@@ -59,7 +59,7 @@ make deploy  # optional: deploy to a running Mattermost server
 - Configure channel domain prefixes for channel creation
 - For guests: enable Guest Accounts on the server before relying on emailed invites
 
-> To fully funnel non-admins through the request flow, remove the built-in **Create Public/Private Channel** permission from the System User role (System Console → User Management → Permissions). Mattermost's plugin API cannot veto native channel creation.
+> The **+** menu only shows **Request new channel** when the current user lacks **Create Public Channel** and **Create Private Channel** on the current team (typically after you remove those permissions from the team member / System Scheme member roles under **System Console → User Management → Permissions**). Users who still have create permission keep native **Create new channel**. Mattermost's plugin API cannot veto native channel creation.
 
 ## PR preview environments
 

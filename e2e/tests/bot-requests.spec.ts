@@ -283,22 +283,22 @@ test.describe('submit', () => {
         {title: 'display name too long', error: 'Display name must be 64 characters or fewer', body: async (_h, _r, u) => ({username: u, display_name: 'd'.repeat(65)})},
         {
             title: 'incoming webhook name too long in bytes',
-            error: 'Incoming webhook name must be 64 bytes or fewer (some characters count as more than one)',
+            error: 'Webhook 1 name must be 64 bytes or fewer (some characters count as more than one)',
             body: async (h, _r, u) => ({username: u, incoming_webhook_channel_id: await townSquare(h), incoming_webhook_display_name: 'é'.repeat(33)}),
         },
         {
             title: 'outgoing webhook name too long in bytes',
-            error: 'Outgoing webhook name must be 64 bytes or fewer (some characters count as more than one)',
+            error: 'Webhook 1 name must be 64 bytes or fewer (some characters count as more than one)',
             body: async (h, _r, u) => ({username: u, outgoing_webhook_channel_id: await townSquare(h), outgoing_webhook_display_name: 'é'.repeat(33), outgoing_webhook_callback_url: 'https://example.com/hook'}),
         },
         {
             title: 'outgoing webhook without a callback URL',
-            error: 'the callback URL must be an http or https address',
+            error: 'webhook 1: the callback URL must be an http or https address',
             body: async (h, _r, u) => ({username: u, outgoing_webhook_channel_id: await townSquare(h)}),
         },
         {
             title: 'outgoing webhook with a non-http callback URL',
-            error: 'the callback URL must be an http or https address',
+            error: 'webhook 1: the callback URL must be an http or https address',
             body: async (h, _r, u) => ({username: u, outgoing_webhook_channel_id: await townSquare(h), outgoing_webhook_callback_url: 'ftp://example.com/hook'}),
         },
         {title: 'no purpose', error: "A purpose is required: describe what the bot does and why. This becomes the bot's profile description.", body: async (_h, _r, u) => ({username: u, purpose: ' '})},
@@ -337,22 +337,25 @@ test.describe('submit', () => {
         },
         {
             title: 'incoming webhook channel that does not exist',
-            error: 'incoming webhook channel: could not find the target channel',
+            error: 'Webhook 1: the bot must be a member of that channel. Add it under channels to join, or pick a channel the bot will join.',
             body: async (_h, _r, u) => ({username: u, incoming_webhook_channel_id: 'x'.repeat(26)}),
         },
         {
             title: 'incoming webhook channel the requester is not in',
-            error: 'incoming webhook channel: you must be a member of the channel to request a webhook for it',
+            error: 'Webhook 1: the bot must be a member of that channel. Add it under channels to join, or pick a channel the bot will join.',
             body: async (h, _r, u) => ({username: u, incoming_webhook_channel_id: await newChannel(h, 'P')}),
         },
         {
             title: 'outgoing webhook channel that is private',
-            error: 'outgoing webhook channel: outgoing webhooks can only use public channels',
-            body: async (h, r, u) => ({username: u, outgoing_webhook_channel_id: await newChannel(h, 'P', [r]), outgoing_webhook_callback_url: 'https://example.com/hook'}),
+            error: 'webhook 1 channel: outgoing webhooks can only use public channels',
+            body: async (h, r, u) => {
+                const id = await newChannel(h, 'P', [r]);
+                return {username: u, outgoing_webhook_channel_id: id, outgoing_webhook_callback_url: 'https://example.com/hook', join_channel_ids: [id]};
+            },
         },
         {
             title: 'archived incoming webhook channel',
-            error: 'incoming webhook channel: webhooks can\'t target an archived channel',
+            error: 'Webhook 1: the bot must be a member of that channel. Add it under channels to join, or pick a channel the bot will join.',
             body: async (h, r, u) => {
                 const id = await newChannel(h, 'O', [r]);
                 await (await h.client(ADMIN)).deleteChannel(id);
@@ -361,7 +364,7 @@ test.describe('submit', () => {
         },
         {
             title: 'direct message as incoming webhook channel',
-            error: 'incoming webhook channel: webhooks can only target public or private channels',
+            error: 'Webhook 1: the bot must be a member of that channel. Add it under channels to join, or pick a channel the bot will join.',
             body: async (h, r, u) => {
                 const c = await h.client(r.username);
                 const dm = await c.createDirectChannel([r.id, h.userIds.bob]);
@@ -380,66 +383,80 @@ test.describe('submit', () => {
 });
 
 test.describe('compliance statement', () => {
-    const DEFAULT_START = 'MATTERMOST REQUEST HUB';
+    const DEFAULT_START = 'Authorized use only';
     const sha256 = (text: string) => createHash('sha256').update(text).digest('hex');
     type History = {events: Array<{event: string; note?: string; detail?: Record<string, unknown>}>};
+    // Terms are opt-in; cases below turn them on explicitly.
+    const COMPLIANCE_ON = {botcomplianceenabled: true};
 
     test('the form gets the statement, and an accepted request keeps it, the card shows it and the history records it', async ({hub}) => {
         const requester = await hub.createUser();
-        const form = await hub.pluginFetch<{compliance: {enabled: boolean; text: string; sha256: string}}>(requester.username, '/api/v1/bot_form');
-        expect(form.compliance.enabled).toBe(true);
-        expect(form.compliance.text.startsWith(DEFAULT_START)).toBe(true);
-        expect(form.compliance.sha256).toBe(sha256(form.compliance.text));
+        await hub.withPluginConfig(COMPLIANCE_ON, async () => {
+            const form = await hub.pluginFetch<{compliance: {enabled: boolean; text: string; sha256: string}}>(requester.username, '/api/v1/bot_form');
+            expect(form.compliance.enabled).toBe(true);
+            expect(form.compliance.text.startsWith(DEFAULT_START)).toBe(true);
+            expect(form.compliance.sha256).toBe(sha256(form.compliance.text));
 
-        const username = botName();
-        const s = await submitOK(hub, requester, {username, compliance_text_hash: form.compliance.sha256});
-        const stored = await storedBotRequest(hub, s.requestId);
-        expect(stored?.compliance).toMatchObject({text: form.compliance.text, text_sha256: form.compliance.sha256});
-        expect(fieldValue(s.card, 'Compliance')).toBe(`accepted (sha256 ${form.compliance.sha256.slice(0, 8)})`);
+            const username = botName();
+            const s = await submitOK(hub, requester, {username, compliance_text_hash: form.compliance.sha256});
+            const stored = await storedBotRequest(hub, s.requestId);
+            expect(stored?.compliance).toMatchObject({text: form.compliance.text, text_sha256: form.compliance.sha256});
+            expect(fieldValue(s.card, 'Compliance')).toBe(`accepted (sha256 ${form.compliance.sha256.slice(0, 8)})`);
 
-        const history = await hub.kv<History>(`history_${s.requestId}`);
-        const submitted = history?.events.find((e) => e.event === 'submitted');
-        expect(submitted?.detail).toMatchObject({compliance_accepted: true, compliance_text_sha256: form.compliance.sha256, compliance_accepted_at: stored?.compliance?.accepted_at});
-        expect(submitted?.note).toContain(`accepted the bot compliance statement (sha256 ${form.compliance.sha256.slice(0, 8)})`);
+            const history = await hub.kv<History>(`history_${s.requestId}`);
+            const submitted = history?.events.find((e) => e.event === 'submitted');
+            expect(submitted?.detail).toMatchObject({compliance_accepted: true, compliance_text_sha256: form.compliance.sha256, compliance_accepted_at: stored?.compliance?.accepted_at});
+            expect(submitted?.note).toContain(`accepted the bot compliance statement (sha256 ${form.compliance.sha256.slice(0, 8)})`);
+        });
     });
 
     test('a request that does not accept it is refused', async ({hub}) => {
         const requester = await hub.createUser();
         const username = botName();
-        expect(await submitBot(hub, requester.username, {username, compliance_accepted: false})).toEqual({error: 'Accept the bot compliance statement to submit this request.'});
-        await expectNothingSubmitted(hub, requester, username);
+        await hub.withPluginConfig(COMPLIANCE_ON, async () => {
+            expect(await submitBot(hub, requester.username, {username, compliance_accepted: false})).toEqual({error: 'Accept the bot compliance statement to submit this request.'});
+            await expectNothingSubmitted(hub, requester, username);
+        });
     });
 
     test('a request without the hash of the statement it showed is refused', async ({hub}) => {
         const requester = await hub.createUser();
         const username = botName();
-        expect(await submitBot(hub, requester.username, {username, compliance_text_hash: ''})).toEqual({
-            error: 'Open the bot form again so it shows the current compliance statement, then resubmit.',
+        await hub.withPluginConfig(COMPLIANCE_ON, async () => {
+            expect(await submitBot(hub, requester.username, {username, compliance_text_hash: ''})).toEqual({
+                error: 'Open the bot form again so it shows the current compliance statement, then resubmit.',
+            });
+            await expectNothingSubmitted(hub, requester, username);
         });
-        await expectNothingSubmitted(hub, requester, username);
     });
 
     test('a statement changed after the form opened is refused', async ({hub}) => {
         const requester = await hub.createUser();
         const username = botName();
-        expect(await submitBot(hub, requester.username, {username, compliance_text_hash: sha256('an older statement')})).toEqual({
-            error: 'The bot compliance statement changed after you opened the form. Read it again and resubmit.',
+        await hub.withPluginConfig(COMPLIANCE_ON, async () => {
+            expect(await submitBot(hub, requester.username, {username, compliance_text_hash: sha256('an older statement')})).toEqual({
+                error: 'The bot compliance statement changed after you opened the form. Read it again and resubmit.',
+            });
+            await expectNothingSubmitted(hub, requester, username);
         });
-        await expectNothingSubmitted(hub, requester, username);
     });
 
     test('a custom statement is the one accepted, and slash shows it until it is accepted', async ({hub}) => {
         const requester = await hub.createUser();
         const statement = `Custom statement ${uid('s')}.`;
-        await hub.withPluginConfig({botcompliancestatement: statement}, async () => {
+        const title = 'Terms and Conditions';
+        const joined = `${title}\n\n${statement}`;
+        // Sections require a non-empty title; slash quotes join as title + blank + text.
+        const sections = JSON.stringify([{id: 'custom', title, text: statement, required: true}]);
+        await hub.withPluginConfig({...COMPLIANCE_ON, botcompliancesections: sections}, async () => {
             const username = botName();
-            expect(await hub.slash(requester.username, `bot ${username} Custom Bot`)).toBe(
-                `Bot requests need you to accept this statement:\n\n> ${statement}\n\nTo accept it, run the command again with \`--accept-compliance\`.`);
+            expect(await hub.slash(requester.username, `bot ${username} Custom Bot ${DECLARE}`)).toBe(
+                `Bot requests need you to accept this statement:\n\n> ${title}\n> \n> ${statement}\n\nTo accept it, run the command again with \`--accept-compliance\`.`);
             await expectNothingSubmitted(hub, requester, username);
 
             expect(await hub.slash(requester.username, `bot ${username} Custom Bot ${DECLARE} ${ACCEPT}`)).toBe(SUBMITTED);
             const card = await hub.findCardIn(REQUEST_CHANNELS.bot, `@${username}`);
-            expect((await storedBotRequest(hub, cardRequestId(card)))?.compliance).toMatchObject({text: statement, text_sha256: sha256(statement)});
+            expect((await storedBotRequest(hub, cardRequestId(card)))?.compliance).toMatchObject({text: joined, text_sha256: sha256(joined)});
         });
     });
 
@@ -651,11 +668,23 @@ test.describe('system_admin mode', () => {
 
             const admin = await hub.client(ADMIN);
             const incoming = (await admin.getIncomingWebhooks(hub.teamId, 0, 200) as IncomingWebhook[]).find((h) => h.user_id === botId);
-            expect(incoming).toMatchObject({channel_id: channelId, display_name: 'In Hook', channel_locked: true});
+            expect(incoming).toMatchObject({
+                channel_id: channelId,
+                display_name: 'In Hook',
+                channel_locked: true,
+                description: 'Incoming webhook for bot @' + username,
+            });
+            // MM may store posts-as username / icon empty even when create sent them
+            // (overrides off, or create path drops Override fields).
+            expect(incoming?.username === '' || incoming?.username === username).toBe(true);
+            const iconURL = incoming?.icon_url || '';
+            expect(iconURL === '' || iconURL.includes(`/api/v4/users/${botId}/image`)).toBe(true);
             const outgoing = (await admin.getOutgoingWebhooks('', hub.teamId, 0, 200)).find((h) => h.creator_id === botId);
             expect(outgoing).toMatchObject({channel_id: channelId, display_name: 'Out Hook', callback_urls: ['https://example.com/hook']});
             await hub.findDM(requester.username, `/hooks/${incoming!.id}`);
-            await hub.findDM(requester.username, '**Outgoing webhook** *Out Hook* is now active.');
+            // Outgoing line is "**Outgoing webhook** *Out Hook* → ~channel is now active."
+            await hub.findDM(requester.username, '**Outgoing webhook** *Out Hook*');
+            await hub.findDM(requester.username, 'is now active.');
         });
     });
 
@@ -792,8 +821,17 @@ test.describe('system_admin mode', () => {
         const first = botName();
         const second = botName();
         await hub.withPluginConfig(SYSTEM_ADMIN_MODE, async () => {
-            const a = await submitOK(hub, requester, {username: first, incoming_webhook_channel_id: archived.id});
-            const b = await submitOK(hub, requester, {username: second, outgoing_webhook_channel_id: left.id, outgoing_webhook_callback_url: 'https://example.com/hook'});
+            const a = await submitOK(hub, requester, {
+                username: first,
+                incoming_webhook_channel_id: archived.id,
+                join_channel_ids: [archived.id],
+            });
+            const b = await submitOK(hub, requester, {
+                username: second,
+                outgoing_webhook_channel_id: left.id,
+                outgoing_webhook_callback_url: 'https://example.com/hook',
+                join_channel_ids: [left.id],
+            });
             const beforeA = await storedBotRequest(hub, a.requestId);
             const beforeB = await storedBotRequest(hub, b.requestId);
             await admin.deleteChannel(archived.id);

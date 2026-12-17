@@ -917,8 +917,9 @@ func (p *Plugin) executeBotCreateCommand(args *model.CommandArgs, params []comma
 
 	// Without the flag, show the statement to accept rather than refuse it
 	// unread.
-	if c := p.getConfiguration(); c.BotComplianceRequired() && !accepted {
-		return ephemeralResponse(slashComplianceText(c))
+	cfg := p.getConfiguration()
+	if cfg.BotComplianceRequired() && !accepted {
+		return ephemeralResponse(slashComplianceText(cfg))
 	}
 
 	return submitReply(p.submitBotRequest(args.UserId, botRequestInput{
@@ -931,10 +932,11 @@ func (p *Plugin) executeBotCreateCommand(args *model.CommandArgs, params []comma
 		HomeTeamID:        args.TeamId,
 		HomeChannelID:     args.ChannelId,
 
-		// --accept-compliance accepts the statement configured now, the one
+		// --accept-compliance accepts the pack configured now, the one
 		// a refused slash command prints.
-		ComplianceAccepted: accepted,
-		ComplianceTextHash: complianceHash(p.getConfiguration().BotComplianceText()),
+		ComplianceAccepted:      accepted,
+		ComplianceTextHash:      complianceHash(cfg.BotComplianceText()),
+		ComplianceSectionHashes: botComplianceSectionHashMap(cfg.effectiveBotComplianceSections()),
 	}))
 }
 
@@ -975,7 +977,7 @@ func (p *Plugin) executeWebhookCreateCommand(args *model.CommandArgs, webhookTyp
 	}
 
 	return submitReply(p.submitWebhookRequest(args.UserId, webhookType, channelIDs[0],
-		strings.Join(positional[1:], " "), description, callbackURL))
+		strings.Join(positional[1:], " "), description, callbackURL, "", ""))
 }
 
 // resolveChannelRefs resolves `~name` (or bare name) references to public
@@ -1113,6 +1115,8 @@ func (p *Plugin) kindDecider(kind string) decider {
 		return p.decideTeamGuestRequest
 	case pendingKindBot:
 		return p.decideBotRequest
+	case pendingKindBotManage:
+		return p.decideBotManageRequest
 	case pendingKindWebhook:
 		return p.decideWebhookRequest
 	case pendingKindBotTransfer:

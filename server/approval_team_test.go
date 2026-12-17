@@ -246,6 +246,9 @@ func stubLoadConfiguration(api *plugintest.API, cfg configuration) {
 		*args.Get(0).(*configuration) = cfg
 	}).Return(nil)
 	api.On("KVGet", kvPrefixMaxLenV48).Return([]byte("1"), nil)
+	api.On("KVGet", kvBotComplianceStatementMigrated).Return([]byte("1"), nil)
+	api.On("KVGet", kvBotComplianceEnabledPreserveV1).Return([]byte("1"), nil)
+	api.On("GetPluginConfig").Return(map[string]any{}).Maybe()
 }
 
 func TestOnConfigurationChange_NewApprovalTeamForgetsRecord(t *testing.T) {

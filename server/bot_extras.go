@@ -54,31 +54,57 @@ func (p *Plugin) addBotToChannel(botUserID, channelID string) error {
 	return nil
 }
 
+// createdBotWebhook is one webhook provisioned for a bot on final approval.
+type createdBotWebhook struct {
+	Spec        botWebhookSpec
+	HookID      string // Mattermost webhook id
+	IncomingURL string // public URL for incoming hooks only
+}
+
 // createIncomingWebhookForBot creates an incoming webhook for the bot using the
 // approving admin's session token. The hook posts as the bot and only to its
 // channel. Returns the full webhook URL on success.
+// Legacy path: uses the request's first incoming webhook fields.
 func (p *Plugin) createIncomingWebhookForBot(authToken, botUserID string, req *botRequest) (string, error) {
+	spec := botWebhookSpec{
+		Type:        webhookTypeIncoming,
+		ChannelID:   req.IncomingWebhookChannelID,
+		DisplayName: req.IncomingWebhookDisplayName,
+	}
+	return p.createIncomingWebhookFromSpec(authToken, botUserID, req.Username, spec)
+}
+
+func (p *Plugin) createIncomingWebhookFromSpec(authToken, botUserID, username string, spec botWebhookSpec) (string, error) {
 	client := model.NewAPIv4Client(p.internalBaseURL())
 	client.SetToken(authToken)
 
-	name := req.IncomingWebhookDisplayName
+	name := strings.TrimSpace(spec.DisplayName)
 	if name == "" {
-		name = fmt.Sprintf("Incoming webhook for @%s", req.Username)
+		name = fmt.Sprintf("Incoming webhook for @%s", username)
+	}
+	desc := strings.TrimSpace(spec.Description)
+	if desc == "" {
+		desc = fmt.Sprintf("Incoming webhook for bot @%s", username)
+	}
+	postAs := strings.TrimSpace(spec.Username)
+	if postAs == "" {
+		postAs = username
 	}
 
-	// Resolve the channel's team ID — required by the incoming webhook API.
-	channel, appErr := p.API.GetChannel(req.IncomingWebhookChannelID)
+	channel, appErr := p.API.GetChannel(spec.ChannelID)
 	if appErr != nil {
 		return "", fmt.Errorf("load channel: %s", appErr.Error())
 	}
 
 	hook, _, err := client.CreateIncomingWebhook(context.Background(), &model.IncomingWebhook{
-		ChannelId:     req.IncomingWebhookChannelID,
+		ChannelId:     spec.ChannelID,
 		TeamId:        channel.TeamId,
 		UserId:        botUserID,
 		ChannelLocked: true,
 		DisplayName:   name,
-		Description:   fmt.Sprintf("Incoming webhook for bot @%s", req.Username),
+		Description:   desc,
+		Username:      postAs,
+		IconURL:       p.botUserIconURL(botUserID),
 	})
 	if err != nil {
 		return "", fmt.Errorf("create incoming webhook: %w", err)
@@ -90,27 +116,48 @@ func (p *Plugin) createIncomingWebhookForBot(authToken, botUserID string, req *b
 
 // createOutgoingWebhookForBot creates an outgoing webhook owned by the bot using
 // the approving admin's session token. Returns the hook's ID on success.
+// Legacy path: uses the request's first outgoing webhook fields.
 func (p *Plugin) createOutgoingWebhookForBot(authToken, botUserID string, req *botRequest) (string, error) {
+	spec := botWebhookSpec{
+		Type:        webhookTypeOutgoing,
+		ChannelID:   req.OutgoingWebhookChannelID,
+		DisplayName: req.OutgoingWebhookDisplayName,
+		CallbackURL: req.OutgoingWebhookCallbackURL,
+	}
+	return p.createOutgoingWebhookFromSpec(authToken, botUserID, req.Username, spec)
+}
+
+func (p *Plugin) createOutgoingWebhookFromSpec(authToken, botUserID, username string, spec botWebhookSpec) (string, error) {
 	client := model.NewAPIv4Client(p.internalBaseURL())
 	client.SetToken(authToken)
 
-	name := req.OutgoingWebhookDisplayName
+	name := strings.TrimSpace(spec.DisplayName)
 	if name == "" {
-		name = fmt.Sprintf("Outgoing webhook for @%s", req.Username)
+		name = fmt.Sprintf("Outgoing webhook for @%s", username)
+	}
+	desc := strings.TrimSpace(spec.Description)
+	if desc == "" {
+		desc = fmt.Sprintf("Outgoing webhook for bot @%s", username)
+	}
+	postAs := strings.TrimSpace(spec.Username)
+	if postAs == "" {
+		postAs = username
 	}
 
-	channel, appErr := p.API.GetChannel(req.OutgoingWebhookChannelID)
+	channel, appErr := p.API.GetChannel(spec.ChannelID)
 	if appErr != nil {
 		return "", fmt.Errorf("load channel: %s", appErr.Error())
 	}
 
 	hook, _, err := client.CreateOutgoingWebhook(context.Background(), &model.OutgoingWebhook{
 		TeamId:       channel.TeamId,
-		ChannelId:    req.OutgoingWebhookChannelID,
+		ChannelId:    spec.ChannelID,
 		CreatorId:    botUserID,
 		DisplayName:  name,
-		Description:  fmt.Sprintf("Outgoing webhook for bot @%s", req.Username),
-		CallbackURLs: []string{req.OutgoingWebhookCallbackURL},
+		Description:  desc,
+		Username:     postAs,
+		IconURL:      p.botUserIconURL(botUserID),
+		CallbackURLs: []string{spec.CallbackURL},
 		ContentType:  "application/json",
 	})
 	if err != nil {
@@ -119,12 +166,94 @@ func (p *Plugin) createOutgoingWebhookForBot(authToken, botUserID string, req *b
 	return hook.Id, nil
 }
 
+// botUserIconURL is the Mattermost profile-image URL for a bot account. Used as
+// the webhook IconURL so bot-attached hooks inherit the bot's avatar.
+func (p *Plugin) botUserIconURL(botUserID string) string {
+	base := strings.TrimRight(p.siteURL(), "/")
+	botUserID = strings.TrimSpace(botUserID)
+	if base == "" || botUserID == "" {
+		return ""
+	}
+	return fmt.Sprintf("%s/api/v4/users/%s/image", base, botUserID)
+}
+
+// provisionBotWebhooks creates hooks in order. On the first failure it stops
+// (keeps earlier successes). The caller parks a pending remainder for retry.
+func (p *Plugin) provisionBotWebhooks(
+	authToken, botUserID string,
+	req *botRequest,
+	recordHook func(exerciseWebhook) bool,
+) (created []createdBotWebhook, stopErr error) {
+	specs := effectiveBotWebhooks(req)
+	for i, spec := range specs {
+		label := webhookSpecLabel(spec)
+		switch spec.Type {
+		case webhookTypeIncoming:
+			if joinErr := p.addBotToChannel(botUserID, spec.ChannelID); joinErr != nil {
+				return created, fmt.Errorf("webhook %d (%s): %w", i+1, label, joinErr)
+			}
+			url, whErr := p.createIncomingWebhookFromSpec(authToken, botUserID, req.Username, spec)
+			if whErr != nil {
+				return created, fmt.Errorf("webhook %d (%s): %w", i+1, label, whErr)
+			}
+			hookID := hookIDFromPublicURL(url)
+			if !recordHook(exerciseWebhook{ID: hookID, Type: webhookTypeIncoming}) {
+				continue
+			}
+			created = append(created, createdBotWebhook{Spec: spec, HookID: hookID, IncomingURL: url})
+		case webhookTypeOutgoing:
+			hookID, outErr := p.createOutgoingWebhookFromSpec(authToken, botUserID, req.Username, spec)
+			if outErr != nil {
+				return created, fmt.Errorf("webhook %d (%s): %w", i+1, label, outErr)
+			}
+			if !recordHook(exerciseWebhook{ID: hookID, Type: webhookTypeOutgoing}) {
+				continue
+			}
+			created = append(created, createdBotWebhook{Spec: spec, HookID: hookID})
+		default:
+			return created, fmt.Errorf("webhook %d: unknown type %q", i+1, spec.Type)
+		}
+	}
+	return created, nil
+}
+
+func webhookSpecLabel(spec botWebhookSpec) string {
+	name := strings.TrimSpace(spec.DisplayName)
+	if name == "" {
+		if spec.Type == webhookTypeOutgoing {
+			name = "outgoing webhook"
+		} else {
+			name = "incoming webhook"
+		}
+	}
+	return name
+}
+
+// botWebhookApprovalLine is one webhook row on a create/manage approval card:
+// name, type, channel, plus callback / posts-as when set so approvers see
+// destination and OverrideUsername before approving.
+func (p *Plugin) botWebhookApprovalLine(n int, w botWebhookSpec) string {
+	line := fmt.Sprintf("%d. **%s** (%s) → %s", n, escapeMarkdown(webhookSpecLabel(w)), w.Type, p.channelDisplayRef(w.ChannelID))
+	if w.Type == webhookTypeOutgoing && w.CallbackURL != "" {
+		callback := escapeMarkdown(w.CallbackURL)
+		if checkSecureHTTPSURL("URL", w.CallbackURL, maxBotURLLen) == nil {
+			callback = markdownHTTPSLink(w.CallbackURL)
+		}
+		line += "\nCallback: " + callback
+	}
+	if uname := strings.TrimSpace(w.Username); uname != "" {
+		line += "\nPosts as: @" + escapeMarkdown(uname)
+	}
+	return line
+}
+
 // sendBotExtrasReply posts a thread reply with the token, webhook URLs, and any
 // partial errors that came out of bot approval. It only posts if there is
 // something to show — if all fields are empty it is a no-op.
 // The approval confirmation itself is handled by notifyRequesterInThreadCard.
 // If the reply contains a token it is scheduled for auto-deletion after 72 hours.
-func (p *Plugin) sendBotExtrasReply(req *botRequest, tokenValue string, tokenExpiresAt int64, incomingWebhookURL string, outgoingWebhookCreated bool, partialErrors []string) {
+// Returns an error when a non-empty reply could not be posted (empty or failed DM).
+func (p *Plugin) sendBotExtrasReply(req *botRequest, tokenValue string, tokenExpiresAt int64, created []createdBotWebhook, partialErrors []string) error {
 	var lines []string
 
 	if tokenValue != "" {
@@ -138,17 +267,25 @@ func (p *Plugin) sendBotExtrasReply(req *botRequest, tokenValue string, tokenExp
 				time.UnixMilli(tokenExpiresAt).UTC().Format("January 2, 2006")+" (UTC)"))
 		}
 	}
-	if incomingWebhookURL != "" {
-		lines = append(lines, fmt.Sprintf("🔗 **Incoming webhook URL:** `%s`", incomingWebhookURL))
-	}
-	if outgoingWebhookCreated {
-		name := escapeMarkdown(req.OutgoingWebhookDisplayName)
-		if name == "" {
-			name = "outgoing webhook"
+	hasSecretURL := false
+	listedHook := false
+	for _, c := range created {
+		name := escapeMarkdown(webhookSpecLabel(c.Spec))
+		switch c.Spec.Type {
+		case webhookTypeIncoming:
+			if c.IncomingURL != "" {
+				hasSecretURL = true
+				listedHook = true
+				chRef := p.channelDisplayRef(c.Spec.ChannelID)
+				lines = append(lines, fmt.Sprintf("🔗 **Incoming webhook** *%s* → %s\nURL: `%s`", name, chRef, c.IncomingURL))
+			}
+		case webhookTypeOutgoing:
+			listedHook = true
+			chRef := p.channelDisplayRef(c.Spec.ChannelID)
+			lines = append(lines, fmt.Sprintf("📤 **Outgoing webhook** *%s* → %s is now active.", name, chRef))
 		}
-		lines = append(lines, fmt.Sprintf("📤 **Outgoing webhook** *%s* is now active.", name))
 	}
-	if incomingWebhookURL != "" || outgoingWebhookCreated {
+	if listedHook {
 		lines = append(lines, fmt.Sprintf("Webhook owner: %s", p.botWebhookOwnerLabel(req)))
 	}
 	for _, e := range partialErrors {
@@ -156,7 +293,11 @@ func (p *Plugin) sendBotExtrasReply(req *botRequest, tokenValue string, tokenExp
 	}
 
 	if len(lines) == 0 {
-		return
+		return nil
+	}
+
+	if strings.TrimSpace(req.DMChannelID) == "" {
+		return fmt.Errorf("no DM channel to deliver bot extras")
 	}
 
 	post, appErr := p.API.CreatePost(&model.Post{
@@ -167,14 +308,127 @@ func (p *Plugin) sendBotExtrasReply(req *botRequest, tokenValue string, tokenExp
 	})
 	if appErr != nil {
 		p.API.LogError("failed to send bot extras reply", "user_id", req.RequesterID, "error", appErr.Error())
-		return
+		return fmt.Errorf("send bot extras reply: %s", appErr.Error())
 	}
 
 	// Incoming webhook URLs are Mattermost-generated credentials and get the
 	// same 72-hour auto-delete treatment as access tokens.
-	if tokenValue != "" || incomingWebhookURL != "" {
+	if tokenValue != "" || hasSecretURL {
 		p.scheduleTokenPostDeletion(post.Id, req.ID)
 	}
+	return nil
+}
+
+// recordBotIndexWebhooks appends provisioned hook IDs onto the bot index so
+// later disable/remove/retire can delete them.
+func (p *Plugin) recordBotIndexWebhooks(botUserID string, created []createdBotWebhook) error {
+	if len(created) == 0 {
+		return nil
+	}
+	return p.mutateBotIndex(botUserID, func(e *botIndexEntry) error {
+		if e == nil {
+			return nil
+		}
+		for _, c := range created {
+			id := strings.TrimSpace(c.HookID)
+			if id == "" {
+				continue
+			}
+			dup := false
+			for _, existing := range e.Webhooks {
+				if existing.ID == id {
+					dup = true
+					break
+				}
+			}
+			if dup {
+				continue
+			}
+			e.Webhooks = append(e.Webhooks, botIndexedWebhook{
+				Type: c.Spec.Type, ID: id, ChannelID: c.Spec.ChannelID,
+			})
+			switch c.Spec.Type {
+			case webhookTypeIncoming:
+				e.HasIncomingWebhook = true
+			case webhookTypeOutgoing:
+				e.HasOutgoingWebhook = true
+			}
+		}
+		return nil
+	})
+}
+
+// deleteBotIndexedWebhooks deletes Mattermost hooks listed on the index.
+// When channelFilter is non-nil, only hooks whose ChannelID is in the set are
+// removed. Clears matching index rows and refreshes the Has* flags.
+func (p *Plugin) deleteBotIndexedWebhooks(botUserID, adminUserID string, channelFilter map[string]struct{}) []string {
+	index, err := p.loadBotIndex(botUserID)
+	if err != nil || index == nil || len(index.Webhooks) == 0 {
+		return nil
+	}
+	var kept []botIndexedWebhook
+	var partial []string
+	for _, w := range index.Webhooks {
+		if channelFilter != nil {
+			if _, ok := channelFilter[w.ChannelID]; !ok {
+				kept = append(kept, w)
+				continue
+			}
+		}
+		if delErr := p.deleteWebhook(w.Type, w.ID, adminUserID); delErr != nil {
+			// Incoming hook IDs are secret URL path segments, and Client4
+			// transport errors embed the ID in /hooks/incoming/<id>. Redact it
+			// so it never reaches cards, DMs, or audit. Channel display is
+			// enough for operators.
+			detail := delErr.Error()
+			if w.Type == webhookTypeIncoming {
+				detail = redactHookID(detail, w.ID)
+			}
+			partial = append(partial, fmt.Sprintf("could not delete %s webhook for %s: %s",
+				w.Type, p.channelDisplayRef(w.ChannelID), detail))
+			kept = append(kept, w)
+			continue
+		}
+	}
+	_ = p.mutateBotIndex(botUserID, func(e *botIndexEntry) error {
+		if e == nil {
+			return nil
+		}
+		e.Webhooks = kept
+		e.HasIncomingWebhook = false
+		e.HasOutgoingWebhook = false
+		for _, w := range kept {
+			switch w.Type {
+			case webhookTypeIncoming:
+				e.HasIncomingWebhook = true
+			case webhookTypeOutgoing:
+				e.HasOutgoingWebhook = true
+			}
+		}
+		return nil
+	})
+	return partial
+}
+
+// ensureRequesterDM opens (or reuses) the plugin DM with the requester and
+// stores it on req when missing.
+func (p *Plugin) ensureRequesterDM(req *botRequest) {
+	if req == nil || strings.TrimSpace(req.DMChannelID) != "" || strings.TrimSpace(req.RequesterID) == "" {
+		return
+	}
+	dm, dmErr := p.API.GetDirectChannel(req.RequesterID, p.botUserID)
+	if dmErr != nil || dm == nil {
+		p.API.LogWarn("failed to open DM for bot extras delivery", "user_id", req.RequesterID, "error", errString(dmErr))
+		return
+	}
+	req.DMChannelID = dm.Id
+}
+
+func errString(appErr *model.AppError) string {
+	if appErr == nil {
+		return ""
+	}
+	return appErr.Error()
 }
 
 // scheduleTokenPostDeletion persists the post to a KV registry and fires a

@@ -643,27 +643,40 @@ test.describe('approval', () => {
 });
 
 test('channel header menu "Request a Channel" opens the modal and submits', async ({hub, page}) => {
-    const requester = await hub.createUser();
-    const displayName = uid('Modal ');
-    await login(page, hub, requester.username);
-    await openChannel(page, hub, 'town-square');
+    // Menu item is hidden only when the scheme grants BOTH create_public_channel
+    // and create_private_channel. Strip both from team_user so a regular member
+    // still sees it (stripping either one alone would also show it).
+    const admin = await hub.client(ADMIN);
+    const teamUser = await admin.getRoleByName('team_user');
+    const withoutCreate = teamUser.permissions.filter(
+        (p) => p !== 'create_public_channel' && p !== 'create_private_channel',
+    );
+    await admin.patchRole(teamUser.id, {permissions: withoutCreate});
+    try {
+        const requester = await hub.createUser();
+        const displayName = uid('Modal ');
+        await login(page, hub, requester.username);
+        await openChannel(page, hub, 'town-square');
 
-    await page.locator('#channelHeaderTitle').click();
-    await page.getByRole('menuitem', {name: 'More actions'}).hover();
-    await page.getByRole('menuitem', {name: 'Request a Channel'}).click();
+        await page.locator('#channelHeaderTitle').click();
+        await page.getByRole('menuitem', {name: 'More actions'}).hover();
+        await page.getByRole('menuitem', {name: 'Request a Channel'}).click();
 
-    const dialog = page.getByRole('dialog', {name: 'Request a Channel'});
-    await expect(dialog).toBeVisible();
-    await dialog.getByLabel('Domain prefix').selectOption('team-');
-    await dialog.getByLabel('Channel name', {exact: true}).fill(displayName);
-    await dialog.getByLabel('Purpose (optional)').fill('From the modal');
-    await dialog.getByLabel('Visibility').selectOption('P');
-    await dialog.getByRole('button', {name: 'Submit request'}).click();
-    await expect(dialog.getByText(SUBMITTED)).toBeVisible();
+        const dialog = page.getByRole('dialog', {name: 'Request a Channel'});
+        await expect(dialog).toBeVisible();
+        await dialog.getByLabel('Domain prefix').selectOption('team-');
+        await dialog.getByLabel('Channel name', {exact: true}).fill(displayName);
+        await dialog.getByLabel('Purpose (optional)').fill('From the modal');
+        await dialog.getByLabel('Visibility').selectOption('P');
+        await dialog.getByRole('button', {name: 'Submit request'}).click();
+        await expect(dialog.getByText(SUBMITTED)).toBeVisible();
 
-    const card = await hub.findCard(displayName);
-    const record = (await hub.kv<StoredChannelRequest>(`request_${cardRequestId(card)}`))!;
-    expect(record).toMatchObject({requester_id: requester.id, name: `team-${displayName.toLowerCase().replace(/ /g, '-')}`, purpose: 'From the modal', channel_type: 'P'});
+        const card = await hub.findCard(displayName);
+        const record = (await hub.kv<StoredChannelRequest>(`request_${cardRequestId(card)}`))!;
+        expect(record).toMatchObject({requester_id: requester.id, name: `team-${displayName.toLowerCase().replace(/ /g, '-')}`, purpose: 'From the modal', channel_type: 'P'});
+    } finally {
+        await admin.patchRole(teamUser.id, {permissions: teamUser.permissions});
+    }
 });
 
 test.describe('plugin bot and channel defaults per prefix', () => {

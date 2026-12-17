@@ -72,17 +72,17 @@
             },
             {
                 "key": "BotComplianceEnabled",
-                "display_name": "Require bot compliance acceptance",
+                "display_name": "Require bot Terms acceptance",
                 "type": "bool",
-                "default": true,
-                "help_text": "When enabled, a bot requester must tick a box accepting the compliance statement below before the request is submitted. The acceptance, its time and the exact text are kept with the request and in its audit history. Agents (MCP) can't submit bot requests while this is on."
+                "default": false,
+                "help_text": "Opt in: when enabled, a bot requester must accept the Terms document before the request is submitted. Choose built-in defaults or your own sections below. Acceptance time and exact text are kept with the request and in audit history. Agents (MCP) can't submit bot requests while this is on."
             },
             {
-                "key": "BotComplianceStatement",
-                "display_name": "Bot compliance statement",
-                "type": "longtext",
+                "key": "BotComplianceSections",
+                "display_name": "Bot Terms",
+                "type": "custom",
                 "default": "",
-                "help_text": "The statement bot requesters accept. Leave blank for the built-in statement: the requester won't misuse the bot and is responsible for everything done with it, its tokens and its webhooks. Changing it doesn't change what earlier requesters accepted."
+                "help_text": "Shown when Require bot Terms acceptance is on. Use the built-in pack, or switch to Custom and edit title/body sections. Requesters see one scrollable Terms page (not one page per section). Leave Custom empty only while using built-in. Changing Terms does not rewrite what earlier requesters accepted."
             },
             {
                 "key": "BotQuestionnaireRequired",
@@ -117,7 +117,7 @@
                 "display_name": "Allow bug and feedback reports",
                 "type": "bool",
                 "default": true,
-                "help_text": "When enabled, any user can file a bug or feedback report about Request Hub. Reports post to the audit channel for System Admins to acknowledge (not approve/deny)."
+                "help_text": "When enabled, any user can file a bug or feedback report about Request Hub. Reports post to Mattermost: Bug Reports (System Admins only) for acknowledge (not approve/deny). Thread replies relay both ways after acknowledge."
             },
             {
                 "key": "AllowBotTransferRequests",

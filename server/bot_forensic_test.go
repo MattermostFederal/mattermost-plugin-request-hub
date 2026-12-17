@@ -693,11 +693,17 @@ func TestScrubForensicExportURLs(t *testing.T) {
 		"questionnaire":        questionnaire(),
 	})
 	require.NoError(t, err)
+	incomingHookID := "incoming-secret-hook-id"
+	outgoingHookID := "outgoing-hook-id"
 	fx := &forensicExport{
 		BotID: "b1",
 		Index: &botIndexEntry{
 			IntegrationURL: rawURL, ArchitectureURL: "https://" + "a:b@" + "docs.example/a?q=1",
 			Questionnaire: questionnaire(),
+			Webhooks: []botIndexedWebhook{
+				{Type: webhookTypeIncoming, ID: incomingHookID, ChannelID: "ch1"},
+				{Type: webhookTypeOutgoing, ID: outgoingHookID, ChannelID: "ch2"},
+			},
 		},
 		History: &requestHistory{RequestID: "r1", Request: req},
 	}
@@ -709,6 +715,13 @@ func TestScrubForensicExportURLs(t *testing.T) {
 	require.Equal(t, "https://docs.example/doc", out.Index.Questionnaire.Answers[1].Value)
 	require.Equal(t, "builds?token=kept", out.Index.Questionnaire.Answers[2].Value)
 	require.Equal(t, archAnswer, fx.Index.Questionnaire.Answers[1].Value, "original answers are not mutated")
+
+	// An incoming hook's ID is its secret URL; it must be blanked in the
+	// export while the outgoing ID (not a secret) is kept for traceability.
+	require.Empty(t, out.Index.Webhooks[0].ID, "incoming hook ID is blanked")
+	require.Equal(t, "ch1", out.Index.Webhooks[0].ChannelID, "incoming hook channel is kept")
+	require.Equal(t, outgoingHookID, out.Index.Webhooks[1].ID, "outgoing hook ID is kept")
+	require.Equal(t, incomingHookID, fx.Index.Webhooks[0].ID, "original hook ID is not mutated")
 
 	var snap struct {
 		IntegrationEndpoint string                `json:"integration_endpoint"`
@@ -725,4 +738,12 @@ func TestScrubForensicExportURLs(t *testing.T) {
 	require.Equal(t, "builds?token=kept", snap.Questionnaire.Answers[2].Value)
 	require.Equal(t, "Acme", snap.Questionnaire.Template)
 	require.NotContains(t, string(out.History.Request), "secret")
+
+	// The whole export is serialized into forensic.json and the
+	// /audit/bot_forensic response, so the incoming hook ID must not survive
+	// anywhere in it.
+	full, err := json.Marshal(out)
+	require.NoError(t, err)
+	require.NotContains(t, string(full), incomingHookID)
+	require.Contains(t, string(full), outgoingHookID)
 }

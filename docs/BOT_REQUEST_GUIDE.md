@@ -91,14 +91,13 @@ data ingestion and hosting environment declared for them then.
 
 #### Compliance statement
 
-Unless a System Admin has turned it off, **Submit request** opens the Terms and
-Conditions. Tick **I have read and agree to the Terms and Conditions above.**
-and click **Agree and submit**. By default they say the bot is for authorized
-use only, that you are responsible for everything done with it, its tokens and
-its webhooks, that you will protect its credentials, and that what you declared
-is accurate; your organization may have replaced them with its own wording. The request keeps the
+When a System Admin has turned **Require bot Terms acceptance** on, **Submit
+request** opens the Terms and Conditions. Tick each required section checkbox
+and click **Agree and submit**. The built-in pack covers authorized use,
+responsibility, credentials, least privilege, audit, and accuracy; your
+organization may have replaced it with its own sections. The request keeps the
 exact text you accepted and when, and both are in its audit history. If the
-statement changes while the form is open, submitting asks you to read it again.
+Terms change while the form is open, submitting asks you to read them again.
 
 #### Optional: Access token
 
