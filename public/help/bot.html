@@ -103,7 +103,7 @@
                 </tr>
                 <tr>
                     <td><strong>Home team</strong> / <strong>Home channel</strong></td>
-                    <td>From teams and channels you belong to. The form starts on the ones you are in. On approval the bot joins both, even without a webhook. A home is not a sandbox: a token can still reach anything the bot account can.</td>
+                    <td>From teams and channels you belong to. Nothing is preselected; you must pick both. On approval the bot joins them, even without a webhook. A home is not a sandbox: a token can still reach anything the bot account can.</td>
                 </tr>
             </tbody>
         </table>
@@ -132,11 +132,11 @@
                 </tr>
                 <tr>
                     <td><strong>Incoming webhook</strong></td>
-                    <td>Posts <em>into</em> Mattermost as this bot. Target channel is the home channel.</td>
+                    <td>Posts <em>into</em> Mattermost as this bot. Each webhook row picks its own channel from the teams/channels on the request (not always the home channel).</td>
                 </tr>
                 <tr>
                     <td><strong>Outgoing webhook</strong></td>
-                    <td>Forwards messages from the home channel to an <code>https://</code> callback URL (e.g. a pipeline trigger).</td>
+                    <td>Forwards messages from the channel on that row to an <code>https://</code> callback URL (e.g. a pipeline trigger). Same per-row channel picker as incoming.</td>
                 </tr>
             </tbody>
         </table>
@@ -149,7 +149,7 @@
         <p>
             When a System Admin turns on <em>Require bot Terms acceptance</em>, <em>Submit request</em> opens the Terms pack.
             Tick each required section and click <em>Agree and submit</em>. The request stores the exact text and time you accepted;
-            the approval card and audit history show it. If Terms change while the form is open, you must accept again.
+            the approval card shows status and a short hash only (not the full text or time). If Terms change while the form is open, you must accept again.
             Slash commands need <code>--accept-compliance</code>. Agents cannot submit bot requests while Terms are required.
         </p>
 
@@ -196,7 +196,7 @@
             <li><strong>Home membership:</strong> approval already adds the bot to its home team and channel.</li>
             <li><strong>Other teams:</strong> to put the same bot on additional teams, use <a href="team-member.html" data-nav="team_member">Request Team Members</a> and search for the bot username.</li>
             <li><strong>Transfer / retire:</strong> when <em>Bot transfer / retire</em> is enabled under Allowed request types, an eligible owner can request a governed handoff or retirement (same two-step path). See <a href="admin.html" data-nav="configure">Configure</a>.</li>
-            <li><strong>Compromised token:</strong> rotate under System Console → User Management → Bot Accounts and revoke the old token. The plugin does not store tokens after delivery.</li>
+            <li><strong>Compromised token:</strong> rotate under the Product menu → Integrations → Bot Accounts and revoke the old token. The plugin does not store tokens after delivery.</li>
         </ul>
 
     </main>

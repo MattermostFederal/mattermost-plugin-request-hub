@@ -122,31 +122,50 @@ async function fetchGroups(): Promise<GroupOption[]> {
     }
 }
 
-async function fetchGroupMembers(groupId: string): Promise<GroupMember[]> {
+type GroupMembersResult = {
+    members: GroupMember[];
+    error?: string;
+};
+
+async function fetchGroupMembers(groupId: string): Promise<GroupMembersResult> {
+    const perPage = 200;
+    const maxPages = 20;
+    const all: GroupMember[] = [];
     try {
-        const response = await fetch(`/api/v4/groups/${encodeURIComponent(groupId)}/members?page=0&per_page=200`, {
-            credentials: 'same-origin',
-            headers: mmHeaders(),
-        });
-        if (!response.ok) {
-            return [];
+        for (let page = 0; page < maxPages; page++) {
+            const response = await fetch(
+                `/api/v4/groups/${encodeURIComponent(groupId)}/members?page=${page}&per_page=${perPage}`,
+                {
+                    credentials: 'same-origin',
+                    headers: mmHeaders(),
+                },
+            );
+            if (!response.ok) {
+                return {members: [], error: `Could not load members (${response.status})`};
+            }
+            const data = await response.json();
+            const batch = Array.isArray(data) ? data : data?.members;
+            if (!Array.isArray(batch)) {
+                return {members: [], error: 'Could not load members'};
+            }
+            for (const u of batch as GroupMember[]) {
+                if (u?.id && u.username) {
+                    all.push({
+                        id: u.id,
+                        username: u.username || '',
+                        first_name: u.first_name,
+                        last_name: u.last_name,
+                    });
+                }
+            }
+            if (batch.length < perPage) {
+                break;
+            }
         }
-        const data = await response.json();
-        const members = Array.isArray(data) ? data : data?.members;
-        if (!Array.isArray(members)) {
-            return [];
-        }
-        return members.
-            map((u: GroupMember) => ({
-                id: u.id,
-                username: u.username || '',
-                first_name: u.first_name,
-                last_name: u.last_name,
-            })).
-            filter((u: GroupMember) => Boolean(u.id && u.username)).
-            sort((a: GroupMember, b: GroupMember) => a.username.localeCompare(b.username));
+        all.sort((a, b) => a.username.localeCompare(b.username));
+        return {members: all};
     } catch {
-        return [];
+        return {members: [], error: 'Could not load members'};
     }
 }
 
@@ -365,6 +384,9 @@ export const SecurityApproverGroupSetting: React.FC<Props> = (props) => {
     const searchTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
     const searchSeq = useRef(0);
     const membersSeq = useRef(0);
+    // Track the selected group id for mutation refresh so a mid-flight
+    // selection change does not apply add/remove results to the wrong group.
+    const selectedGroupIdRef = useRef<string | undefined>(undefined);
     const listId = `${props.id}-group-options`;
 
     const reloadGroups = useCallback(async () => {
@@ -396,12 +418,18 @@ export const SecurityApproverGroupSetting: React.FC<Props> = (props) => {
     }, [mode, reloadGroups]);
 
     const current = (value || '').trim() || DEFAULT_SECURITY_GROUP;
+    // Prefer exact handle (name) over display_name so two groups that share
+    // a friendly label do not resolve to the wrong membership list.
     const matched = useMemo(() => {
         const want = draft.trim().toLowerCase() || current.toLowerCase();
-        return groups.find((g) =>
-            g.name.toLowerCase() === want || g.display_name.toLowerCase() === want,
-        );
+        const byName = groups.find((g) => g.name.toLowerCase() === want);
+        if (byName) {
+            return byName;
+        }
+        return groups.find((g) => g.display_name.toLowerCase() === want);
     }, [groups, draft, current]);
+
+    selectedGroupIdRef.current = matched?.id;
 
     const isCustom = matched?.source === 'custom';
     const canEditMembers = Boolean(matched && isCustom && allowCustom && !disabled);
@@ -410,21 +438,28 @@ export const SecurityApproverGroupSetting: React.FC<Props> = (props) => {
         const seq = ++membersSeq.current;
         setMembersLoading(true);
         setMembersError('');
-        const list = await fetchGroupMembers(groupId);
+        const result = await fetchGroupMembers(groupId);
 
         // Drop stale responses: a newer load started, or the selected group changed.
-        if (seq !== membersSeq.current || matched?.id !== groupId) {
+        if (seq !== membersSeq.current || selectedGroupIdRef.current !== groupId) {
             return;
         }
-        setMembers(list);
+        if (result.error) {
+            setMembers([]);
+            setMembersError(result.error);
+            setMembersLoading(false);
+            return;
+        }
+        setMembers(result.members);
         setMembersLoading(false);
-    }, [matched?.id]);
+    }, []);
 
     useEffect(() => {
         if (mode !== 'usergroup' || !matched?.id) {
             membersSeq.current += 1;
             setMembers([]);
             setMembersLoading(false);
+            setMembersError('');
             return;
         }
         loadMembers(matched.id);
@@ -474,12 +509,13 @@ export const SecurityApproverGroupSetting: React.FC<Props> = (props) => {
     };
 
     const addUser = async (user: UserHit) => {
-        if (!matched?.id || memberBusy) {
+        const groupId = matched?.id;
+        if (!groupId || memberBusy) {
             return;
         }
         setMemberBusy(true);
         setMembersError('');
-        const err = await addGroupMembers(matched.id, [user.id]);
+        const err = await addGroupMembers(groupId, [user.id]);
         if (err) {
             setMembersError(err);
             setMemberBusy(false);
@@ -487,23 +523,32 @@ export const SecurityApproverGroupSetting: React.FC<Props> = (props) => {
         }
         setUserQuery('');
         setUserHits([]);
-        await loadMembers(matched.id);
+        if (selectedGroupIdRef.current !== groupId) {
+            setMemberBusy(false);
+            return;
+        }
+        await loadMembers(groupId);
         setMemberBusy(false);
     };
 
     const removeUser = async (userId: string) => {
-        if (!matched?.id || memberBusy) {
+        const groupId = matched?.id;
+        if (!groupId || memberBusy) {
             return;
         }
         setMemberBusy(true);
         setMembersError('');
-        const err = await removeGroupMembers(matched.id, [userId]);
+        const err = await removeGroupMembers(groupId, [userId]);
         if (err) {
             setMembersError(err);
             setMemberBusy(false);
             return;
         }
-        await loadMembers(matched.id);
+        if (selectedGroupIdRef.current !== groupId) {
+            setMemberBusy(false);
+            return;
+        }
+        await loadMembers(groupId);
         setMemberBusy(false);
     };
 

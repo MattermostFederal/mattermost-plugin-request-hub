@@ -39,6 +39,24 @@
         });
     }
 
+    // Sidebar links disappear; inline prose links become plain text so the
+    // surrounding sentence still reads (e.g. "standalone webhooks" stays).
+    function hideOrUnwrapLinks(selector) {
+        document.querySelectorAll(selector).forEach(function (el) {
+            if (el.closest('aside.sidebar nav')) {
+                el.hidden = true;
+                el.style.display = 'none';
+                return;
+            }
+            if (el.tagName === 'A' && el.parentNode) {
+                el.parentNode.replaceChild(document.createTextNode(el.textContent || ''), el);
+                return;
+            }
+            el.hidden = true;
+            el.style.display = 'none';
+        });
+    }
+
     function enabled(cfg, key) {
         if (key === 'enable_mcp') {
             return !!cfg.enable_mcp;
@@ -76,8 +94,10 @@
                 }
             }
             if (!cfg.enable_mcp) {
-                hide('a[data-nav="agents"]');
+                // Hide the whole "(see AI agents)" wrapper first, then any
+                // remaining Agents nav / orphan links.
                 hide('[data-nav-agents-ref]');
+                hideOrUnwrapLinks('a[data-nav="agents"]');
             }
 
             var typeKeys = [
@@ -86,13 +106,17 @@
             ];
             typeKeys.forEach(function (key) {
                 if (!enabled(cfg, key)) {
-                    hide('a[data-nav="' + key + '"]');
+                    // Shared Teams nav (data-nav="team") also covers Team Admin
+                    // docs; keep it when team_admin is still on.
+                    if (!(key === 'team' && enabled(cfg, 'team_admin'))) {
+                        hideOrUnwrapLinks('a[data-nav="' + key + '"]');
+                    }
                     hide('[data-nav-type="' + key + '"]');
                 }
             });
             // Teams nav link stays if either team or team_admin is on.
             if (!anyEnabled(cfg, ['team', 'team_admin'])) {
-                hide('a[data-nav="team"]');
+                hideOrUnwrapLinks('a[data-nav="team"]');
             }
 
             var gates = pageGates[page];

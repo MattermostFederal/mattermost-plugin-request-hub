@@ -417,6 +417,23 @@ func (p *Plugin) OnConfigurationChange() error {
 	// schema defaults that later preserve checks would misread as intentional.
 	storedPluginConfig := p.API.GetPluginConfig()
 
+	// Fill section-schema defaults in memory before any SavePluginConfig so
+	// legacy/Terms/prefix saves never persist missing Allow* toggles as false
+	// (MM-68276 gap). Persist later if still dirty after those one-shots.
+	sectionDefaultsDirty := applyMissingSectionSchemaDefaults(configuration, storedPluginConfig)
+
+	// Carry a stored legacy BotComplianceStatement through pre-conversion
+	// saves: configurationToMap omits that key, and wiping it before the
+	// Terms conversion commits would lose the only copy on a failed save.
+	withLegacyStatement := func(cfgMap map[string]any) {
+		if migrated, _ := p.API.KVGet(kvBotComplianceStatementMigrated); migrated != nil {
+			return
+		}
+		if statement := legacyBotComplianceStatement(storedPluginConfig); statement != "" {
+			cfgMap["botcompliancestatement"] = statement
+		}
+	}
+
 	// One-shot: v0.8 changed several schema defaults (two-step mode, custom
 	// approver groups, pending limit, audit detail). The server applies a new
 	// default to any key an upgrade never persisted, which would change a live
@@ -432,12 +449,16 @@ func (p *Plugin) OnConfigurationChange() error {
 				_ = p.API.KVDelete(kvNewInstallDefaultsV1)
 				p.API.LogWarn("channel-requests: failed to serialize config for default preservation",
 					"error", mapErr.Error())
-			} else if appErr := p.API.SavePluginConfig(cfgMap); appErr != nil {
-				_ = p.API.KVDelete(kvNewInstallDefaultsV1)
-				p.API.LogWarn("channel-requests: failed to persist default preservation",
-					"error", appErr.Error())
 			} else {
-				p.API.LogInfo("channel-requests: preserved pre-0.8 setting defaults for upgrade that never stored them")
+				withLegacyStatement(cfgMap)
+				if appErr := p.API.SavePluginConfig(cfgMap); appErr != nil {
+					_ = p.API.KVDelete(kvNewInstallDefaultsV1)
+					p.API.LogWarn("channel-requests: failed to persist default preservation",
+						"error", appErr.Error())
+				} else {
+					sectionDefaultsDirty = false
+					p.API.LogInfo("channel-requests: preserved pre-0.8 setting defaults for upgrade that never stored them")
+				}
 			}
 		} else {
 			_ = p.API.KVSet(kvNewInstallDefaultsV1, []byte("1"))
@@ -457,12 +478,16 @@ func (p *Plugin) OnConfigurationChange() error {
 				_ = p.API.KVDelete(kvBotComplianceEnabledPreserveV1)
 				p.API.LogWarn("channel-requests: failed to serialize config for BotComplianceEnabled preserve",
 					"error", mapErr.Error())
-			} else if appErr := p.API.SavePluginConfig(cfgMap); appErr != nil {
-				_ = p.API.KVDelete(kvBotComplianceEnabledPreserveV1)
-				p.API.LogWarn("channel-requests: failed to persist BotComplianceEnabled preserve",
-					"error", appErr.Error())
 			} else {
-				p.API.LogInfo("channel-requests: preserved Require bot Terms acceptance=true for upgrade that never stored the setting")
+				withLegacyStatement(cfgMap)
+				if appErr := p.API.SavePluginConfig(cfgMap); appErr != nil {
+					_ = p.API.KVDelete(kvBotComplianceEnabledPreserveV1)
+					p.API.LogWarn("channel-requests: failed to persist BotComplianceEnabled preserve",
+						"error", appErr.Error())
+				} else {
+					sectionDefaultsDirty = false
+					p.API.LogInfo("channel-requests: preserved Require bot Terms acceptance=true for upgrade that never stored the setting")
+				}
 			}
 		} else {
 			_ = p.API.KVSet(kvBotComplianceEnabledPreserveV1, []byte("1"))
@@ -482,12 +507,16 @@ func (p *Plugin) OnConfigurationChange() error {
 				_ = p.API.KVDelete(kvPrefixMaxLenV48)
 				p.API.LogWarn("channel-requests: failed to serialize config for prefix max-length migration",
 					"error", mapErr.Error())
-			} else if appErr := p.API.SavePluginConfig(cfgMap); appErr != nil {
-				_ = p.API.KVDelete(kvPrefixMaxLenV48)
-				p.API.LogWarn("channel-requests: failed to persist prefix max-length migration",
-					"error", appErr.Error())
 			} else {
-				p.API.LogInfo("channel-requests: migrated ChannelNamePrefixes suffix max from 24 to 48")
+				withLegacyStatement(cfgMap)
+				if appErr := p.API.SavePluginConfig(cfgMap); appErr != nil {
+					_ = p.API.KVDelete(kvPrefixMaxLenV48)
+					p.API.LogWarn("channel-requests: failed to persist prefix max-length migration",
+						"error", appErr.Error())
+				} else {
+					sectionDefaultsDirty = false
+					p.API.LogInfo("channel-requests: migrated ChannelNamePrefixes suffix max from 24 to 48")
+				}
 			}
 		} else {
 			_ = p.API.KVSet(kvPrefixMaxLenV48, []byte("1"))
@@ -519,13 +548,17 @@ func (p *Plugin) OnConfigurationChange() error {
 					p.API.LogWarn("channel-requests: failed to serialize config for BotComplianceStatement migration",
 						"error", mapErr.Error())
 				} else {
+					// Clear both casings: configurationToMap lowercases keys,
+					// and older stores may still hold the PascalCase form.
 					delete(cfgMap, "BotComplianceStatement")
-					cfgMap["BotComplianceStatement"] = ""
+					delete(cfgMap, "botcompliancestatement")
+					cfgMap["botcompliancestatement"] = ""
 					if appErr := p.API.SavePluginConfig(cfgMap); appErr != nil {
 						_ = p.API.KVDelete(kvBotComplianceStatementMigrated)
 						p.API.LogWarn("channel-requests: failed to persist BotComplianceStatement migration",
 							"error", appErr.Error())
 					} else {
+						sectionDefaultsDirty = false
 						p.API.LogInfo("channel-requests: migrated BotComplianceStatement into BotComplianceSections")
 					}
 				}
@@ -535,14 +568,12 @@ func (p *Plugin) OnConfigurationChange() error {
 		}
 	}
 
-	// Mattermost servers that predate MM-68276 only apply schema defaults from
-	// top-level settings_schema.settings, not settings_schema.sections. With
-	// the console redesign every setting lives under sections, so bools that
-	// default true load as false on those servers (notably 11.3). Pin missing
-	// defaults into the store whenever those keys were never written — including
-	// when ApprovalTeam/prefixes are already seeded (e2e and first-time console
-	// setup), which looksLikePriorPluginInstall treats as an upgrade.
-	if applyMissingSectionSchemaDefaults(configuration, storedPluginConfig) {
+	// Persist section-schema defaults applied at the start of this load when
+	// no earlier SavePluginConfig already wrote them. Mattermost servers that
+	// predate MM-68276 only apply top-level settings_schema.settings defaults;
+	// with the console redesign every setting lives under sections, so bools
+	// that default true would otherwise load as false (notably 11.3).
+	if sectionDefaultsDirty {
 		if cfgMap, mapErr := configurationToMap(configuration); mapErr != nil {
 			p.API.LogWarn("channel-requests: failed to serialize config for section schema defaults",
 				"error", mapErr.Error())
@@ -895,6 +926,7 @@ func applyMissingSectionSchemaDefaults(c *configuration, stored map[string]any) 
 
 	setString("SecurityApproverGroup", &c.SecurityApproverGroup, defaultSecurityApproverGroup)
 	setString("SecurityApproverAttribute", &c.SecurityApproverAttribute, defaultSecurityApproverAttribute)
+	setString("BotQuestionnaireCardFields", &c.BotQuestionnaireCardFields, "data")
 
 	// Fresh installs only: upgrades rely on preserveLegacySettingDefaults for
 	// these four so a missing key keeps the pre-0.8 value instead of the new

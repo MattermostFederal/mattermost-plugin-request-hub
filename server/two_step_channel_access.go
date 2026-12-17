@@ -554,7 +554,8 @@ func (p *Plugin) ensureApproverSecurityGroup() {
 	group, _, err := p.lookupApproverGroup(name)
 	if err != nil {
 		// Can't confirm the pool (e.g. LDAP listing failed); don't risk a
-		// duplicate. The next sync pass retries.
+		// duplicate. Recovery needs a plugin/server restart or a two-step
+		// pool settings change that re-runs ensure.
 		p.API.LogDebug("two-step channel access: skipped security group auto-create; lookup failed",
 			"group", name, "error", err.Error())
 		return

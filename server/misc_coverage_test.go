@@ -367,6 +367,7 @@ func TestOnConfigurationChange_NoLegacySuffixMaxJustMarksDone(t *testing.T) {
 		"allowwebhooktransferrequests": true,
 		"securityapprovergroup":        defaultSecurityApproverGroup,
 		"securityapproverattribute":    defaultSecurityApproverAttribute,
+		"botquestionnairecardfields":   "data",
 	}).Maybe()
 	api.On("KVGet", kvPrefixMaxLenV48).Return(nil, nil)
 	api.On("KVSet", kvPrefixMaxLenV48, []byte("1")).Return(nil)

@@ -312,6 +312,7 @@ func TestApplyMissingSectionSchemaDefaults(t *testing.T) {
 	require.False(t, cfg.AllowTeamGuestRequests)
 	require.Equal(t, twoStepModeUserGroup, cfg.TwoStepApproverMode)
 	require.Equal(t, defaultSecurityApproverGroup, cfg.SecurityApproverGroup)
+	require.Equal(t, "data", cfg.BotQuestionnaireCardFields)
 	require.Equal(t, "10", cfg.MaxPendingRequestsPerUser)
 	require.Equal(t, "all", cfg.AuditChannelDetail)
 
@@ -349,7 +350,8 @@ func TestApplyMissingSectionSchemaDefaults(t *testing.T) {
 		"allowbottransferrequests": true, "allowwebhooktransferrequests": true,
 		"allowcustomapprovergroups": true, "twostepapprovermode": "usergroup",
 		"securityapprovergroup": "security-approvers", "securityapproverattribute": "security_approver",
-		"maxpendingrequestsperuser": "10", "auditchanneldetail": "all",
+		"botquestionnairecardfields": "data",
+		"maxpendingrequestsperuser":  "10", "auditchanneldetail": "all",
 	}
 	require.False(t, applyMissingSectionSchemaDefaults(&configuration{}, allPersisted))
 }

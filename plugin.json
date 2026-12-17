@@ -192,14 +192,14 @@
                         "display_name": "Bot questionnaire card fields",
                         "type": "text",
                         "default": "data",
-                        "help_text": "Field names from the questionnaire template whose answers are shown on the approval card and in the security spreadsheet export, separated by commas (at most 6). Every answer is always posted in the approval thread."
+                        "help_text": "Field names from the questionnaire template whose answers are shown on the approval card and in the security spreadsheet export, separated by commas (at most 6). Default is data. Every answer is always posted in the approval thread."
                     }
                 ]
             },
             {
                 "key": "TwoStepApproval",
                 "title": "Two-step approval (bots and webhooks)",
-                "header": "Bot and webhook requests need two different people: a security approver, then a System Admin. Choose the security pool here.",
+                "header": "When Two-step review is on, bot and webhook requests need two different people: a security approver, then a System Admin. Choose the security pool here.",
                 "settings": [
                     {
                         "key": "TwoStepApproverMode",
@@ -392,7 +392,7 @@
                         "display_name": "Offer tools to Agents",
                         "type": "bool",
                         "default": false,
-                        "help_text": "When true, the Mattermost Agents plugin can list prefixes, file requests of every type on a user's behalf and look up pending ones, under the same rules and per-type settings as the request forms. Every request goes to the approvers, including System Admins' requests. Agents can never approve or deny. Takes effect on save; per-tool access is managed in Agents' System Console."
+                        "help_text": "When true, the Mattermost Agents plugin can list prefixes, file requests for each enabled type that has a tool (not bug reports or transfer/retire), and look up pending ones, under the same rules and per-type settings as the request forms. Every request goes to the approvers, including System Admins' requests. Agents can never approve or deny. Takes effect on save; per-tool access is managed in Agents' System Console."
                     }
                 ]
             }

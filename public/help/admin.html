@@ -155,7 +155,7 @@
 
         <h2 id="bot-token-transfer">7. Bot tokens and ownership transfers</h2>
         <ul>
-            <li><strong>Bot token lifetime</strong> (1 to 12 months, default 12): how long an access token issued with an approved bot request lasts. Only affects tokens issued after you change it. Needs Mattermost 11.9 or later for expiry reminders.</li>
+            <li><strong>Bot token lifetime</strong> (1 to 12 months, default 12): how long an access token issued with an approved bot request lasts. Only affects tokens issued after you change it. On Mattermost before 11.9, tokens never expire and this setting has no effect. Needs 11.9 or later for expiry and reminders.</li>
             <li><strong>Bot transfer / retire</strong> (in Allowed request types): lets an eligible owner request a governed handoff or retirement. Same two-step approval as new bots.</li>
         </ul>
         <p><img src="images/admin/limits-expiry.png" alt="Pending limits, request expiry, and bot token lifetime" width="720"></p>
