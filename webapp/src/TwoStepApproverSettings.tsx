@@ -127,46 +127,58 @@ type GroupMembersResult = {
     error?: string;
 };
 
+async function fetchGroupMembersPage(groupId: string, page: number, perPage: number): Promise<GroupMembersResult> {
+    try {
+        const response = await fetch(
+            `/api/v4/groups/${encodeURIComponent(groupId)}/members?page=${page}&per_page=${perPage}`,
+            {
+                credentials: 'same-origin',
+                headers: mmHeaders(),
+            },
+        );
+        if (!response.ok) {
+            return {members: [], error: `Could not load members (${response.status})`};
+        }
+        const data = await response.json();
+        const batch = Array.isArray(data) ? data : data?.members;
+        if (!Array.isArray(batch)) {
+            return {members: [], error: 'Could not load members'};
+        }
+        const members = (batch as GroupMember[]).
+            filter((u) => Boolean(u?.id && u.username)).
+            map((u) => ({
+                id: u.id,
+                username: u.username || '',
+                first_name: u.first_name,
+                last_name: u.last_name,
+            }));
+        return {members};
+    } catch {
+        return {members: [], error: 'Could not load members'};
+    }
+}
+
 async function fetchGroupMembers(groupId: string): Promise<GroupMembersResult> {
     const perPage = 200;
     const maxPages = 20;
     const all: GroupMember[] = [];
-    try {
-        for (let page = 0; page < maxPages; page++) {
-            const response = await fetch(
-                `/api/v4/groups/${encodeURIComponent(groupId)}/members?page=${page}&per_page=${perPage}`,
-                {
-                    credentials: 'same-origin',
-                    headers: mmHeaders(),
-                },
-            );
-            if (!response.ok) {
-                return {members: [], error: `Could not load members (${response.status})`};
-            }
-            const data = await response.json();
-            const batch = Array.isArray(data) ? data : data?.members;
-            if (!Array.isArray(batch)) {
-                return {members: [], error: 'Could not load members'};
-            }
-            for (const u of batch as GroupMember[]) {
-                if (u?.id && u.username) {
-                    all.push({
-                        id: u.id,
-                        username: u.username || '',
-                        first_name: u.first_name,
-                        last_name: u.last_name,
-                    });
-                }
-            }
-            if (batch.length < perPage) {
-                break;
-            }
+    const load = async (page: number): Promise<GroupMembersResult> => {
+        if (page >= maxPages) {
+            all.sort((a, b) => a.username.localeCompare(b.username));
+            return {members: all};
         }
-        all.sort((a, b) => a.username.localeCompare(b.username));
-        return {members: all};
-    } catch {
-        return {members: [], error: 'Could not load members'};
-    }
+        const result = await fetchGroupMembersPage(groupId, page, perPage);
+        if (result.error) {
+            return result;
+        }
+        all.push(...result.members);
+        if (result.members.length < perPage) {
+            all.sort((a, b) => a.username.localeCompare(b.username));
+            return {members: all};
+        }
+        return load(page + 1);
+    };
+    return load(0);
 }
 
 async function searchUsers(term: string): Promise<UserHit[]> {
@@ -384,6 +396,7 @@ export const SecurityApproverGroupSetting: React.FC<Props> = (props) => {
     const searchTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
     const searchSeq = useRef(0);
     const membersSeq = useRef(0);
+
     // Track the selected group id for mutation refresh so a mid-flight
     // selection change does not apply add/remove results to the wrong group.
     const selectedGroupIdRef = useRef<string | undefined>(undefined);
@@ -418,6 +431,7 @@ export const SecurityApproverGroupSetting: React.FC<Props> = (props) => {
     }, [mode, reloadGroups]);
 
     const current = (value || '').trim() || DEFAULT_SECURITY_GROUP;
+
     // Prefer exact handle (name) over display_name so two groups that share
     // a friendly label do not resolve to the wrong membership list.
     const matched = useMemo(() => {
