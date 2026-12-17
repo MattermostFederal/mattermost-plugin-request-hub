@@ -275,7 +275,7 @@ func TestOnConfigurationChange_MigratesLegacyBotComplianceStatement(t *testing.T
 	api.On("LoadPluginConfiguration", mock.Anything).Run(func(args mock.Arguments) {
 		args.Get(0).(*configuration).ChannelNamePrefixes = "ops-|Ops|32"
 	}).Return(nil)
-	api.On("KVGet", kvNewInstallDefaultsV1).Return([]byte("1"), nil).Maybe()
+	api.On("KVGet", kvNewInstallDefaultsV1).Return([]byte(newInstallDefaultsComplete), nil).Maybe()
 	api.On("KVGet", kvPrefixMaxLenV48).Return([]byte("1"), nil)
 	api.On("KVGet", kvBotComplianceStatementMigrated).Return(nil, nil).Once()
 	api.On("GetPluginConfig").Return(map[string]any{
@@ -426,7 +426,7 @@ func TestOnConfigurationChange_PreserveWinsBeforeStatementMigration(t *testing.T
 		cfg.BotComplianceEnabled = false
 		cfg.BotComplianceSections = ""
 	}).Return(nil)
-	api.On("KVGet", kvNewInstallDefaultsV1).Return([]byte("1"), nil).Maybe()
+	api.On("KVGet", kvNewInstallDefaultsV1).Return([]byte(newInstallDefaultsComplete), nil).Maybe()
 	api.On("KVGet", kvPrefixMaxLenV48).Return([]byte("1"), nil)
 	api.On("KVGet", kvBotComplianceEnabledPreserveV1).Return(nil, nil).Once()
 	api.On("KVGet", kvBotComplianceStatementMigrated).Return(nil, nil).Once()
@@ -514,11 +514,26 @@ func TestLooksLikePriorPluginInstall_MigrationKV(t *testing.T) {
 	// Upgrade window: v0.8 defaults one-shot not yet run, older migration KV present.
 	api.On("KVGet", kvNewInstallDefaultsV1).Return(nil, nil).Once()
 	api.On("KVGet", kvPrefixMaxLenV48).Return([]byte("1"), nil).Once()
+	api.On("KVGet", kvNewInstallDefaultsV1).Return(nil, nil).Once() // recheck after flag
 	require.True(t, p.looksLikePriorPluginInstall(map[string]any{}))
 
-	// After kvNewInstallDefaultsV1 is set, same-version migration flags no
-	// longer count as prior (fresh installs write them too).
+	// After kvNewInstallDefaultsV1 is complete, same-version migration flags
+	// no longer count as prior (fresh installs write them too).
+	api.On("KVGet", kvNewInstallDefaultsV1).Return([]byte(newInstallDefaultsComplete), nil).Once()
+	require.False(t, p.looksLikePriorPluginInstall(map[string]any{}))
+
+	// In-progress claim ("1") must keep migration KV as prior so a peer can
+	// finish preserve instead of marking done with fresh-install defaults.
 	api.On("KVGet", kvNewInstallDefaultsV1).Return([]byte("1"), nil).Once()
+	api.On("KVGet", kvPrefixMaxLenV48).Return([]byte("1"), nil).Once()
+	api.On("KVGet", kvNewInstallDefaultsV1).Return([]byte("1"), nil).Once() // recheck after flag
+	require.True(t, p.looksLikePriorPluginInstall(map[string]any{}))
+
+	// Flag seen while marker was open, but peer finished fresh install before
+	// recheck → not prior.
+	api.On("KVGet", kvNewInstallDefaultsV1).Return([]byte("1"), nil).Once()
+	api.On("KVGet", kvPrefixMaxLenV48).Return([]byte("1"), nil).Once()
+	api.On("KVGet", kvNewInstallDefaultsV1).Return([]byte(newInstallDefaultsComplete), nil).Once()
 	require.False(t, p.looksLikePriorPluginInstall(map[string]any{}))
 
 	// No migration KV and no content markers → fresh, even with ApprovalTeam.
@@ -527,4 +542,39 @@ func TestLooksLikePriorPluginInstall_MigrationKV(t *testing.T) {
 	api.On("KVGet", kvBotComplianceStatementMigrated).Return(nil, nil).Once()
 	api.On("KVGet", kvBotComplianceEnabledPreserveV1).Return(nil, nil).Once()
 	require.False(t, p.looksLikePriorPluginInstall(map[string]any{"approvalteam": "seeded"}))
+}
+
+func TestUpgradeTermsPreservePending(t *testing.T) {
+	api := &plugintest.API{}
+	p := &Plugin{}
+	p.SetAPI(api)
+	defer api.AssertExpectations(t)
+
+	// Already persisted Terms setting → not pending.
+	api.On("KVGet", kvNewInstallDefaultsV1).Return([]byte(newInstallDefaultsComplete), nil).Maybe()
+	api.On("KVGet", kvBotComplianceEnabledPreserveV1).Return(nil, nil).Maybe()
+	api.On("KVGet", kvPrefixMaxLenV48).Return([]byte("1"), nil).Maybe()
+	api.On("KVGet", kvBotComplianceStatementMigrated).Return(nil, nil).Maybe()
+	require.False(t, p.upgradeTermsPreservePending(map[string]any{"botcomplianceenabled": false}))
+
+	api2 := &plugintest.API{}
+	p2 := &Plugin{}
+	p2.SetAPI(api2)
+	defer api2.AssertExpectations(t)
+	// done + older prefix flag + Terms unset → pending upgrade recovery.
+	api2.On("KVGet", kvNewInstallDefaultsV1).Return([]byte(newInstallDefaultsComplete), nil).Once()
+	api2.On("KVGet", kvBotComplianceEnabledPreserveV1).Return(nil, nil).Once()
+	api2.On("KVGet", kvPrefixMaxLenV48).Return([]byte("1"), nil).Once()
+	require.True(t, p2.upgradeTermsPreservePending(map[string]any{}))
+
+	api3 := &plugintest.API{}
+	p3 := &Plugin{}
+	p3.SetAPI(api3)
+	defer api3.AssertExpectations(t)
+	// done but no older flags → fresh mid-flight, not pending.
+	api3.On("KVGet", kvNewInstallDefaultsV1).Return([]byte(newInstallDefaultsComplete), nil).Once()
+	api3.On("KVGet", kvBotComplianceEnabledPreserveV1).Return(nil, nil).Once()
+	api3.On("KVGet", kvPrefixMaxLenV48).Return(nil, nil).Once()
+	api3.On("KVGet", kvBotComplianceStatementMigrated).Return(nil, nil).Once()
+	require.False(t, p3.upgradeTermsPreservePending(map[string]any{}))
 }

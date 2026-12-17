@@ -27,10 +27,15 @@ const kvBotComplianceStatementMigrated = "migration_bot_compliance_statement_v1"
 // BotComplianceEnabled were considered for keeping the old default-on value.
 const kvBotComplianceEnabledPreserveV1 = "migration_bot_compliance_enabled_preserve_v1"
 
-// kvNewInstallDefaultsV1 marks that the v0.8 schema-default changes
-// (TwoStepApproverMode usergroup, a higher pending limit, full audit detail;
-// AllowCustomApproverGroups stays off) were considered for upgrade preservation.
+// kvNewInstallDefaultsV1 is the HA claim for the v0.8 schema-default
+// preservation one-shot. Value "1" means a node owns the preserve pass;
+// value newInstallDefaultsComplete means preserve finished (or was a no-op)
+// so peers may run full-map prefix/Terms migrations without overwriting pins.
 const kvNewInstallDefaultsV1 = "migration_new_install_defaults_v1"
+
+// newInstallDefaultsComplete is written to kvNewInstallDefaultsV1 only after
+// legacy preservation has committed (or decided nothing to preserve).
+const newInstallDefaultsComplete = "done"
 
 // kvSectionDefaultsPersistLockV1 is a short-lived HA lock around the
 // merge-only section-defaults SavePluginConfig so two nodes do not race
@@ -448,6 +453,16 @@ func (p *Plugin) OnConfigurationChange() error {
 			cfgMap["botcompliancestatement"] = statement
 		}
 	}
+	// Preserve saves must not stamp botcomplianceenabled=false when the
+	// setting was never stored. That would make hasPersistedBotComplianceEnabled
+	// true and let the Terms one-shot mark complete without enabling Terms.
+	omitUnpersistedBotCompliance := func(cfgMap map[string]any) {
+		if hasPersistedBotComplianceEnabled(storedPluginConfig) {
+			return
+		}
+		delete(cfgMap, "BotComplianceEnabled")
+		delete(cfgMap, "botcomplianceenabled")
+	}
 
 	// One-shot: v0.8 changed several schema defaults (two-step mode, custom
 	// approver groups, pending limit, audit detail). The server applies a new
@@ -459,12 +474,12 @@ func (p *Plugin) OnConfigurationChange() error {
 	// Fresh installs keep the new defaults.
 	//
 	// Atomic claim so HA nodes do not all think they own the one-shot.
-	// claimed=true → this node runs preserve + full-map migration saves.
-	// claimed=false with the marker already set → defaults one-shot finished
-	// on a prior load; still run prefix/Terms one-shots and publish pins.
-	// claimed=false with no prior marker → lost the first-time race; publish
-	// the peer's committed pins and do not SavePluginConfig from this node's
-	// stale snapshot until the winner finishes.
+	// claimed=true → this node runs preserve, then marks complete, then
+	// full-map migration saves.
+	// Marker already "done" → preserve finished on a prior load; peers may
+	// run prefix/Terms one-shots and publish pins.
+	// Marker "1" (in progress) or lost first-time race → publish pins only;
+	// do not SavePluginConfig a full map until preserve commits.
 	// err!=nil → classification is unknown; skip migration writes entirely.
 	priorDefaultsClaim, _ := p.API.KVGet(kvNewInstallDefaultsV1)
 	claimed, claimErr := p.API.KVSetWithOptions(kvNewInstallDefaultsV1, []byte("1"), model.PluginKVSetOptions{
@@ -472,20 +487,26 @@ func (p *Plugin) OnConfigurationChange() error {
 		OldValue: nil,
 	})
 	runFullMapMigrations := false
+	markDefaultsComplete := func() {
+		_ = p.API.KVSet(kvNewInstallDefaultsV1, []byte(newInstallDefaultsComplete))
+	}
 	switch {
 	case claimErr != nil:
 		p.API.LogWarn("channel-requests: failed to claim new-install defaults migration; skipping migration saves until the next load",
 			"error", claimErr.Error())
 	case claimed:
-		runFullMapMigrations = true
+		preserveOK := true
 		if preserveLegacySettingDefaults(configuration, storedPluginConfig, priorInstall) {
 			if cfgMap, mapErr := configurationToMap(configuration); mapErr != nil {
+				preserveOK = false
 				_ = p.API.KVDelete(kvNewInstallDefaultsV1)
 				p.API.LogWarn("channel-requests: failed to serialize config for default preservation",
 					"error", mapErr.Error())
 			} else {
 				withLegacyStatement(cfgMap)
+				omitUnpersistedBotCompliance(cfgMap)
 				if appErr := p.API.SavePluginConfig(cfgMap); appErr != nil {
+					preserveOK = false
 					_ = p.API.KVDelete(kvNewInstallDefaultsV1)
 					p.API.LogWarn("channel-requests: failed to persist default preservation",
 						"error", appErr.Error())
@@ -495,10 +516,55 @@ func (p *Plugin) OnConfigurationChange() error {
 				}
 			}
 		}
-	case priorDefaultsClaim != nil:
+		if preserveOK {
+			markDefaultsComplete()
+			runFullMapMigrations = true
+		}
+	case string(priorDefaultsClaim) == newInstallDefaultsComplete:
 		runFullMapMigrations = true
 		storedPluginConfig = p.API.GetPluginConfig()
 		applyCommittedSettingPins(configuration, storedPluginConfig)
+	case priorDefaultsClaim != nil:
+		// Marker "1": peer may still be mid-preserve, or a claimer crashed
+		// before writing "done". Re-run preserve (idempotent once keys are
+		// stored), re-read committed pins, mark complete, then allow
+		// full-map migrations so a stale local snapshot cannot overwrite
+		// pins that committed after the first GetPluginConfig.
+		storedPluginConfig = p.API.GetPluginConfig()
+		applyCommittedSettingPins(configuration, storedPluginConfig)
+		preserveRetryOK := true
+		if preserveLegacySettingDefaults(configuration, storedPluginConfig, priorInstall) {
+			// Peer may have reached "done" and Terms while we held a stale
+			// full map (BotComplianceEnabled=false). Never SavePluginConfig
+			// over that — refresh pins and skip the write.
+			curMarker, _ := p.API.KVGet(kvNewInstallDefaultsV1)
+			termsDone, _ := p.API.KVGet(kvBotComplianceEnabledPreserveV1)
+			if string(curMarker) == newInstallDefaultsComplete || termsDone != nil {
+				storedPluginConfig = p.API.GetPluginConfig()
+				applyCommittedSettingPins(configuration, storedPluginConfig)
+			} else if cfgMap, mapErr := configurationToMap(configuration); mapErr != nil {
+				preserveRetryOK = false
+				p.API.LogWarn("channel-requests: failed to serialize config for default preservation retry",
+					"error", mapErr.Error())
+			} else {
+				withLegacyStatement(cfgMap)
+				omitUnpersistedBotCompliance(cfgMap)
+				if appErr := p.API.SavePluginConfig(cfgMap); appErr != nil {
+					preserveRetryOK = false
+					p.API.LogWarn("channel-requests: failed to persist default preservation retry",
+						"error", appErr.Error())
+				} else {
+					sectionDefaultsDirty = false
+				}
+			}
+		}
+		if preserveRetryOK {
+			// Do not re-apply GetPluginConfig after a local preserve save:
+			// the store can lag and wipe the in-memory pins (blank pending
+			// → fresh default 10). Peer pins were applied before preserve.
+			markDefaultsComplete()
+			runFullMapMigrations = true
+		}
 	default:
 		storedPluginConfig = p.API.GetPluginConfig()
 		applyCommittedSettingPins(configuration, storedPluginConfig)
@@ -511,7 +577,15 @@ func (p *Plugin) OnConfigurationChange() error {
 		// audit defaults on an upgrade that must keep the pre-0.8 values.
 		// Upgrades that never persisted the toggle keep Terms on; fresh installs stay off.
 		if preserved, _ := p.API.KVGet(kvBotComplianceEnabledPreserveV1); preserved == nil {
-			if !hasPersistedBotComplianceEnabled(storedPluginConfig) && priorInstall {
+			// priorInstall can be false on an upgrade peer that saw "done" via the
+			// looksLikePrior recheck while the claimer still had not run Terms.
+			// Also cover claimer crash after markDefaultsComplete. Do not mark the
+			// Terms one-shot complete unless Terms is already persisted or this
+			// claimer classified a fresh install.
+			termsPrior := priorInstall ||
+				looksLikePriorPluginInstallConfig(storedPluginConfig) ||
+				p.upgradeTermsPreservePending(storedPluginConfig)
+			if !hasPersistedBotComplianceEnabled(storedPluginConfig) && termsPrior {
 				configuration.BotComplianceEnabled = true
 				_ = p.API.KVSet(kvBotComplianceEnabledPreserveV1, []byte("1"))
 				// Roll back both one-shots on failure. Leaving kvNewInstallDefaultsV1
@@ -536,43 +610,16 @@ func (p *Plugin) OnConfigurationChange() error {
 						p.API.LogInfo("channel-requests: preserved Require bot Terms acceptance=true for upgrade that never stored the setting")
 					}
 				}
-			} else {
+			} else if hasPersistedBotComplianceEnabled(storedPluginConfig) || (claimed && !priorInstall && !termsPrior) {
 				_ = p.API.KVSet(kvBotComplianceEnabledPreserveV1, []byte("1"))
 			}
 		}
 
-		// One-shot: persisted ChannelNamePrefixes keep their old |24 default
-		// across plugin uploads. Rewrite those to |48 and SavePluginConfig so
-		// System Console + runtime enforcement both see the new default.
-		// KV flag is set before SavePluginConfig to break the re-entry loop;
-		// cleared again if persistence fails so the next config load retries.
-		if migrated, _ := p.API.KVGet(kvPrefixMaxLenV48); migrated == nil {
-			if bumped, changed := bumpLegacyDefaultSuffixMax(configuration.ChannelNamePrefixes); changed {
-				configuration.ChannelNamePrefixes = bumped
-				_ = p.API.KVSet(kvPrefixMaxLenV48, []byte("1"))
-				if cfgMap, mapErr := configurationToMap(configuration); mapErr != nil {
-					_ = p.API.KVDelete(kvPrefixMaxLenV48)
-					p.API.LogWarn("channel-requests: failed to serialize config for prefix max-length migration",
-						"error", mapErr.Error())
-				} else {
-					withLegacyStatement(cfgMap)
-					if appErr := p.API.SavePluginConfig(cfgMap); appErr != nil {
-						_ = p.API.KVDelete(kvPrefixMaxLenV48)
-						p.API.LogWarn("channel-requests: failed to persist prefix max-length migration",
-							"error", appErr.Error())
-					} else {
-						sectionDefaultsDirty = false
-						p.API.LogInfo("channel-requests: migrated ChannelNamePrefixes suffix max from 24 to 48")
-					}
-				}
-			} else {
-				_ = p.API.KVSet(kvPrefixMaxLenV48, []byte("1"))
-			}
-		}
-
-		// One-shot: pre-sections installs stored a single BotComplianceStatement
-		// string. Convert it into a one-section BotComplianceSections pack and
-		// clear the legacy key so requesters keep the same accepted wording.
+		// In-memory: convert a legacy BotComplianceStatement into sections even
+		// when Terms persistence rolled back (BotComplianceEnabled may still be
+		// true locally). Persistence of that conversion stays behind the Terms
+		// marker so fresh HA peers cannot plant upgrade-looking KV flags.
+		statementMigratedLocally := false
 		if migrated, _ := p.API.KVGet(kvBotComplianceStatementMigrated); migrated == nil {
 			statement := legacyBotComplianceStatement(storedPluginConfig)
 			sectionsEmpty := strings.TrimSpace(configuration.BotComplianceSections) == ""
@@ -586,9 +633,60 @@ func (p *Plugin) OnConfigurationChange() error {
 				if packed, err := json.Marshal(migratedSections); err != nil {
 					p.API.LogWarn("channel-requests: failed to serialize BotComplianceStatement migration",
 						"error", err.Error())
-					_ = p.API.KVSet(kvBotComplianceStatementMigrated, []byte("1"))
 				} else {
 					configuration.BotComplianceSections = string(packed)
+					statementMigratedLocally = true
+				}
+			}
+		}
+
+		// Prefix/statement KV flags are upgrade evidence for Terms recovery. Do
+		// not write them while Terms is still undecided — a fresh HA peer that
+		// deferred the Terms marker must not plant flags the claimer would
+		// treat as an older install (and wrongly enable Terms).
+		termsDecided, _ := p.API.KVGet(kvBotComplianceEnabledPreserveV1)
+		if termsDecided != nil {
+			// One-shot: persisted ChannelNamePrefixes keep their old |24 default
+			// across plugin uploads. Rewrite those to |48 and SavePluginConfig so
+			// System Console + runtime enforcement both see the new default.
+			// KV flag is set before SavePluginConfig to break the re-entry loop;
+			// cleared again if persistence fails so the next config load retries.
+			if migrated, _ := p.API.KVGet(kvPrefixMaxLenV48); migrated == nil {
+				if bumped, changed := bumpLegacyDefaultSuffixMax(configuration.ChannelNamePrefixes); changed {
+					configuration.ChannelNamePrefixes = bumped
+					_ = p.API.KVSet(kvPrefixMaxLenV48, []byte("1"))
+					if cfgMap, mapErr := configurationToMap(configuration); mapErr != nil {
+						_ = p.API.KVDelete(kvPrefixMaxLenV48)
+						p.API.LogWarn("channel-requests: failed to serialize config for prefix max-length migration",
+							"error", mapErr.Error())
+					} else {
+						withLegacyStatement(cfgMap)
+						if appErr := p.API.SavePluginConfig(cfgMap); appErr != nil {
+							_ = p.API.KVDelete(kvPrefixMaxLenV48)
+							p.API.LogWarn("channel-requests: failed to persist prefix max-length migration",
+								"error", appErr.Error())
+						} else {
+							sectionDefaultsDirty = false
+							p.API.LogInfo("channel-requests: migrated ChannelNamePrefixes suffix max from 24 to 48")
+						}
+					}
+				} else {
+					_ = p.API.KVSet(kvPrefixMaxLenV48, []byte("1"))
+				}
+			}
+
+			// Persist the in-memory statement→sections conversion (or mark that
+			// there was nothing to convert) once Terms is decided. If sections
+			// already exist but the legacy key remains (partial earlier save),
+			// clear the legacy key before completing the one-shot.
+			if migrated, _ := p.API.KVGet(kvBotComplianceStatementMigrated); migrated == nil {
+				legacyStatement := legacyBotComplianceStatement(storedPluginConfig)
+				_, sectionsValid := parseBotComplianceSections(configuration.BotComplianceSections)
+				// Only clear the recoverable legacy statement when sections are
+				// usable (local conversion or already-valid pack). Malformed
+				// sections leave migration pending so the legacy text remains.
+				needLegacyClear := legacyStatement != "" && (statementMigratedLocally || sectionsValid)
+				if needLegacyClear {
 					_ = p.API.KVSet(kvBotComplianceStatementMigrated, []byte("1"))
 					if cfgMap, mapErr := configurationToMap(configuration); mapErr != nil {
 						_ = p.API.KVDelete(kvBotComplianceStatementMigrated)
@@ -606,12 +704,14 @@ func (p *Plugin) OnConfigurationChange() error {
 								"error", appErr.Error())
 						} else {
 							sectionDefaultsDirty = false
-							p.API.LogInfo("channel-requests: migrated BotComplianceStatement into BotComplianceSections")
+							if statementMigratedLocally {
+								p.API.LogInfo("channel-requests: migrated BotComplianceStatement into BotComplianceSections")
+							}
 						}
 					}
+				} else if legacyStatement == "" {
+					_ = p.API.KVSet(kvBotComplianceStatementMigrated, []byte("1"))
 				}
-			} else {
-				_ = p.API.KVSet(kvBotComplianceStatementMigrated, []byte("1"))
 			}
 		}
 	}
@@ -906,10 +1006,45 @@ func (p *Plugin) looksLikePriorPluginInstall(cfg map[string]any) bool {
 	if looksLikePriorPluginInstallConfig(cfg) {
 		return true
 	}
-	if migrated, _ := p.API.KVGet(kvNewInstallDefaultsV1); migrated != nil {
+	// Only "done" closes the upgrade window. An in-progress claim ("1") must
+	// still let migration KV count as prior so a peer can finish preserve.
+	if migrated, _ := p.API.KVGet(kvNewInstallDefaultsV1); string(migrated) == newInstallDefaultsComplete {
 		return false
 	}
 	for _, key := range priorInstallMigrationKVKeys {
+		if v, _ := p.API.KVGet(key); v != nil {
+			// A fresh-install peer can write these same flags and then "done"
+			// between our first marker read and this flag read. Recheck so we
+			// do not treat a completed fresh install as an upgrade (which
+			// would skip schema defaults such as usergroup mode).
+			if migrated, _ := p.API.KVGet(kvNewInstallDefaultsV1); string(migrated) == newInstallDefaultsComplete {
+				return false
+			}
+			return true
+		}
+	}
+	return false
+}
+
+// upgradeTermsPreservePending is true when defaults are already "done" but the
+// Terms one-shot never ran, and older migration KV (prefix / statement) shows
+// this was an upgrade — not a fresh install still between markDefaultsComplete
+// and the Terms else-branch. Fresh installs write those flags only after Terms.
+func (p *Plugin) upgradeTermsPreservePending(stored map[string]any) bool {
+	if hasPersistedBotComplianceEnabled(stored) {
+		return false
+	}
+	migrated, _ := p.API.KVGet(kvNewInstallDefaultsV1)
+	if string(migrated) != newInstallDefaultsComplete {
+		return false
+	}
+	if preserved, _ := p.API.KVGet(kvBotComplianceEnabledPreserveV1); preserved != nil {
+		return false
+	}
+	if looksLikePriorPluginInstallConfig(stored) {
+		return true
+	}
+	for _, key := range []string{kvPrefixMaxLenV48, kvBotComplianceStatementMigrated} {
 		if v, _ := p.API.KVGet(key); v != nil {
 			return true
 		}
@@ -1173,10 +1308,18 @@ func shouldPreserveLegacyMaxPending(stored map[string]any) bool {
 	if raw == "" {
 		return true
 	}
-	n, err := strconv.Atoi(raw)
-	if err != nil || n < 0 || n > maxPendingRequestsLimit {
+	// Match parseNonNegativeInt: signed / non-digit strings are invalid and
+	// should keep the pre-0.8 default of 5, not fall through to the fresh
+	// default of 10. Plain above-max digits stay for the runtime clamp.
+	if !isPositiveInt(raw) {
 		return true
 	}
+	n, err := strconv.Atoi(raw)
+	if err != nil || n < 0 {
+		return true
+	}
+	// Above-max numeric values stay for parseNonNegativeInt to clamp; do not
+	// rewrite them to the pre-0.8 default of 5.
 	return false
 }
 
