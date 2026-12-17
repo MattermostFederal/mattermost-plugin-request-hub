@@ -19,6 +19,9 @@ const MM_URL = process.env.MM_URL || 'http://localhost:8065';
 const ADMIN = process.env.MM_ADMIN || 'sysadmin';
 const PASSWORD = process.env.MM_PASSWORD || 'Sys@dmin-sample1';
 const PLUGIN_PATH = 'admin_console/plugins/plugin_com.mattermostfederal.mattermost-plugin-request-hub';
+const MM_ORIGIN = new URL(MM_URL);
+const COOKIE_DOMAIN = MM_ORIGIN.hostname;
+const COOKIE_SECURE = MM_ORIGIN.protocol === 'https:';
 
 const OUT = path.join(root, 'docs/images/admin');
 const OUT_HELP = path.join(root, 'public/help/images/admin');
@@ -35,9 +38,9 @@ async function login(page) {
   const token = resp.headers().token;
   const user = await resp.json();
   await page.context().addCookies([
-    {name: 'MMAUTHTOKEN', value: token, domain: 'localhost', path: '/'},
-    {name: 'MMUSERID', value: user.id, domain: 'localhost', path: '/'},
-    {name: 'MMCSRF', value: token, domain: 'localhost', path: '/'},
+    {name: 'MMAUTHTOKEN', value: token, domain: COOKIE_DOMAIN, path: '/', secure: COOKIE_SECURE},
+    {name: 'MMUSERID', value: user.id, domain: COOKIE_DOMAIN, path: '/', secure: COOKIE_SECURE},
+    {name: 'MMCSRF', value: token, domain: COOKIE_DOMAIN, path: '/', secure: COOKIE_SECURE},
   ]);
   await page.addInitScript(() => {
     window.localStorage.setItem('__landingPageSeen__', 'true');
@@ -74,6 +77,7 @@ async function shotLocator(page, locator, fileName, pad = 12) {
 }
 
 const browser = await chromium.launch({headless: true});
+try {
 const context = await browser.newContext({viewport: {width: 1440, height: 1100}});
 const page = await context.newPage();
 await login(page);
@@ -172,5 +176,7 @@ if (await prefixHeading.count()) {
   await shotLocator(page, panel, 'mattermost-admin-prefix-preview.png', 4);
 }
 
-await browser.close();
 console.log('done');
+} finally {
+  await browser.close();
+}

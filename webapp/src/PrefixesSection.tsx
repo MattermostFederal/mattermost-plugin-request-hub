@@ -49,16 +49,16 @@ const PrefixesSection: React.FC<Props> = ({settingsList, sectionTitle, sectionDe
                     {open ? '▾ Hide' : '▸ Show'}
                 </span>
             </button>
-            {open ? (
-                <div style={{padding: '0 16px 12px'}}>
-                    {sectionDescription ? (
-                        <p style={{fontSize: 13, opacity: 0.8, margin: '0 0 12px'}}>
-                            {sectionDescription}
-                        </p>
-                    ) : null}
-                    {settingsList}
-                </div>
-            ) : (
+            {/* Keep editors mounted while collapsed so unfinished prefix drafts survive. */}
+            <div style={{display: open ? 'block' : 'none', padding: open ? '0 16px 12px' : 0}}>
+                {sectionDescription ? (
+                    <p style={{fontSize: 13, opacity: 0.8, margin: '0 0 12px'}}>
+                        {sectionDescription}
+                    </p>
+                ) : null}
+                {settingsList}
+            </div>
+            {open ? null : (
                 <p style={{fontSize: 13, opacity: 0.75, margin: 0, padding: '0 16px 12px'}}>
                     {'Optional. Define allowed channel prefixes (team-, project-, …) with suffix rules and per-prefix defaults. Expand to edit.'}
                 </p>

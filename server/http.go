@@ -1396,11 +1396,7 @@ func (p *Plugin) handleConfig(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	config := p.getConfiguration()
-	isSystemAdmin := false
-	if user, appErr := p.API.GetUser(userID); appErr == nil && user != nil {
-		isSystemAdmin = user.IsSystemAdmin()
-	}
-	writeJSON(w, map[string]any{
+	payload := map[string]any{
 		requestTypeChannel:         config.RequestEnabled(requestTypeChannel),
 		requestTypeChannelAdmin:    config.RequestEnabled(requestTypeChannelAdmin),
 		requestTypeTeam:            config.RequestEnabled(requestTypeTeam),
@@ -1413,8 +1409,13 @@ func (p *Plugin) handleConfig(w http.ResponseWriter, r *http.Request) {
 		requestTypeBotTransfer:     config.RequestEnabled(requestTypeBotTransfer),
 		requestTypeWebhookTransfer: config.RequestEnabled(requestTypeWebhookTransfer),
 		"enable_mcp":               config.EnableMCP,
-		"is_system_admin":          isSystemAdmin,
-	})
+	}
+	// Omit is_system_admin when GetUser fails so help nav stays fail-open
+	// (unknown ≠ confirmed non-admin).
+	if user, appErr := p.API.GetUser(userID); appErr == nil && user != nil {
+		payload["is_system_admin"] = user.IsSystemAdmin()
+	}
+	writeJSON(w, payload)
 }
 
 // actionRequestID reads the pending request id from the button click context,

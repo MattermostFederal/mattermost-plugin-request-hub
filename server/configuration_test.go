@@ -260,7 +260,7 @@ func TestOnConfigurationChange_FreshInstallKeepsNewDefaults(t *testing.T) {
 	api.On("LoadPluginConfiguration", mock.Anything).Run(func(args mock.Arguments) {
 		cfg := args.Get(0).(*configuration)
 		cfg.TwoStepApproverMode = twoStepModeUserGroup
-		cfg.AllowCustomApproverGroups = true
+		cfg.AllowCustomApproverGroups = false
 		cfg.MaxPendingRequestsPerUser = "10"
 		cfg.AuditChannelDetail = "all"
 	}).Return(nil)
@@ -275,14 +275,15 @@ func TestOnConfigurationChange_FreshInstallKeepsNewDefaults(t *testing.T) {
 	api.On("SavePluginConfig", mock.MatchedBy(func(m map[string]any) bool {
 		channel, _ := m["allowchannelrequests"].(bool)
 		mode, _ := m["twostepapprovermode"].(string)
-		return channel && mode == twoStepModeUserGroup
+		custom, _ := m["allowcustomapprovergroups"].(bool)
+		return channel && mode == twoStepModeUserGroup && !custom
 	})).Return(nil).Once()
 	stubLogLevels(api)
 
 	require.NoError(t, p.OnConfigurationChange())
 	cfg := p.getConfiguration()
 	require.Equal(t, twoStepModeUserGroup, cfg.TwoStepApproverMode)
-	require.True(t, cfg.AllowCustomApproverGroups)
+	require.False(t, cfg.AllowCustomApproverGroups)
 	require.Equal(t, "10", cfg.MaxPendingRequestsPerUser)
 	require.Equal(t, "all", cfg.AuditChannelDetail)
 }
@@ -295,7 +296,7 @@ func TestApplyMissingSectionSchemaDefaults(t *testing.T) {
 	require.True(t, cfg.AllowChannelAdminRequests)
 	require.True(t, cfg.AllowBotTokenRequests)
 	require.True(t, cfg.AllowWebhookRequests)
-	require.True(t, cfg.AllowCustomApproverGroups)
+	require.False(t, cfg.AllowCustomApproverGroups)
 	require.False(t, cfg.AllowTeamGuestRequests)
 	require.Equal(t, twoStepModeUserGroup, cfg.TwoStepApproverMode)
 	require.Equal(t, defaultSecurityApproverGroup, cfg.SecurityApproverGroup)

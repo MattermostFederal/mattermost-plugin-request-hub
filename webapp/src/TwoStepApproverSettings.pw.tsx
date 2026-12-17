@@ -1,6 +1,7 @@
 import React from 'react';
 
 import {SecurityApproverGroupSetting, TwoStepApproverModeSetting} from './TwoStepApproverSettings';
+import manifest from './manifest';
 
 import {expect, test} from '../playwright/ct-coverage';
 
@@ -36,7 +37,7 @@ test.describe('TwoStepApproverModeSetting', () => {
         await expect(page.getByRole('radiogroup')).toBeHidden();
     });
 
-    test('turning the toggle on defaults to user groups and enables custom groups', async ({mount, page}) => {
+    test('turning the toggle on defaults to user groups without enabling custom groups', async ({mount, page}) => {
         const changes: Change[] = [];
         await mount(
             <TwoStepApproverModeSetting
@@ -47,7 +48,7 @@ test.describe('TwoStepApproverModeSetting', () => {
         );
         await page.getByRole('checkbox').click();
         expect(changes).toContainEqual([ID, 'usergroup']);
-        expect(changes).toContainEqual([SIBLING, true]);
+        expect(changes.some(([id]) => id === SIBLING)).toBe(false);
     });
 
     test('turning the toggle off selects the System Admin backup mode', async ({mount, page}) => {
@@ -77,7 +78,7 @@ test.describe('TwoStepApproverModeSetting', () => {
         expect(changes.some(([id]) => id === SIBLING)).toBe(false);
     });
 
-    test('switching from attribute back to user groups re-enables custom groups', async ({mount, page}) => {
+    test('switching from attribute back to user groups leaves custom groups untouched', async ({mount, page}) => {
         const changes: Change[] = [];
         await mount(
             <TwoStepApproverModeSetting
@@ -88,7 +89,7 @@ test.describe('TwoStepApproverModeSetting', () => {
         );
         await page.getByRole('radio', {name: /User group/}).click();
         expect(changes).toContainEqual([ID, 'usergroup']);
-        expect(changes).toContainEqual([SIBLING, true]);
+        expect(changes.some(([id]) => id === SIBLING)).toBe(false);
     });
 });
 
@@ -96,7 +97,7 @@ test.describe('SecurityApproverGroupSetting', () => {
     const pluginState = {
         PluginSettings: {
             Plugins: {
-                'com.mattermostfederal.mattermost-plugin-request-hub': {
+                [manifest.id]: {
                     TwoStepApproverMode: 'usergroup',
                     AllowCustomApproverGroups: true,
                 },
@@ -113,7 +114,7 @@ test.describe('SecurityApproverGroupSetting', () => {
                 currentState={{
                     PluginSettings: {
                         Plugins: {
-                            'com.mattermostfederal.mattermost-plugin-request-hub': {
+                            [manifest.id]: {
                                 TwoStepApproverMode: 'attribute',
                             },
                         },

@@ -117,7 +117,7 @@
         <ul>
             <li><strong>Security approver user group</strong>: LDAP and plugin-synced groups always count. A custom group counts only when <strong>Allow custom approver groups</strong> is on.</li>
             <li><strong>Security approver attribute</strong>: create and assign it under System Console &gt; User Management &gt; Attributes (or your Attribute Management UI).</li>
-            <li><strong>Allow custom approver groups</strong>: on for fresh installs (a custom Mattermost group can be the security pool). Upgrades that never stored the toggle keep it off. Restrict who can manage that group's membership.</li>
+            <li><strong>Allow custom approver groups</strong>: off by default. Turn on only after you restrict who can manage Custom Groups membership; then a custom Mattermost group can be the security pool.</li>
         </ul>
         <p>
             If the group or attribute is missing or has no usable members, bot and webhook cards
@@ -179,7 +179,7 @@
 
         <h2 id="agents-exercise">10. Agents and exercise mode</h2>
         <ul>
-            <li><strong>Offer tools to Agents</strong> (default off): lets the Mattermost Agents plugin file and list requests on a user's behalf. See <a href="agents.html" data-nav="agents">AI agents</a>.</li>
+            <li><strong>Offer tools to Agents</strong> (default off): lets the Mattermost Agents plugin file and list requests on a user's behalf. See <span data-nav-agents-ref><a href="agents.html" data-nav="agents">AI agents</a></span>.</li>
             <li><strong>Enable exercise mode</strong>: testing only. Do not enable in production. Seeds marked exercise data for drills.</li>
         </ul>
         <p><img src="images/admin/agents-exercise.png" alt="Exercise mode and Agent MCP access settings" width="720"></p>

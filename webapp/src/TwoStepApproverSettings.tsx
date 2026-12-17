@@ -1,6 +1,6 @@
 import React, {useCallback, useEffect, useMemo, useRef, useState} from 'react';
 
-import {readSiblingBoolOr, readSiblingSetting, siblingSettingId} from './adminConsoleSiblings';
+import {readSiblingBoolOr, readSiblingSetting} from './adminConsoleSiblings';
 import {getCSRFToken} from './client';
 
 // Mode-gated System Console settings for bot/webhook two-step approval.
@@ -21,8 +21,6 @@ type Props = {
     value: string;
     disabled?: boolean;
 
-    // string for this setting; boolean when defaulting the sibling
-    // AllowCustomApproverGroups toggle on entry to user-group mode.
     onChange: (id: string, value: string | boolean) => void;
     setSaveNeeded?: () => void;
     config?: Record<string, unknown>;
@@ -260,14 +258,6 @@ export const TwoStepApproverModeSetting: React.FC<Props> = (props) => {
 
     const selectMode = (next: Mode) => {
         commit(props, next);
-
-        // Entering user-group mode defaults Allow custom approver groups on so
-        // the plugin can auto-create the named security group. Only on the
-        // transition, so the admin can still turn it off afterward.
-        if (next === 'usergroup' && mode !== 'usergroup') {
-            props.onChange(siblingSettingId(props.id, 'AllowCustomApproverGroups'), true);
-            props.setSaveNeeded?.();
-        }
     };
 
     const labelStyle: React.CSSProperties = {
@@ -361,7 +351,7 @@ export const SecurityApproverGroupSetting: React.FC<Props> = (props) => {
 
     // Schema default is true; treat an unset sibling as on so member editing
     // is available before the admin has ever toggled the setting.
-    const allowCustom = readSiblingBoolOr(props, 'AllowCustomApproverGroups', true);
+    const allowCustom = readSiblingBoolOr(props, 'AllowCustomApproverGroups', false);
     const [groups, setGroups] = useState<GroupOption[]>([]);
     const [loading, setLoading] = useState(true);
     const [draft, setDraft] = useState((value || '').trim() || DEFAULT_SECURITY_GROUP);

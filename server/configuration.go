@@ -26,8 +26,8 @@ const kvBotComplianceStatementMigrated = "migration_bot_compliance_statement_v1"
 const kvBotComplianceEnabledPreserveV1 = "migration_bot_compliance_enabled_preserve_v1"
 
 // kvNewInstallDefaultsV1 marks that the v0.8 schema-default changes
-// (TwoStepApproverMode usergroup, AllowCustomApproverGroups on, a higher
-// pending limit, full audit detail) were considered for upgrade preservation.
+// (TwoStepApproverMode usergroup, a higher pending limit, full audit detail;
+// AllowCustomApproverGroups stays off) were considered for upgrade preservation.
 const kvNewInstallDefaultsV1 = "migration_new_install_defaults_v1"
 
 // Pre-0.8 schema defaults. v0.8 moved these toward the usergroup-first
@@ -899,7 +899,7 @@ func applyMissingSectionSchemaDefaults(c *configuration, stored map[string]any) 
 	// these four so a missing key keeps the pre-0.8 value instead of the new
 	// schema default.
 	if !looksLikePriorPluginInstall(stored) {
-		setBool("AllowCustomApproverGroups", &c.AllowCustomApproverGroups, true)
+		setBool("AllowCustomApproverGroups", &c.AllowCustomApproverGroups, false)
 		setString("TwoStepApproverMode", &c.TwoStepApproverMode, twoStepModeUserGroup)
 		setString("MaxPendingRequestsPerUser", &c.MaxPendingRequestsPerUser, "10")
 		setString("AuditChannelDetail", &c.AuditChannelDetail, "all")

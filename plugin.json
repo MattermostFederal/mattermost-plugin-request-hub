@@ -226,8 +226,8 @@
                         "key": "AllowCustomApproverGroups",
                         "display_name": "Allow custom approver groups",
                         "type": "bool",
-                        "default": true,
-                        "help_text": "Used when the pool is User Groups. When on (default), a Mattermost custom group can be the security pool, and the plugin creates the named group if it is missing. Anyone who can manage that group's members can make themselves a security approver, so lock down Custom Groups permissions (System Console > User Management > Permissions). Turn off to accept only LDAP and plugin-synced groups."
+                        "default": false,
+                        "help_text": "Used when the pool is User Groups. Default off. When on, a Mattermost custom group can be the security pool, and the plugin creates the named group if it is missing. Anyone who can manage that group's members can make themselves a security approver, so lock down Custom Groups permissions (System Console > User Management > Permissions) before turning this on. Leave off to accept only LDAP and plugin-synced groups."
                     }
                 ]
             },

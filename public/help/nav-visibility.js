@@ -30,7 +30,9 @@
             if (!cfg) {
                 return;
             }
-            if (!cfg.is_system_admin) {
+            // Omit is_system_admin when GetUser fails — treat as unknown and
+            // keep Configure visible (fail-open). Only hide on confirmed false.
+            if (Object.prototype.hasOwnProperty.call(cfg, 'is_system_admin') && !cfg.is_system_admin) {
                 hide('a[data-nav="configure"]');
                 if (page === 'admin.html') {
                     location.replace('docs.html');
@@ -38,6 +40,7 @@
             }
             if (!cfg.enable_mcp) {
                 hide('a[data-nav="agents"]');
+                hide('[data-nav-agents-ref]');
                 if (page === 'agents.html') {
                     location.replace('docs.html');
                 }
