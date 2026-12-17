@@ -195,9 +195,13 @@ func TestDocsBannerIsFirstSettingAndLinksToTheDocs(t *testing.T) {
 
 // The pages are served from the bundle, often on servers with no route
 // out, so they load nothing remote. The only script allowed is the local
-// nav-visibility helper (Configure / AI agents gating).
+// nav-visibility helper (Configure / AI agents / request-type gating).
 func TestHelpPagesAreSelfContained(t *testing.T) {
 	allowedScript := `<script src="nav-visibility.js"></script>`
+	requestTypeNav := []string{
+		`data-nav="channel"`, `data-nav="channel_admin"`, `data-nav="team"`,
+		`data-nav="team_member"`, `data-nav="team_guest"`, `data-nav="bot"`, `data-nav="webhook"`,
+	}
 	banned := []struct {
 		pattern *regexp.Regexp
 		why     string
@@ -212,6 +216,9 @@ func TestHelpPagesAreSelfContained(t *testing.T) {
 			require.Contains(t, body, allowedScript, "%s must load nav-visibility.js", name)
 			require.Contains(t, body, `data-nav="configure"`, "%s must mark the Configure nav link", name)
 			require.Contains(t, body, `data-nav="agents"`, "%s must mark the AI agents nav link", name)
+			for _, mark := range requestTypeNav {
+				require.Contains(t, body, mark, "%s must mark request-type nav %s", name, mark)
+			}
 			stripped := strings.ReplaceAll(body, allowedScript, "")
 			if m := regexp.MustCompile(`(?i)<script`).FindString(stripped); m != "" {
 				t.Errorf("%s contains unexpected script %q; only %s is allowed", name, m, allowedScript)

@@ -1,21 +1,58 @@
-/* Hide Configure for non-System Admins and AI agents when Offer tools to Agents is off.
+/* Hide Configure for non-System Admins, AI agents when Offer tools to Agents
+   is off, and request-type docs when that type is disabled in System Console.
    Reads /api/v1/config (same-origin session). Fail-open if the call fails. */
 (function () {
     var parts = location.pathname.split('/');
-    var pluginIdx = parts.indexOf('plugins');
-    if (pluginIdx < 0 || !parts[pluginIdx + 1]) {
+    // Prefer .../plugins/<id>/public/help/<page> over an earlier site subpath
+    // also named "plugins" (e.g. /plugins/plugins/<id>/public/help/...).
+    var helpIdx = -1;
+    for (var i = parts.length - 1; i >= 1; i--) {
+        if (parts[i] === 'help' && parts[i - 1] === 'public') {
+            helpIdx = i;
+            break;
+        }
+    }
+    if (helpIdx < 3 || parts[helpIdx - 3] !== 'plugins' || !parts[helpIdx - 2]) {
         return;
     }
+    var pluginIdx = helpIdx - 3;
     var pluginId = parts[pluginIdx + 1];
     var page = parts[parts.length - 1] || '';
-    // Site URL subpath: /mattermost/plugins/<id>/... → prefix /mattermost
     var sitePrefix = pluginIdx > 0 ? parts.slice(0, pluginIdx).join('/') : '';
+
+    // Help page → config flag(s). Team page covers create-team and Team Admin.
+    var pageGates = {
+        'channel.html': ['channel'],
+        'channel-admin.html': ['channel_admin'],
+        'team.html': ['team', 'team_admin'],
+        'team-member.html': ['team_member'],
+        'team-guest.html': ['team_guest'],
+        'bot.html': ['bot'],
+        'webhook.html': ['webhook'],
+        'agents.html': ['enable_mcp'],
+    };
 
     function hide(selector) {
         document.querySelectorAll(selector).forEach(function (el) {
             el.hidden = true;
             el.style.display = 'none';
         });
+    }
+
+    function enabled(cfg, key) {
+        if (key === 'enable_mcp') {
+            return !!cfg.enable_mcp;
+        }
+        return !!cfg[key];
+    }
+
+    function anyEnabled(cfg, keys) {
+        for (var i = 0; i < keys.length; i++) {
+            if (enabled(cfg, keys[i])) {
+                return true;
+            }
+        }
+        return false;
     }
 
     fetch(sitePrefix + '/plugins/' + encodeURIComponent(pluginId) + '/api/v1/config', {
@@ -41,9 +78,26 @@
             if (!cfg.enable_mcp) {
                 hide('a[data-nav="agents"]');
                 hide('[data-nav-agents-ref]');
-                if (page === 'agents.html') {
-                    location.replace('docs.html');
+            }
+
+            var typeKeys = [
+                'channel', 'channel_admin', 'team', 'team_admin',
+                'team_member', 'team_guest', 'bot', 'webhook',
+            ];
+            typeKeys.forEach(function (key) {
+                if (!enabled(cfg, key)) {
+                    hide('a[data-nav="' + key + '"]');
+                    hide('[data-nav-type="' + key + '"]');
                 }
+            });
+            // Teams nav link stays if either team or team_admin is on.
+            if (!anyEnabled(cfg, ['team', 'team_admin'])) {
+                hide('a[data-nav="team"]');
+            }
+
+            var gates = pageGates[page];
+            if (gates && !anyEnabled(cfg, gates)) {
+                location.replace('docs.html');
             }
         })
         .catch(function () {});

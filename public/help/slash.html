@@ -19,13 +19,13 @@
             <a href="open.html">How to open requests</a>
             <a href="messaging.html">Messaging threads</a>
             <span class="nav-section">Request types</span>
-            <a href="channel.html">Channels</a>
-            <a href="channel-admin.html">Channel Admin</a>
-            <a href="team.html">Teams</a>
-            <a href="team-member.html">Team members</a>
-            <a href="team-guest.html">Guest invites</a>
-            <a href="bot.html">Bots</a>
-            <a href="webhook.html">Webhooks</a>
+            <a href="channel.html" data-nav="channel">Channels</a>
+            <a href="channel-admin.html" data-nav="channel_admin">Channel Admin</a>
+            <a href="team.html" data-nav="team">Teams</a>
+            <a href="team-member.html" data-nav="team_member">Team members</a>
+            <a href="team-guest.html" data-nav="team_guest">Guest invites</a>
+            <a href="bot.html" data-nav="bot">Bots</a>
+            <a href="webhook.html" data-nav="webhook">Webhooks</a>
             <span class="nav-section">Also</span>
             <a href="admin.html" data-nav="configure">Configure</a>
             <a href="approving.html">Approving</a>
@@ -92,7 +92,7 @@
 
         <h2 id="channel"><code>/mattermost-request-hub channel</code></h2>
         <p>
-            On its own, opens the <a href="channel.html">Request a Channel</a> form. With a prefix and a channel
+            On its own, opens the <a href="channel.html" data-nav="channel">Request a Channel</a> form. With a prefix and a channel
             name, it requests the channel in the current team without the form.
         </p>
 
@@ -144,7 +144,7 @@
 
         <h2 id="channel-admin"><code>/mattermost-request-hub channel-admin</code></h2>
         <p>
-            On its own, opens the <a href="channel-admin.html">Request Channel Admin</a> form. With
+            On its own, opens the <a href="channel-admin.html" data-nav="channel_admin">Request Channel Admin</a> form. With
             <code>@user</code> names, it files the request for the channel you run it in.
         </p>
 
@@ -429,20 +429,20 @@
         <p>
             The team name can be several words. <code>--name</code> is the URL name; leave it out to generate it
             from the team name. Without <code>--invite-only</code> the team is open. <code>--team-admin</code>
-            makes you a Team Admin of the new team. See <a href="team.html">Teams</a>.
+            makes you a Team Admin of the new team. See <a href="team.html" data-nav="team">Teams</a>.
         </p>
 
         <h3 id="team-admin"><code>/mattermost-request-hub team-admin</code></h3>
 <pre><code>/mattermost-request-hub team-admin @user [@user ...]</code></pre>
-        <p>Asks for those people to be made Team Admins of the current team. You must be a member of the team. See <a href="team.html">Teams</a>.</p>
+        <p>Asks for those people to be made Team Admins of the current team. You must be a member of the team. See <a href="team.html" data-nav="team">Teams</a>.</p>
 
         <h3 id="team-member"><code>/mattermost-request-hub team-member</code></h3>
 <pre><code>/mattermost-request-hub team-member @user [@user ...] [--reason &lt;text&gt;]</code></pre>
-        <p>Asks for those users or bots to be added to the current team. See <a href="team-member.html">Team members</a>.</p>
+        <p>Asks for those users or bots to be added to the current team. See <a href="team-member.html" data-nav="team_member">Team members</a>.</p>
 
         <h3 id="team-guest"><code>/mattermost-request-hub team-guest</code></h3>
 <pre><code>/mattermost-request-hub team-guest &lt;email&gt; --channels ~channel [~channel ...] [--reason &lt;text&gt;]</code></pre>
-        <p>Asks for a guest invite to those channels of the current team. See <a href="team-guest.html">Guest invites</a>.</p>
+        <p>Asks for a guest invite to those channels of the current team. See <a href="team-guest.html" data-nav="team_guest">Guest invites</a>.</p>
 
         <h3 id="bot"><code>/mattermost-request-hub bot</code></h3>
 <pre><code>/mattermost-request-hub bot &lt;username&gt; &lt;Display name&gt; --purpose &lt;text&gt; --backup-owner @user [--owner @user] [--accept-compliance]</code></pre>
@@ -456,16 +456,16 @@
             flag to accept it. While bot requests need the <a href="bot.html#questionnaire">bot questionnaire</a>
             (<em>Require bot questionnaire</em>, off by default), the command can't attach it: it replies
             with a pointer to the form and submits nothing, and the form opened by the command without arguments is
-            refused the same way. See <a href="bot.html">Bots</a>.
+            refused the same way. See <a href="bot.html" data-nav="bot">Bots</a>.
         </p>
 
         <h3 id="webhook-incoming"><code>/mattermost-request-hub webhook-incoming</code></h3>
 <pre><code>/mattermost-request-hub webhook-incoming ~channel &lt;Display name&gt; [--description &lt;text&gt;]</code></pre>
-        <p>Requests an incoming webhook that posts to that channel. See <a href="webhook.html">Webhooks</a>.</p>
+        <p>Requests an incoming webhook that posts to that channel. See <a href="webhook.html" data-nav="webhook">Webhooks</a>.</p>
 
         <h3 id="webhook-outgoing"><code>/mattermost-request-hub webhook-outgoing</code></h3>
 <pre><code>/mattermost-request-hub webhook-outgoing ~channel &lt;Display name&gt; --callback &lt;url&gt; [--description &lt;text&gt;]</code></pre>
-        <p>Requests an outgoing webhook for that channel. See <a href="webhook.html">Webhooks</a>.</p>
+        <p>Requests an outgoing webhook for that channel. See <a href="webhook.html" data-nav="webhook">Webhooks</a>.</p>
 
         <h2 id="bug"><code>/mattermost-request-hub bug</code></h2>
 <pre><code>/mattermost-request-hub bug

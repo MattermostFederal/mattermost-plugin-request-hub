@@ -61,7 +61,12 @@ Same **Request a Bot Account** form from every entry point.
 | **Display name** | Friendly name shown in messages. Example: `Deploy Notifier`. |
 | **Purpose** | Why the bot is needed and what it will do. Up to 500 characters. It also becomes the bot's profile description. |
 | **Home team** / **Home channel** | Picked from the teams and channels you belong to. The form starts on the team and channel you're in. |
-| **Backup owner** | Someone on the home team, other than the bot's owner, who can look after the bot when the owner can't. Pick them from the list; bots can't be backup owners. |
+
+#### Optional fields
+
+| Field | What it does |
+|-------|--------------|
+| **Backup owner** | Optional. Someone on the home team, other than the bot's owner, who can look after the bot when the owner can't. Leave blank if you do not need one. Pick from the list; bots can't be backup owners. |
 
 The bot is always a regular Mattermost user, never a Team Admin or System
 Admin, with member permissions in the channels it is added to. The form shows
@@ -143,11 +148,12 @@ are your organization's: the built-in questionnaire covers what the bot does,
 where it runs, its endpoint, its data, connections and upkeep, and a System
 Admin may have replaced it with your organization's own form.
 
-1. Fill in the bot username, purpose, home team and channel, and backup owner,
-   then click **Download questionnaire**. The PDF comes with what the form
-   already knows (the username, display name, purpose, you as requester and
-   owner, the backup owner, the home team and channel, the bot's role, the
-   token and webhooks you asked for, and today's date) filled in and locked.
+1. Fill in the bot username, purpose, home team and channel (and backup owner
+   if you use one), then click **Download questionnaire**. The PDF comes with
+   what the form already knows (the username, display name, purpose, you as
+   requester and owner, the backup owner when set, the home team and channel,
+   the bot's role, the token and webhooks you asked for, and today's date)
+   filled in and locked.
 2. Answer the remaining questions in a PDF reader and save the file.
 3. Attach the saved PDF under **Completed questionnaire (PDF)**. The form reads
    it straight away and names any required question still unanswered.

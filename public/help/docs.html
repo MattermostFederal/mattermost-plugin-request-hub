@@ -19,13 +19,13 @@
             <a href="open.html">How to open requests</a>
             <a href="messaging.html">Messaging threads</a>
             <span class="nav-section">Request types</span>
-            <a href="channel.html">Channels</a>
-            <a href="channel-admin.html">Channel Admin</a>
-            <a href="team.html">Teams</a>
-            <a href="team-member.html">Team members</a>
-            <a href="team-guest.html">Guest invites</a>
-            <a href="bot.html">Bots</a>
-            <a href="webhook.html">Webhooks</a>
+            <a href="channel.html" data-nav="channel">Channels</a>
+            <a href="channel-admin.html" data-nav="channel_admin">Channel Admin</a>
+            <a href="team.html" data-nav="team">Teams</a>
+            <a href="team-member.html" data-nav="team_member">Team members</a>
+            <a href="team-guest.html" data-nav="team_guest">Guest invites</a>
+            <a href="bot.html" data-nav="bot">Bots</a>
+            <a href="webhook.html" data-nav="webhook">Webhooks</a>
             <span class="nav-section">Also</span>
             <a href="admin.html" data-nav="configure">Configure</a>
             <a href="approving.html">Approving</a>
@@ -63,14 +63,14 @@
         <table class="field-table">
             <thead><tr><th>Type</th><th>Result on approve</th></tr></thead>
             <tbody>
-                <tr><td><a href="channel.html">Channel</a></td><td>New channel, members, and Channel Admins</td></tr>
-                <tr><td><a href="channel-admin.html">Channel Admin</a></td><td>Nominated users become Channel Admins on an existing channel</td></tr>
-                <tr><td><a href="team.html#new-team-open">Team</a></td><td>New team, optionally with you as its Team Admin</td></tr>
-                <tr><td><a href="team.html#team-admin-open">Team Admin</a></td><td>You, or the team members you name, become Team Admin on the current team</td></tr>
-                <tr><td><a href="team-member.html">Team members</a></td><td>Existing users added to the team</td></tr>
-                <tr><td><a href="team-guest.html">Guest invite</a></td><td>Channel-scoped guest invitation email (email required)</td></tr>
-                <tr><td><a href="bot.html">Bot</a></td><td>Bot account (± token / webhooks)</td></tr>
-                <tr><td><a href="webhook.html">Webhook</a></td><td>Standalone incoming or outgoing webhook</td></tr>
+                <tr data-nav-type="channel"><td><a href="channel.html" data-nav="channel">Channel</a></td><td>New channel, members, and Channel Admins</td></tr>
+                <tr data-nav-type="channel_admin"><td><a href="channel-admin.html" data-nav="channel_admin">Channel Admin</a></td><td>Nominated users become Channel Admins on an existing channel</td></tr>
+                <tr data-nav-type="team"><td><a href="team.html#new-team-open" data-nav="team">Team</a></td><td>New team, optionally with you as its Team Admin</td></tr>
+                <tr data-nav-type="team_admin"><td><a href="team.html#team-admin-open" data-nav="team_admin">Team Admin</a></td><td>You, or the team members you name, become Team Admin on the current team</td></tr>
+                <tr data-nav-type="team_member"><td><a href="team-member.html" data-nav="team_member">Team members</a></td><td>Existing users added to the team</td></tr>
+                <tr data-nav-type="team_guest"><td><a href="team-guest.html" data-nav="team_guest">Guest invite</a></td><td>Channel-scoped guest invitation email (email required)</td></tr>
+                <tr data-nav-type="bot"><td><a href="bot.html" data-nav="bot">Bot</a></td><td>Bot account (± token / webhooks)</td></tr>
+                <tr data-nav-type="webhook"><td><a href="webhook.html" data-nav="webhook">Webhook</a></td><td>Standalone incoming or outgoing webhook</td></tr>
             </tbody>
         </table>
         <p>

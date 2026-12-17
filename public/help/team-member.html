@@ -19,13 +19,13 @@
             <a href="open.html">How to open requests</a>
             <a href="messaging.html">Messaging threads</a>
             <span class="nav-section">Request types</span>
-            <a href="channel.html">Channels</a>
-            <a href="channel-admin.html">Channel Admin</a>
-            <a href="team.html">Teams</a>
-            <a href="team-member.html" class="active">Team members</a>
-            <a href="team-guest.html">Guest invites</a>
-            <a href="bot.html">Bots</a>
-            <a href="webhook.html">Webhooks</a>
+            <a href="channel.html" data-nav="channel">Channels</a>
+            <a href="channel-admin.html" data-nav="channel_admin">Channel Admin</a>
+            <a href="team.html" data-nav="team">Teams</a>
+            <a href="team-member.html" class="active" data-nav="team_member">Team members</a>
+            <a href="team-guest.html" data-nav="team_guest">Guest invites</a>
+            <a href="bot.html" data-nav="bot">Bots</a>
+            <a href="webhook.html" data-nav="webhook">Webhooks</a>
             <span class="nav-section">Also</span>
             <a href="admin.html" data-nav="configure">Configure</a>
             <a href="approving.html">Approving</a>
@@ -45,8 +45,8 @@
         <h1>Request team members (add users to a team)</h1>
         <p class="tagline">
             Ask to <strong>add existing Mattermost users or bots onto a team</strong>, not the same as
-            <a href="team.html">Request Team Admin</a> (role promotion) or
-            <a href="team.html">Request a Team</a> (create a new team).
+            <a href="team.html" data-nav="team">Request Team Admin</a> (role promotion) or
+            <a href="team.html" data-nav="team">Request a Team</a> (create a new team).
         </p>
         <p>
             Tickets go to <code>mattermost-team-requests</code> for System Admin review.
@@ -57,7 +57,7 @@
             <strong>Adding a bot to a team</strong>
             Use this same request: search for the bot’s username in <strong>Users or bots to add</strong>.
             The bot account must already exist (create it first with
-            <a href="bot.html">Request a Bot</a> if needed). Approval is the same System Admin queue as for people.
+            <a href="bot.html" data-nav="bot">Request a Bot</a> if needed). Approval is the same System Admin queue as for people.
         </div>
 
         <div class="alert alert-info">
@@ -133,7 +133,7 @@
             <li>Approve first checks that the team isn't archived or managed by groups and that the requester and nominees are still active; if not, the request stays pending so it can be denied (see <a href="approving.html#rechecks">Requests that can't be approved as they stand</a>).</li>
         </ul>
 
-        <p>See also <a href="team-guest.html">guest invites</a> and <a href="messaging.html">messaging threads</a>.</p>
+        <p>See also <a href="team-guest.html" data-nav="team_guest">guest invites</a> and <a href="messaging.html">messaging threads</a>.</p>
     </main>
 </div>
     <script src="nav-visibility.js"></script>

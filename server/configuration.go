@@ -417,10 +417,37 @@ func (p *Plugin) OnConfigurationChange() error {
 	// schema defaults that later preserve checks would misread as intentional.
 	storedPluginConfig := p.API.GetPluginConfig()
 
+	// One-shot: v0.8 changed several schema defaults (two-step mode, custom
+	// approver groups, pending limit, audit detail). The server applies a new
+	// default to any key an upgrade never persisted, which would change a live
+	// install. Re-pin BEFORE any other SavePluginConfig (including Bot Terms)
+	// so a Terms-only save cannot persist the new schema defaults; if this
+	// save fails, the re-pinned values stay on `configuration` and a later
+	// Terms save still writes the legacy values.
+	// Fresh installs keep the new defaults.
+	if migrated, _ := p.API.KVGet(kvNewInstallDefaultsV1); migrated == nil {
+		if preserveLegacySettingDefaults(configuration, storedPluginConfig) {
+			_ = p.API.KVSet(kvNewInstallDefaultsV1, []byte("1"))
+			if cfgMap, mapErr := configurationToMap(configuration); mapErr != nil {
+				_ = p.API.KVDelete(kvNewInstallDefaultsV1)
+				p.API.LogWarn("channel-requests: failed to serialize config for default preservation",
+					"error", mapErr.Error())
+			} else if appErr := p.API.SavePluginConfig(cfgMap); appErr != nil {
+				_ = p.API.KVDelete(kvNewInstallDefaultsV1)
+				p.API.LogWarn("channel-requests: failed to persist default preservation",
+					"error", appErr.Error())
+			} else {
+				p.API.LogInfo("channel-requests: preserved pre-0.8 setting defaults for upgrade that never stored them")
+			}
+		} else {
+			_ = p.API.KVSet(kvNewInstallDefaultsV1, []byte("1"))
+		}
+	}
+
 	// One-shot: older builds defaulted Require bot Terms to on. Schema default
-	// is now off (opt-in). Run BEFORE other SavePluginConfig migrations so a
-	// prefix / statement rewrite cannot persist BotComplianceEnabled=false and
-	// make a later preserve pass see the key as intentionally saved.
+	// is now off (opt-in). Runs after legacy-default re-pin so a Terms save
+	// cannot race ahead and persist the new TwoStep / AllowCustom / pending /
+	// audit defaults on an upgrade that must keep the pre-0.8 values.
 	// Upgrades that never persisted the toggle keep Terms on; fresh installs stay off.
 	if preserved, _ := p.API.KVGet(kvBotComplianceEnabledPreserveV1); preserved == nil {
 		if !hasPersistedBotComplianceEnabled(storedPluginConfig) && looksLikePriorPluginInstall(storedPluginConfig) {
@@ -439,32 +466,6 @@ func (p *Plugin) OnConfigurationChange() error {
 			}
 		} else {
 			_ = p.API.KVSet(kvBotComplianceEnabledPreserveV1, []byte("1"))
-		}
-	}
-
-	// One-shot: v0.8 changed several schema defaults (two-step mode, custom
-	// approver groups, pending limit, audit detail). The server applies a new
-	// default to any key an upgrade never persisted, which would change a live
-	// install. Re-pin BEFORE prefix / statement SavePluginConfig migrations so
-	// those writes cannot persist the new schema defaults and, on re-entry,
-	// make this pass treat the keys as intentionally saved.
-	// Fresh installs keep the new defaults.
-	if migrated, _ := p.API.KVGet(kvNewInstallDefaultsV1); migrated == nil {
-		if preserveLegacySettingDefaults(configuration, storedPluginConfig) {
-			_ = p.API.KVSet(kvNewInstallDefaultsV1, []byte("1"))
-			if cfgMap, mapErr := configurationToMap(configuration); mapErr != nil {
-				_ = p.API.KVDelete(kvNewInstallDefaultsV1)
-				p.API.LogWarn("channel-requests: failed to serialize config for default preservation",
-					"error", mapErr.Error())
-			} else if appErr := p.API.SavePluginConfig(cfgMap); appErr != nil {
-				_ = p.API.KVDelete(kvNewInstallDefaultsV1)
-				p.API.LogWarn("channel-requests: failed to persist default preservation",
-					"error", appErr.Error())
-			} else {
-				p.API.LogInfo("channel-requests: preserved pre-0.8 setting defaults for upgrade that never stored them")
-			}
-		} else {
-			_ = p.API.KVSet(kvNewInstallDefaultsV1, []byte("1"))
 		}
 	}
 

@@ -349,8 +349,8 @@ export const SecurityApproverGroupSetting: React.FC<Props> = (props) => {
     const {value, disabled} = props;
     const mode = normalizeMode(readSiblingSetting(props, 'TwoStepApproverMode'));
 
-    // Schema default is true; treat an unset sibling as on so member editing
-    // is available before the admin has ever toggled the setting.
+    // Schema default is off; treat an unset sibling as off so custom-group
+    // membership stays locked until an admin opts in.
     const allowCustom = readSiblingBoolOr(props, 'AllowCustomApproverGroups', false);
     const [groups, setGroups] = useState<GroupOption[]>([]);
     const [loading, setLoading] = useState(true);
@@ -411,12 +411,13 @@ export const SecurityApproverGroupSetting: React.FC<Props> = (props) => {
         setMembersLoading(true);
         setMembersError('');
         const list = await fetchGroupMembers(groupId);
-        if (seq !== membersSeq.current) {
+        // Drop stale responses: a newer load started, or the selected group changed.
+        if (seq !== membersSeq.current || matched?.id !== groupId) {
             return;
         }
         setMembers(list);
         setMembersLoading(false);
-    }, []);
+    }, [matched?.id]);
 
     useEffect(() => {
         if (mode !== 'usergroup' || !matched?.id) {

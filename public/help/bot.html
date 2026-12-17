@@ -19,13 +19,13 @@
             <a href="open.html">How to open requests</a>
             <a href="messaging.html">Messaging threads</a>
             <span class="nav-section">Request types</span>
-            <a href="channel.html">Channels</a>
-            <a href="channel-admin.html">Channel Admin</a>
-            <a href="team.html">Teams</a>
-            <a href="team-member.html">Team members</a>
-            <a href="team-guest.html">Guest invites</a>
-            <a href="bot.html" class="active">Bots</a>
-            <a href="webhook.html">Webhooks</a>
+            <a href="channel.html" data-nav="channel">Channels</a>
+            <a href="channel-admin.html" data-nav="channel_admin">Channel Admin</a>
+            <a href="team.html" data-nav="team">Teams</a>
+            <a href="team-member.html" data-nav="team_member">Team members</a>
+            <a href="team-guest.html" data-nav="team_guest">Guest invites</a>
+            <a href="bot.html" class="active" data-nav="bot">Bots</a>
+            <a href="webhook.html" data-nav="webhook">Webhooks</a>
             <span class="nav-section">Also</span>
             <a href="admin.html" data-nav="configure">Configure</a>
             <a href="approving.html">Approving</a>
@@ -44,9 +44,16 @@
 
         <h1>Request a bot</h1>
         <p class="tagline">
-            Optional access token + incoming/outgoing webhooks on the same ticket.
-            <strong>Two-step</strong> approval (security + system). See <a href="approving.html">Approving</a>.
+            Create a bot account (optional access token and webhooks on the same ticket).
+            <strong>Two-step</strong> approval — security, then a System Admin. See <a href="approving.html">Approving</a>.
         </p>
+        <div class="alert alert-info">
+            <div class="alert-title">Need only a webhook?</div>
+            <p>
+                If the bot already exists (or you do not need one), use
+                <a href="webhook.html" data-nav="webhook">standalone webhooks</a> instead.
+            </p>
+        </div>
 
         <h2 id="how-to-open">How to open</h2>
         <ul class="entry-list">
@@ -75,94 +82,122 @@
             </figure>
         </div>
 
-        <h2 id="form">Form &amp; approve</h2>
+        <h2 id="form">What to fill in</h2>
         <img src="images/bot-request/mattermost-bot-modal.png" alt="Request a Bot Account form">
+
+        <h3 id="required">Required</h3>
+        <table class="field-table">
+            <thead><tr><th>Field</th><th>What it does</th></tr></thead>
+            <tbody>
+                <tr>
+                    <td><strong>Bot username</strong></td>
+                    <td>Username the bot posts as. Lowercase letters, numbers, periods, underscores, hyphens. 3–22 characters (e.g. <code>deploy_bot</code>).</td>
+                </tr>
+                <tr>
+                    <td><strong>Display name</strong></td>
+                    <td>Friendly name shown on messages.</td>
+                </tr>
+                <tr>
+                    <td><strong>Purpose</strong></td>
+                    <td>Why the bot is needed (up to 500 characters). Becomes the bot’s profile description.</td>
+                </tr>
+                <tr>
+                    <td><strong>Home team</strong> / <strong>Home channel</strong></td>
+                    <td>From teams and channels you belong to. The form starts on the ones you are in. On approval the bot joins both, even without a webhook. A home is not a sandbox — a token can still reach anything the bot account can.</td>
+                </tr>
+            </tbody>
+        </table>
+        <p>
+            The bot is always a regular Mattermost user (never a Team Admin or System Admin). There is no privilege level to pick.
+        </p>
+
+        <h3 id="optional">Optional</h3>
+        <table class="field-table">
+            <thead><tr><th>Field</th><th>What it does</th></tr></thead>
+            <tbody>
+                <tr>
+                    <td><strong>Backup owner</strong></td>
+                    <td>
+                        Optional. Someone on the home team other than the owner who can look after the bot when the owner cannot.
+                        Leave blank if you do not need one. Bots cannot be backup owners.
+                    </td>
+                </tr>
+                <tr>
+                    <td><strong>Access token</strong></td>
+                    <td>
+                        Checked by default. Uncheck if the bot only receives messages via an incoming webhook and never calls the API.
+                        Delivered in a DM on full approval; that DM <strong>auto-deletes after 72 hours</strong> — save the token first.
+                        Expires after <em>Bot token lifetime</em> (one year by default; Mattermost 11.9+). Older servers never expire tokens.
+                    </td>
+                </tr>
+                <tr>
+                    <td><strong>Incoming webhook</strong></td>
+                    <td>Posts <em>into</em> Mattermost as this bot. Target channel is the home channel.</td>
+                </tr>
+                <tr>
+                    <td><strong>Outgoing webhook</strong></td>
+                    <td>Forwards messages from the home channel to an <code>https://</code> callback URL (e.g. a pipeline trigger).</td>
+                </tr>
+            </tbody>
+        </table>
+        <p>
+            One approval ticket covers the bot, token, and any webhooks you checked. For a webhook without a new bot, use
+            <a href="webhook.html" data-nav="webhook">standalone webhooks</a>.
+        </p>
+
+        <h3 id="terms">Terms (when required)</h3>
+        <p>
+            When a System Admin turns on <em>Require bot Terms acceptance</em>, <em>Submit request</em> opens the Terms pack.
+            Tick each required section and click <em>Agree and submit</em>. The request stores the exact text and time you accepted;
+            the approval card and audit history show it. If Terms change while the form is open, you must accept again.
+            Slash commands need <code>--accept-compliance</code>. Agents cannot submit bot requests while Terms are required.
+        </p>
+
+        <h3 id="questionnaire">Questionnaire (when required)</h3>
+        <p>
+            When <em>Require bot questionnaire</em> is on (off by default), attach the completed fillable PDF; otherwise attaching it is optional.
+            Your organization chooses the questions (built-in covers what the bot does, where it runs, endpoint, data, connections, and upkeep).
+        </p>
+        <ol class="entry-list">
+            <li>Fill username, purpose, home team/channel (and backup owner if you use one), then click <em>Download questionnaire</em>.</li>
+            <li>The PDF pre-fills and locks what the form already knows (identity, home, role, token/webhooks asked for, today’s date).</li>
+            <li>Answer the rest in a PDF reader, save, and attach under <em>Completed questionnaire (PDF)</em>. The form reads it immediately and names any missing required answers.</li>
+        </ol>
+        <p>
+            Printed/scanned/flattened PDFs have no answers. A copy from an older questionnaire template is refused — download a fresh one.
+            Change username or purpose after download and you must download again. An attached file is kept up to 24 hours until you submit.
+            Approvers see status on the card and every answer in the approval thread (PDF attached, with SHA-256 of the file and template).
+            Slash and agents cannot attach a file, so they cannot submit while the questionnaire is required.
+        </p>
+
+        <h2 id="approve">Approval &amp; secrets</h2>
         <img src="images/bot-request/mattermost-bot-approval-card.png" alt="Bot approval card">
         <img src="images/bot-request/mattermost-bot-token-dm.png" alt="Bot token DM">
         <p>
-            Unless a System Admin has turned it off (<em>Require bot compliance acceptance</em>), <em>Submit request</em>
-            opens the Terms and Conditions: tick <em>I have read and agree to the Terms and Conditions above.</em> and
-            click <em>Agree and submit</em>. The
-            request keeps the exact text you accepted and when, the approval card shows it was accepted, and the
-            audit history records it. If the statement changes while the form is open, submitting asks you to read
-            it again. With the slash command, add <code>--accept-compliance</code>; without it, the reply shows the
-            statement. Agents can't submit bot requests while the statement is required.
-        </p>
-        <h3 id="questionnaire">Bot questionnaire</h3>
-        <p>
-            When a System Admin has turned on <em>Require bot questionnaire</em> (off by default), a bot request
-            needs the completed <strong>bot questionnaire</strong>, a fillable PDF; otherwise attaching it is
-            optional. Your organization chooses its questions:
-            the built-in one asks about what the bot does, where it runs, its integration endpoint, the data it
-            handles, what it connects to and who looks after it, and a System Admin may have replaced it with your
-            organization's own form. Once the bot username, purpose, home team and channel, and backup owner are
-            filled in, click <em>Download questionnaire</em>. The PDF arrives with what the form already knows (the
-            bot username, display name, purpose, you as requester and owner, the backup owner, the home team and
-            channel, the bot's Mattermost role, the token and webhooks you asked for, and today's date) filled in
-            and locked. Change any of them after downloading and the form asks you to download it again. Answer the rest in a PDF reader (Acrobat, Preview or similar), save it, and attach
-            it under <em>Completed questionnaire (PDF)</em>.
+            Cards land in <code>mattermost-bot-requests</code>. Security approves first, then a different System Admin.
+            On full approval the plugin creates the bot, optional token and webhooks, and DMs you the results.
         </p>
         <p>
-            The answers are read as soon as you attach the file. If a required question is unanswered the form
-            names it, so you can fill it in and attach the file again. A printed, scanned or flattened PDF has no
-            answers to read. A copy downloaded before your admins changed the questionnaire is refused: download a
-            fresh one. If you change the username or purpose after downloading, download it again so it matches. An
-            attached questionnaire is kept for 24 hours until you submit.
-        </p>
-        <p>
-            Approvers don't need to open the PDF. The approval card shows the questionnaire's status and the answers
-            your admins chose to show there. Every answer is posted in the approval thread with the PDF attached,
-            along with the SHA-256 of the PDF and of the questionnaire it answers, and the answers stay with the
-            request, its audit history and the bot inventory. The slash command and agents can't attach a file, so
-            they can't submit bot requests while the questionnaire is required.
-        </p>
-        <p>
-            Every bot request also names the bot's <em>Purpose</em> (which becomes its profile description) and a
-            <em>Backup owner</em>: someone other than the bot's owner, picked from the people on the home team, who
-            can look after the bot when the owner can't. Bots can't be backup owners. The bot is always a regular
-            Mattermost user, never a Team Admin or System Admin; there is no privilege level to pick. Where the
-            integration runs, its endpoint and an architecture link are asked in the questionnaire.
-        </p>
-        <p>
-            The form asks for the bot's <strong>home team and channel</strong>, from the teams and channels you belong
-            to; it starts on the ones you're in. With the slash command, the channel you run it in is the home. It must
-            be a public or private channel you're a member of. On approval the
-            bot joins its home team and channel, even without a webhook. A home says where the bot belongs; it is not
-            a sandbox, and a token can still reach anything the bot account can.
-        </p>
-        <p>Tokens in the approval DM auto-delete after <strong>72 hours</strong>. Save them securely.</p>
-        <p>A token expires after <em>Bot token lifetime</em>, one year by default, and the DM gives the date. From a month before, you get a weekly reminder, then a daily one in the last week. Ask for a new token before then.</p>
-        <p>Token expiry needs Mattermost 11.9 or later. On older servers a token never expires, and the DM gives no date.</p>
-        <p>
-            Before either approval step, Approve checks that the requester and any chosen owner are still active,
-            that the home team and channel still exist and the requester is still in them, and that any webhook
-            channels still exist, the requester is still in them, and an outgoing webhook's
-            channel is still public. If not, the approver gets a private message and the
-            request stays as it was, so it can be denied (see <a href="approving.html#rechecks">Requests that can't be approved as they stand</a>).
+            Before either step, Approve rechecks that the requester (and chosen owner, if any) are still active, the home team/channel still exist and you are still in them, and any webhook channels are still valid.
+            If not, the approver gets a private message and the request stays pending so it can be denied
+            (see <a href="approving.html#rechecks">Requests that can’t be approved as they stand</a>).
         </p>
 
         <div class="alert alert-info">
             <div class="alert-title">Limits</div>
             <p>
-                A System Admin sets how many bot requests you can have waiting for review at once
-                (<em>Pending requests per user</em>; each request type is counted separately). At the limit,
-                you'll see <em>you have N pending requests waiting for review; you can submit more once some are
-                approved, denied or expire</em>.
-            </p>
-            <p>
-                Asking again for a bot username you're already waiting on shows <em>you already have a pending
-                request for bot @username</em>. Requests that aren't reviewed within <em>Request expiry (days)</em> of being submitted expire, even
-                if one approval step is done, and your ticket DM says so.
+                <em>Pending requests per user</em> caps how many bot requests you can have waiting (each type is counted separately).
+                A second pending request for the same bot username is refused. Unreviewed requests expire after <em>Request expiry (days)</em>, even after one approval step.
             </p>
         </div>
 
-        <h2 id="add-to-team">Add the bot to a team</h2>
-        <p>
-            Creating a bot does not put it on a team. After the bot exists, use
-            <a href="team-member.html">Request Team Members</a>, search for the bot username
-            and submit the same way you would add a person. System Admins approve that ticket
-            in <code>mattermost-team-requests</code>.
-        </p>
+        <h2 id="after">After the bot exists</h2>
+        <ul class="entry-list">
+            <li><strong>Home membership:</strong> approval already adds the bot to its home team and channel.</li>
+            <li><strong>Other teams:</strong> to put the same bot on additional teams, use <a href="team-member.html" data-nav="team_member">Request Team Members</a> and search for the bot username.</li>
+            <li><strong>Transfer / retire:</strong> when <em>Bot transfer / retire</em> is enabled under Allowed request types, an eligible owner can request a governed handoff or retirement (same two-step path). See <a href="admin.html" data-nav="configure">Configure</a>.</li>
+            <li><strong>Compromised token:</strong> rotate under System Console → User Management → Bot Accounts and revoke the old token. The plugin does not store tokens after delivery.</li>
+        </ul>
 
     </main>
 </div>
