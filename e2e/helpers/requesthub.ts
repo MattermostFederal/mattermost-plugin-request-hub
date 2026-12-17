@@ -47,8 +47,10 @@ export const DEFAULT_PLUGIN_CONFIG: PluginConfig = {
     botquestionnairecardfields: 'data',
     channelnameprefixes: 'team-|Team channels|32\nproj-|Project channels|32',
     // Mattermost before MM-68276 does not apply settings_schema.sections
-    // defaults. Seed the schema-true Allow* toggles so 11.3 e2e does not
-    // start with every request type disabled after a partial config patch.
+    // defaults. Seed the schema-true toggles so 11.3 e2e does not start with
+    // every request type disabled, or with Per-team approval channels off
+    // (which leaves Team Admins out of root and skips per-team channel
+    // names / "For Team:" routing the suite expects).
     allowchannelrequests: true,
     allowchanneladminrequests: true,
     allowteamrequests: true,
@@ -59,6 +61,7 @@ export const DEFAULT_PLUGIN_CONFIG: PluginConfig = {
     allowbugreportrequests: true,
     allowbottransferrequests: true,
     allowwebhooktransferrequests: true,
+    perteamapprovalchannels: true,
 };
 
 let uidCounter = 0;
