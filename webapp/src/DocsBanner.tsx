@@ -1,6 +1,5 @@
-import React from 'react';
-
 import manifest from 'manifest';
+import React from 'react';
 
 const DOCS_BASE = `/plugins/${manifest.id}/public/help`;
 
