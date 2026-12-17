@@ -756,12 +756,37 @@ func (p *Plugin) fulfillBotTransferRequest(req *botTransferRequest, actingUser, 
 	}
 
 	// Owner deactivation disables owned bots (DeleteAt). AssignBot keeps
-	// that flag, so re-enable before token work so the successor gets a
-	// live bot instead of a hidden one.
-	if bot, botErr := p.API.GetBot(req.BotUserID, true); botErr == nil && bot != nil && bot.DeleteAt != 0 {
-		if enableErr := p.enableBot(req.BotUserID, actingUser.Id); enableErr != nil {
-			partialErrors = append(partialErrors, "bot could not be re-enabled after transfer: "+enableErr.Error()+
-				" — enable it under Integrations → Bot Accounts")
+	// that flag. Re-enabling would revive previous-owner tokens until
+	// revoke, so revoke first and only EnableBot when revoke succeeded and
+	// the successor is active (including RotateToken=false, which would
+	// otherwise never cut those tokens off).
+	var tokenExpiresAt int64
+	revoked := 0
+	rotated := false
+	bot, botErr := p.API.GetBot(req.BotUserID, true)
+	switch {
+	case botErr != nil:
+		partialErrors = append(partialErrors, "could not check whether bot needs re-enable after transfer: "+botErr.Error()+
+			" — if the bot is disabled, enable it under Integrations → Bot Accounts after confirming tokens")
+	case bot != nil && bot.DeleteAt != 0:
+		n, revErr := p.revokeBotTokens(req.BotUserID, actingUser.Id, lease)
+		revoked = n
+		if revErr != nil {
+			partialErrors = append(partialErrors, "bot left disabled: revoking previous-owner tokens failed: "+revErr.Error()+
+				" — revoke remaining tokens, then enable under Integrations → Bot Accounts")
+			break
+		}
+		active, known := p.userActiveStatus(req.NewOwnerUserID)
+		switch {
+		case !known:
+			partialErrors = append(partialErrors, "bot left disabled: could not confirm the new owner is active — enable under Integrations → Bot Accounts once they are")
+		case !active:
+			partialErrors = append(partialErrors, "bot left disabled because the new owner's account is deactivated — enable under Integrations → Bot Accounts once an active owner holds it")
+		default:
+			if enableErr := p.enableBot(req.BotUserID, actingUser.Id); enableErr != nil {
+				partialErrors = append(partialErrors, "bot could not be re-enabled after transfer: "+enableErr.Error()+
+					" — enable it under Integrations → Bot Accounts")
+			}
 		}
 	}
 
@@ -769,12 +794,10 @@ func (p *Plugin) fulfillBotTransferRequest(req *botTransferRequest, actingUser, 
 		partialErrors = append(partialErrors, "bot index owner could not be updated: "+idxErr.Error()+" — transfer rights may still show the previous owner")
 	}
 
-	var tokenExpiresAt int64
-	revoked := 0
-	rotated := false
 	if req.RotateToken {
 		rotation := p.rotateBotTokenForTransfer(req, actingUser.Id, lease)
-		revoked, rotated, tokenExpiresAt = rotation.revoked, rotation.rotated, rotation.expiresAt
+		revoked += rotation.revoked
+		rotated, tokenExpiresAt = rotation.rotated, rotation.expiresAt
 		partialErrors = append(partialErrors, rotation.partialErrors...)
 	}
 
