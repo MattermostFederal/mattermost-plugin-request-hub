@@ -491,14 +491,21 @@ func (p *Plugin) OnConfigurationChange() error {
 		if !hasPersistedBotComplianceEnabled(storedPluginConfig) && priorInstall {
 			configuration.BotComplianceEnabled = true
 			_ = p.API.KVSet(kvBotComplianceEnabledPreserveV1, []byte("1"))
-			if cfgMap, mapErr := configurationToMap(configuration); mapErr != nil {
+			// Roll back both one-shots on failure. Leaving kvNewInstallDefaultsV1
+			// set would make the next load treat this upgrade as fresh (migration
+			// KV no longer counts), mark Terms preserve done, and never retry.
+			rollbackBotCompliancePreserve := func() {
 				_ = p.API.KVDelete(kvBotComplianceEnabledPreserveV1)
+				_ = p.API.KVDelete(kvNewInstallDefaultsV1)
+			}
+			if cfgMap, mapErr := configurationToMap(configuration); mapErr != nil {
+				rollbackBotCompliancePreserve()
 				p.API.LogWarn("channel-requests: failed to serialize config for BotComplianceEnabled preserve",
 					"error", mapErr.Error())
 			} else {
 				withLegacyStatement(cfgMap)
 				if appErr := p.API.SavePluginConfig(cfgMap); appErr != nil {
-					_ = p.API.KVDelete(kvBotComplianceEnabledPreserveV1)
+					rollbackBotCompliancePreserve()
 					p.API.LogWarn("channel-requests: failed to persist BotComplianceEnabled preserve",
 						"error", appErr.Error())
 				} else {
@@ -862,6 +869,8 @@ var priorInstallMigrationKVKeys = []string{
 // kvNewInstallDefaultsV1 is set they no longer distinguish upgrade from
 // fresh, so a failed section-defaults persist can retry with the new
 // schema defaults instead of sticking on legacy attribute mode.
+// A failed BotComplianceEnabled preserve clears kvNewInstallDefaultsV1 so
+// that upgrade window opens again for retry.
 func (p *Plugin) looksLikePriorPluginInstall(cfg map[string]any) bool {
 	if looksLikePriorPluginInstallConfig(cfg) {
 		return true
