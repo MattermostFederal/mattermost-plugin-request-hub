@@ -182,6 +182,7 @@ Open the **Thread** RHS from the card (Reply / reply count), not a new root post
 - **Approver:** ask in the approval Thread (e.g. *What systems will this bot call?*)
 - **Requester:** see `Message from @admin:` in your DM Thread with the bot
 - **Reply:** answer in that DM Thread; the approval Thread shows `Reply from @you:`
+- **Edit:** fixing a typo on either side updates the mirrored message
 
 <p>
 <img src="images/shared/mattermost-thread-approver-ask.png" alt="Approval Thread" width="300">

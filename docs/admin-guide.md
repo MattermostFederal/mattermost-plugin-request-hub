@@ -408,6 +408,7 @@ When a request is submitted, the bot sends the requester a DM with a thread for 
 
 - A reply in the **approval thread** is relayed to the requester's **DM thread** as `Message from @reviewer: …`.
 - A reply in the requester's **DM thread** is relayed to the **approval thread** as `Reply from @requester: …`.
+- **Editing** a relayed reply (for example fixing a misspelling) updates the mirrored copy on the other side. Deletes are not synced. Messages relayed before this mapping existed cannot sync later edits.
 
 This lets reviewers ask clarifying questions (for example, *Why do you need this new team?*) and get responses without leaving the approval channel, and without the requester needing access to the approval channel. Conversation happens in Mattermost's **Thread** right-hand sidebar (Reply on the card), not as new top-level posts. Threads remain linked after approve/deny for follow-up. Root-level DMs to the bot (outside a ticket thread) get a nudge to reply inside the specific request.
 

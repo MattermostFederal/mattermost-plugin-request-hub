@@ -116,6 +116,7 @@ message. Open the thread from the request card ("Reply" / reply count).
 - **Approver:** ask in the approval Thread (e.g. *Why do you need this new team?*)
 - **Requester:** see `Message from @admin:` in your DM Thread with the bot
 - **Reply:** answer in that DM Thread; the approval Thread shows `Reply from @you:`
+- **Edit:** fixing a typo on either side updates the mirrored message
 
 <p>
 <img src="images/shared/mattermost-thread-approver-ask.png" alt="Approval Thread" width="300">
