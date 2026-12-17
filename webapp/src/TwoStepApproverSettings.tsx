@@ -454,6 +454,9 @@ export const SecurityApproverGroupSetting: React.FC<Props> = (props) => {
         setDraft((value || '').trim() || DEFAULT_SECURITY_GROUP);
     }, [value]);
 
+    // Reload after Save: Mattermost 11.3 keeps this component mounted, so
+    // value / allowCustomSaved changing means the catalog may have a new
+    // custom group to resolve and edit.
     useEffect(() => {
         if (mode !== 'usergroup') {
             setLoading(false);
@@ -469,9 +472,6 @@ export const SecurityApproverGroupSetting: React.FC<Props> = (props) => {
         return () => {
             cancelled = true;
         };
-        // Reload after Save: Mattermost 11.3 keeps this component mounted, so
-        // value / allowCustomSaved changing means the catalog may have a new
-        // custom group to resolve and edit.
     }, [mode, reloadGroups, value, allowCustomSaved]);
 
     const current = (value || '').trim() || DEFAULT_SECURITY_GROUP;
