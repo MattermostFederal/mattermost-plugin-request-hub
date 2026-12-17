@@ -91,8 +91,9 @@ test.describe('bot transfer / retire', () => {
                     throw err;
                 }
             }).toBe('gone');
-            const deleted = await admin.getBot(botId, true);
-            expect(deleted.delete_at).toBeGreaterThan(0);
+            // Client4.getBot has no include_deleted flag; list deleted bots instead.
+            const deleted = (await admin.getBotsIncludeDeleted()).find((b) => b.user_id === botId);
+            expect(deleted?.delete_at).toBeGreaterThan(0);
 
             const assets = await transferableAssets(hub, requester.username);
             expect(assets.bots.find((b) => b.asset_id === botId)).toBeUndefined();
