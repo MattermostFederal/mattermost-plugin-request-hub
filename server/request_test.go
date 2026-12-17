@@ -297,6 +297,8 @@ func stubLogLevels(api *plugintest.API) {
 	api.On("KVGet", kvNewInstallDefaultsV1).Return([]byte("1"), nil).Maybe()
 	api.On("KVSet", kvNewInstallDefaultsV1, mock.Anything).Return(nil).Maybe()
 	api.On("KVSetWithOptions", kvNewInstallDefaultsV1, mock.Anything, mock.Anything).Return(false, nil).Maybe()
+	api.On("KVSetWithOptions", kvSectionDefaultsPersistLockV1, mock.Anything, mock.Anything).Return(true, nil).Maybe()
+	api.On("KVDelete", kvSectionDefaultsPersistLockV1).Return(nil).Maybe()
 	// Fresh installs may persist settings_schema.sections defaults when the
 	// server never wrote them (MM-68276 gap on 11.3). Tests that assert a
 	// specific SavePluginConfig must register it before this stub.

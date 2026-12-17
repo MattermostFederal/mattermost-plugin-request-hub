@@ -290,6 +290,8 @@ func TestOnConfigurationChange_MigratesLegacySuffixMax(t *testing.T) {
 	api.On("KVGet", kvBotComplianceStatementMigrated).Return([]byte("1"), nil).Maybe()
 	api.On("KVGet", kvBotComplianceEnabledPreserveV1).Return([]byte("1"), nil).Maybe()
 	api.On("KVGet", kvNewInstallDefaultsV1).Return([]byte("1"), nil).Maybe()
+	api.On("KVSetWithOptions", kvSectionDefaultsPersistLockV1, mock.Anything, mock.Anything).Return(true, nil).Maybe()
+	api.On("KVDelete", kvSectionDefaultsPersistLockV1).Return(nil).Maybe()
 	api.On("SavePluginConfig", mock.MatchedBy(func(m map[string]any) bool {
 		return m["channelnameprefixes"] == "ops-|Ops|48"
 	})).Return(nil)
@@ -327,6 +329,11 @@ func TestOnConfigurationChange_SuffixMigrationSaveFailureRetriesLater(t *testing
 		"allowwebhooktransferrequests": true,
 		"securityapprovergroup":        defaultSecurityApproverGroup,
 		"securityapproverattribute":    defaultSecurityApproverAttribute,
+		"botquestionnairecardfields":   "data",
+		"allowcustomapprovergroups":    false,
+		"twostepapprovermode":          twoStepModeUserGroup,
+		"maxpendingrequestsperuser":    "10",
+		"auditchanneldetail":           "all",
 	}).Maybe()
 	api.On("KVGet", kvPrefixMaxLenV48).Return(nil, nil)
 	api.On("KVSet", kvPrefixMaxLenV48, []byte("1")).Return(nil)
@@ -352,6 +359,8 @@ func TestOnConfigurationChange_NoLegacySuffixMaxJustMarksDone(t *testing.T) {
 	// Persist every key applyMissingSectionSchemaDefaults would fill so this
 	// test only asserts the prefix-max one-shot (no SavePluginConfig).
 	// Registered before stubLogLevels so this GetPluginConfig wins.
+	// Include fresh-install-only pins: with kvNewInstallDefaultsV1 set,
+	// priorInstall is false and those four would otherwise dirty a save.
 	api.On("GetPluginConfig").Return(map[string]any{
 		"channelnameprefixes":          "ops-|Ops|32",
 		"perteamapprovalchannels":      true,
@@ -368,6 +377,10 @@ func TestOnConfigurationChange_NoLegacySuffixMaxJustMarksDone(t *testing.T) {
 		"securityapprovergroup":        defaultSecurityApproverGroup,
 		"securityapproverattribute":    defaultSecurityApproverAttribute,
 		"botquestionnairecardfields":   "data",
+		"allowcustomapprovergroups":    false,
+		"twostepapprovermode":          twoStepModeUserGroup,
+		"maxpendingrequestsperuser":    "10",
+		"auditchanneldetail":           "all",
 	}).Maybe()
 	api.On("KVGet", kvPrefixMaxLenV48).Return(nil, nil)
 	api.On("KVSet", kvPrefixMaxLenV48, []byte("1")).Return(nil)

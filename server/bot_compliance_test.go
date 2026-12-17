@@ -275,6 +275,7 @@ func TestOnConfigurationChange_MigratesLegacyBotComplianceStatement(t *testing.T
 	api.On("LoadPluginConfiguration", mock.Anything).Run(func(args mock.Arguments) {
 		args.Get(0).(*configuration).ChannelNamePrefixes = "ops-|Ops|32"
 	}).Return(nil)
+	api.On("KVGet", kvNewInstallDefaultsV1).Return([]byte("1"), nil).Maybe()
 	api.On("KVGet", kvPrefixMaxLenV48).Return([]byte("1"), nil)
 	api.On("KVGet", kvBotComplianceStatementMigrated).Return(nil, nil).Once()
 	api.On("GetPluginConfig").Return(map[string]any{
@@ -308,16 +309,26 @@ func TestOnConfigurationChange_PreservesBotComplianceEnabledOnUpgrade(t *testing
 		cfg.ApprovalTeam = "appteam"
 		cfg.BotComplianceEnabled = false // schema default after upgrade
 	}).Return(nil)
+	// Upgrade window: migration KV counts as prior only while
+	// kvNewInstallDefaultsV1 is still unset.
+	api.On("KVGet", kvNewInstallDefaultsV1).Return(nil, nil).Maybe()
 	api.On("KVGet", kvPrefixMaxLenV48).Return([]byte("1"), nil)
 	api.On("KVGet", kvBotComplianceStatementMigrated).Return([]byte("1"), nil)
 	api.On("KVGet", kvBotComplianceEnabledPreserveV1).Return(nil, nil).Once()
 	// Lowercase keys so key-case normalize is a no-op before the preserve path.
+	// Persist the four legacy-default keys so preserveLegacySettingDefaults
+	// is a no-op and only BotComplianceEnabled preserve SavePluginConfig runs.
 	api.On("GetPluginConfig").Return(map[string]any{
-		"approvalteam":         "appteam",
-		"channelnameprefixes":  "ops-|Ops|32",
-		"allowchannelrequests": true,
+		"approvalteam":              "appteam",
+		"channelnameprefixes":       "ops-|Ops|32",
+		"allowchannelrequests":      true,
+		"twostepapprovermode":       twoStepModeAttribute,
+		"allowcustomapprovergroups": false,
+		"maxpendingrequestsperuser": legacyMaxPendingRequestsPerUser,
+		"auditchanneldetail":        legacyAuditChannelDetail,
 		// botcomplianceenabled intentionally absent
 	}).Maybe()
+	api.On("KVSetWithOptions", kvNewInstallDefaultsV1, []byte("1"), mock.Anything).Return(true, nil).Once()
 	api.On("KVSet", kvBotComplianceEnabledPreserveV1, []byte("1")).Return(nil).Once()
 	api.On("SavePluginConfig", mock.MatchedBy(func(m map[string]any) bool {
 		enabled, _ := m["botcomplianceenabled"].(bool)
@@ -348,6 +359,7 @@ func TestOnConfigurationChange_PreserveWinsBeforeStatementMigration(t *testing.T
 		cfg.BotComplianceEnabled = false
 		cfg.BotComplianceSections = ""
 	}).Return(nil)
+	api.On("KVGet", kvNewInstallDefaultsV1).Return([]byte("1"), nil).Maybe()
 	api.On("KVGet", kvPrefixMaxLenV48).Return([]byte("1"), nil)
 	api.On("KVGet", kvBotComplianceEnabledPreserveV1).Return(nil, nil).Once()
 	api.On("KVGet", kvBotComplianceStatementMigrated).Return(nil, nil).Once()
@@ -389,6 +401,7 @@ func TestOnConfigurationChange_FreshInstallKeepsBotComplianceDisabled(t *testing
 	}).Return(nil)
 	// No prior-install migration KV: fresh install must not force Terms on.
 	// These are also re-read later in the one-shot blocks, so use Maybe.
+	api.On("KVGet", kvNewInstallDefaultsV1).Return(nil, nil).Maybe()
 	api.On("KVGet", kvPrefixMaxLenV48).Return(nil, nil).Maybe()
 	api.On("KVGet", kvBotComplianceStatementMigrated).Return(nil, nil).Maybe()
 	api.On("KVGet", kvBotComplianceEnabledPreserveV1).Return(nil, nil).Maybe()
@@ -431,11 +444,18 @@ func TestLooksLikePriorPluginInstall_MigrationKV(t *testing.T) {
 	p.SetAPI(api)
 	defer api.AssertExpectations(t)
 
-	// Blank config + a migration flag from an earlier build → prior.
+	// Upgrade window: v0.8 defaults one-shot not yet run, older migration KV present.
+	api.On("KVGet", kvNewInstallDefaultsV1).Return(nil, nil).Once()
 	api.On("KVGet", kvPrefixMaxLenV48).Return([]byte("1"), nil).Once()
 	require.True(t, p.looksLikePriorPluginInstall(map[string]any{}))
 
+	// After kvNewInstallDefaultsV1 is set, same-version migration flags no
+	// longer count as prior (fresh installs write them too).
+	api.On("KVGet", kvNewInstallDefaultsV1).Return([]byte("1"), nil).Once()
+	require.False(t, p.looksLikePriorPluginInstall(map[string]any{}))
+
 	// No migration KV and no content markers → fresh, even with ApprovalTeam.
+	api.On("KVGet", kvNewInstallDefaultsV1).Return(nil, nil).Once()
 	api.On("KVGet", kvPrefixMaxLenV48).Return(nil, nil).Once()
 	api.On("KVGet", kvBotComplianceStatementMigrated).Return(nil, nil).Once()
 	api.On("KVGet", kvBotComplianceEnabledPreserveV1).Return(nil, nil).Once()

@@ -31,6 +31,15 @@ const kvBotComplianceEnabledPreserveV1 = "migration_bot_compliance_enabled_prese
 // AllowCustomApproverGroups stays off) were considered for upgrade preservation.
 const kvNewInstallDefaultsV1 = "migration_new_install_defaults_v1"
 
+// kvSectionDefaultsPersistLockV1 is a short-lived HA lock around the
+// merge-only section-defaults SavePluginConfig so two nodes do not race
+// last-writer-wins on that patch.
+const kvSectionDefaultsPersistLockV1 = "migration_section_defaults_persist_lock_v1"
+
+// sectionDefaultsPersistLockTTL is long enough for one SavePluginConfig and
+// short enough that a crashed holder does not block peers for long.
+const sectionDefaultsPersistLockTTL = 30
+
 // Pre-0.8 schema defaults. v0.8 moved these toward the usergroup-first
 // two-step story, but the server applies a changed schema default to any key
 // an upgrade never persisted. preserveLegacySettingDefaults re-pins these on
@@ -584,28 +593,11 @@ func (p *Plugin) OnConfigurationChange() error {
 	//
 	// Merge only still-missing keys into a fresh GetPluginConfig snapshot so
 	// an HA peer that already re-pinned legacy defaults is not overwritten by
-	// this node's full local configurationToMap (usergroup/10/all).
+	// this node's full local configurationToMap (usergroup/10/all). An atomic
+	// short-lived lock keeps two nodes from racing last-writer-wins on that
+	// same patch; the holder re-reads under the lock before saving.
 	if sectionDefaultsDirty {
-		freshStored := p.API.GetPluginConfig()
-		patch, patchErr := missingSectionDefaultsPatch(configuration, freshStored, priorInstall)
-		switch {
-		case patchErr != nil:
-			p.API.LogWarn("channel-requests: failed to build section schema defaults patch",
-				"error", patchErr.Error())
-		case len(patch) == 0:
-			// Another node already persisted the missing keys.
-		default:
-			merged := clonePluginConfigMap(freshStored)
-			for k, v := range patch {
-				merged[k] = v
-			}
-			if appErr := p.API.SavePluginConfig(merged); appErr != nil {
-				p.API.LogWarn("channel-requests: failed to persist section schema defaults",
-					"error", appErr.Error())
-			} else {
-				p.API.LogInfo("channel-requests: applied settings_schema.sections defaults missing from server config")
-			}
-		}
+		p.persistMissingSectionDefaults(configuration, priorInstall)
 	}
 
 	if raw := strings.TrimSpace(configuration.BotComplianceSections); raw != "" {
@@ -858,19 +850,31 @@ var priorInstallMigrationKVKeys = []string{
 }
 
 // looksLikePriorPluginInstall is true when this server already ran an older
-// Request Hub build (migration KV flags), or still carries a legacy
-// BotComplianceStatement / non-empty BotComplianceSections. ApprovalTeam or
-// Allow* alone are not enough: e2e and first-console setup often seed those
-// before enable on a fresh install, which must keep the new schema defaults.
-// An absent BotComplianceEnabled key then means "used the old schema default
-// of on" only when this returns true.
+// Request Hub build, or still carries a legacy BotComplianceStatement /
+// non-empty BotComplianceSections. ApprovalTeam or Allow* alone are not
+// enough: e2e and first-console setup often seed those before enable on a
+// fresh install, which must keep the new schema defaults.
+//
+// Migration one-shot KV flags (prefix/compliance) only count while
+// kvNewInstallDefaultsV1 is unset — that is the upgrade window where an
+// older build activated but settings were never saved. Fresh installs also
+// write those same flags in the same OnConfigurationChange pass; once
+// kvNewInstallDefaultsV1 is set they no longer distinguish upgrade from
+// fresh, so a failed section-defaults persist can retry with the new
+// schema defaults instead of sticking on legacy attribute mode.
 func (p *Plugin) looksLikePriorPluginInstall(cfg map[string]any) bool {
+	if looksLikePriorPluginInstallConfig(cfg) {
+		return true
+	}
+	if migrated, _ := p.API.KVGet(kvNewInstallDefaultsV1); migrated != nil {
+		return false
+	}
 	for _, key := range priorInstallMigrationKVKeys {
 		if v, _ := p.API.KVGet(key); v != nil {
 			return true
 		}
 	}
-	return looksLikePriorPluginInstallConfig(cfg)
+	return false
 }
 
 // looksLikePriorPluginInstallConfig is the config-only half (no KV). Used by
@@ -986,6 +990,61 @@ func applyMissingSectionSchemaDefaultsWithPrior(c *configuration, stored map[str
 	}
 
 	return changed
+}
+
+// persistMissingSectionDefaults merges still-missing section schema defaults
+// into a fresh GetPluginConfig snapshot under a short-lived atomic lock.
+func (p *Plugin) persistMissingSectionDefaults(c *configuration, priorInstall bool) {
+	freshStored := p.API.GetPluginConfig()
+	patch, patchErr := missingSectionDefaultsPatch(c, freshStored, priorInstall)
+	switch {
+	case patchErr != nil:
+		p.API.LogWarn("channel-requests: failed to build section schema defaults patch",
+			"error", patchErr.Error())
+		return
+	case len(patch) == 0:
+		return
+	}
+
+	claimed, claimErr := p.API.KVSetWithOptions(kvSectionDefaultsPersistLockV1, []byte("1"), model.PluginKVSetOptions{
+		Atomic:          true,
+		OldValue:        nil,
+		ExpireInSeconds: sectionDefaultsPersistLockTTL,
+	})
+	if claimErr != nil {
+		p.API.LogWarn("channel-requests: failed to claim section schema defaults persist lock",
+			"error", claimErr.Error())
+		return
+	}
+	if !claimed {
+		// Another node is persisting (or just finished). Missing keys will
+		// be filled on the next config load if that save fails.
+		return
+	}
+	defer func() { _ = p.API.KVDelete(kvSectionDefaultsPersistLockV1) }()
+
+	// Re-read under the lock so we merge against the latest peer write.
+	freshStored = p.API.GetPluginConfig()
+	patch, patchErr = missingSectionDefaultsPatch(c, freshStored, priorInstall)
+	switch {
+	case patchErr != nil:
+		p.API.LogWarn("channel-requests: failed to rebuild section schema defaults patch under lock",
+			"error", patchErr.Error())
+		return
+	case len(patch) == 0:
+		return
+	}
+
+	merged := clonePluginConfigMap(freshStored)
+	for k, v := range patch {
+		merged[k] = v
+	}
+	if appErr := p.API.SavePluginConfig(merged); appErr != nil {
+		p.API.LogWarn("channel-requests: failed to persist section schema defaults",
+			"error", appErr.Error())
+		return
+	}
+	p.API.LogInfo("channel-requests: applied settings_schema.sections defaults missing from server config")
 }
 
 // missingSectionDefaultsPatch returns only the schema-default keys that are

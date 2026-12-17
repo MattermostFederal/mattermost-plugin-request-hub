@@ -131,10 +131,12 @@ func TestOnConfigurationChange_ParsesRequestLimits(t *testing.T) {
 	prior.PerTeamApprovalChannels = true
 	p.setConfiguration(&prior)
 	api.On("GetPluginConfig").Return(map[string]any{}).Maybe()
+	api.On("KVGet", kvNewInstallDefaultsV1).Return([]byte("1"), nil).Maybe()
 	api.On("KVGet", kvPrefixMaxLenV48).Return([]byte("1"), nil)
 	api.On("KVGet", kvBotComplianceStatementMigrated).Return([]byte("1"), nil).Maybe()
 	api.On("KVGet", kvBotComplianceEnabledPreserveV1).Return([]byte("1"), nil).Maybe()
-	api.On("KVGet", kvNewInstallDefaultsV1).Return([]byte("1"), nil).Maybe()
+	api.On("KVSetWithOptions", kvSectionDefaultsPersistLockV1, mock.Anything, mock.Anything).Return(true, nil).Maybe()
+	api.On("KVDelete", kvSectionDefaultsPersistLockV1).Return(nil).Maybe()
 
 	api.On("LoadPluginConfiguration", mock.Anything).Run(func(args mock.Arguments) {
 		dest := args.Get(0).(*configuration)
@@ -162,10 +164,12 @@ func TestOnConfigurationChange_CapsRequestLimits(t *testing.T) {
 	prior.PerTeamApprovalChannels = true
 	p.setConfiguration(&prior)
 	api.On("GetPluginConfig").Return(map[string]any{}).Maybe()
+	api.On("KVGet", kvNewInstallDefaultsV1).Return([]byte("1"), nil).Maybe()
 	api.On("KVGet", kvPrefixMaxLenV48).Return([]byte("1"), nil)
 	api.On("KVGet", kvBotComplianceStatementMigrated).Return([]byte("1"), nil).Maybe()
 	api.On("KVGet", kvBotComplianceEnabledPreserveV1).Return([]byte("1"), nil).Maybe()
-	api.On("KVGet", kvNewInstallDefaultsV1).Return([]byte("1"), nil).Maybe()
+	api.On("KVSetWithOptions", kvSectionDefaultsPersistLockV1, mock.Anything, mock.Anything).Return(true, nil).Maybe()
+	api.On("KVDelete", kvSectionDefaultsPersistLockV1).Return(nil).Maybe()
 	api.On("LoadPluginConfiguration", mock.Anything).Run(func(args mock.Arguments) {
 		dest := args.Get(0).(*configuration)
 		dest.TwoStepApproverMode = twoStepModeSystemAdmin
@@ -224,6 +228,8 @@ func TestOnConfigurationChange_PreservesLegacyDefaultsOnUpgrade(t *testing.T) {
 		cfg.AuditChannelDetail = "all"
 	}).Return(nil)
 	// Prior install: migration KV from an earlier activation (settings never saved).
+	// kvNewInstallDefaultsV1 unset so migration KV still counts as prior.
+	api.On("KVGet", kvNewInstallDefaultsV1).Return(nil, nil).Maybe()
 	api.On("KVGet", kvPrefixMaxLenV48).Return([]byte("1"), nil)
 	api.On("KVGet", kvBotComplianceStatementMigrated).Return([]byte("1"), nil)
 	api.On("KVGet", kvBotComplianceEnabledPreserveV1).Return([]byte("1"), nil)
@@ -276,11 +282,14 @@ func TestOnConfigurationChange_FreshInstallKeepsNewDefaults(t *testing.T) {
 		cfg.MaxPendingRequestsPerUser = "10"
 		cfg.AuditChannelDetail = "all"
 	}).Return(nil)
+	api.On("KVGet", kvNewInstallDefaultsV1).Return(nil, nil).Maybe()
 	api.On("KVGet", kvPrefixMaxLenV48).Return(nil, nil)
 	api.On("KVGet", kvBotComplianceStatementMigrated).Return(nil, nil)
 	api.On("KVGet", kvBotComplianceEnabledPreserveV1).Return(nil, nil)
 	api.On("GetPluginConfig").Return(map[string]any{}).Maybe()
 	api.On("KVSetWithOptions", kvNewInstallDefaultsV1, []byte("1"), mock.Anything).Return(true, nil).Once()
+	api.On("KVSetWithOptions", kvSectionDefaultsPersistLockV1, mock.Anything, mock.Anything).Return(true, nil).Maybe()
+	api.On("KVDelete", kvSectionDefaultsPersistLockV1).Return(nil).Maybe()
 	// Fresh installs on servers that skip section defaults also persist the
 	// schema pins so later withPluginConfig snapshots see them.
 	api.On("KVSet", kvPrefixMaxLenV48, []byte("1")).Return(nil).Maybe()
@@ -372,11 +381,14 @@ func TestOnConfigurationChange_AppliesSectionDefaultsOnFreshInstall(t *testing.T
 		cfg.AllowBotTokenRequests = false
 		cfg.TwoStepApproverMode = ""
 	}).Return(nil)
+	api.On("KVGet", kvNewInstallDefaultsV1).Return(nil, nil).Maybe()
 	api.On("KVGet", kvPrefixMaxLenV48).Return(nil, nil)
 	api.On("KVGet", kvBotComplianceStatementMigrated).Return(nil, nil)
 	api.On("KVGet", kvBotComplianceEnabledPreserveV1).Return(nil, nil)
 	api.On("GetPluginConfig").Return(map[string]any{}).Maybe()
 	api.On("KVSetWithOptions", kvNewInstallDefaultsV1, []byte("1"), mock.Anything).Return(true, nil).Once()
+	api.On("KVSetWithOptions", kvSectionDefaultsPersistLockV1, mock.Anything, mock.Anything).Return(true, nil).Maybe()
+	api.On("KVDelete", kvSectionDefaultsPersistLockV1).Return(nil).Maybe()
 	api.On("KVSet", kvPrefixMaxLenV48, []byte("1")).Return(nil).Maybe()
 	api.On("KVSet", kvBotComplianceStatementMigrated, []byte("1")).Return(nil).Maybe()
 	api.On("KVSet", kvBotComplianceEnabledPreserveV1, []byte("1")).Return(nil).Maybe()
@@ -414,6 +426,7 @@ func TestOnConfigurationChange_AppliesAllowDefaultsWhenApprovalTeamSeeded(t *tes
 		cfg.AllowTeamAdminRequests = false
 		cfg.AllowBotTokenRequests = false
 	}).Return(nil)
+	api.On("KVGet", kvNewInstallDefaultsV1).Return(nil, nil).Maybe()
 	api.On("KVGet", kvPrefixMaxLenV48).Return(nil, nil)
 	api.On("KVGet", kvBotComplianceStatementMigrated).Return(nil, nil)
 	api.On("KVGet", kvBotComplianceEnabledPreserveV1).Return(nil, nil)
@@ -422,6 +435,8 @@ func TestOnConfigurationChange_AppliesAllowDefaultsWhenApprovalTeamSeeded(t *tes
 		"channelnameprefixes": "proj-|Projects|32",
 	}).Maybe()
 	api.On("KVSetWithOptions", kvNewInstallDefaultsV1, []byte("1"), mock.Anything).Return(true, nil).Once()
+	api.On("KVSetWithOptions", kvSectionDefaultsPersistLockV1, mock.Anything, mock.Anything).Return(true, nil).Maybe()
+	api.On("KVDelete", kvSectionDefaultsPersistLockV1).Return(nil).Maybe()
 	api.On("KVSet", kvPrefixMaxLenV48, []byte("1")).Return(nil).Maybe()
 	api.On("KVSet", kvBotComplianceStatementMigrated, []byte("1")).Return(nil).Maybe()
 	api.On("KVSet", kvBotComplianceEnabledPreserveV1, []byte("1")).Return(nil).Maybe()
@@ -516,6 +531,7 @@ func TestOnConfigurationChange_PreserveLegacyWinsBeforePrefixMigration(t *testin
 		cfg.SecurityApproverAttribute = defaultSecurityApproverAttribute
 	}).Return(nil)
 	// Prior via BotComplianceStatementMigrated (prefix migration still pending).
+	api.On("KVGet", kvNewInstallDefaultsV1).Return(nil, nil).Maybe()
 	api.On("KVGet", kvBotComplianceEnabledPreserveV1).Return([]byte("1"), nil)
 	api.On("KVGet", kvBotComplianceStatementMigrated).Return([]byte("1"), nil)
 	api.On("KVGet", kvPrefixMaxLenV48).Return(nil, nil)
@@ -619,9 +635,12 @@ func TestOnConfigurationChange_SectionDefaultsMergeDoesNotOverwriteLegacyPins(t 
 		cfg.AuditChannelDetail = "all"
 		cfg.AllowChannelRequests = false
 	}).Return(nil)
-	api.On("KVGet", kvPrefixMaxLenV48).Return([]byte("1"), nil)
-	api.On("KVGet", kvBotComplianceStatementMigrated).Return([]byte("1"), nil)
-	api.On("KVGet", kvBotComplianceEnabledPreserveV1).Return([]byte("1"), nil)
+	// Node A already claimed kvNewInstallDefaultsV1; migration KV alone must
+	// not reclassify this as prior (would skip filling missing Allow*).
+	api.On("KVGet", kvNewInstallDefaultsV1).Return([]byte("1"), nil)
+	api.On("KVGet", kvPrefixMaxLenV48).Return([]byte("1"), nil).Maybe()
+	api.On("KVGet", kvBotComplianceStatementMigrated).Return([]byte("1"), nil).Maybe()
+	api.On("KVGet", kvBotComplianceEnabledPreserveV1).Return([]byte("1"), nil).Maybe()
 	live := map[string]any{
 		"twostepapprovermode":       twoStepModeAttribute,
 		"maxpendingrequestsperuser": legacyMaxPendingRequestsPerUser,
@@ -629,7 +648,9 @@ func TestOnConfigurationChange_SectionDefaultsMergeDoesNotOverwriteLegacyPins(t 
 		"allowcustomapprovergroups": false,
 	}
 	api.On("GetPluginConfig").Return(live).Maybe()
-	api.On("KVSetWithOptions", kvNewInstallDefaultsV1, []byte("1"), mock.Anything).Return(false, nil).Once()
+	api.On("KVSetWithOptions", kvNewInstallDefaultsV1, []byte("1"), mock.Anything).Return(false, nil).Maybe()
+	api.On("KVSetWithOptions", kvSectionDefaultsPersistLockV1, mock.Anything, mock.Anything).Return(true, nil).Once()
+	api.On("KVDelete", kvSectionDefaultsPersistLockV1).Return(nil).Once()
 	api.On("SavePluginConfig", mock.MatchedBy(func(m map[string]any) bool {
 		mode, _ := m["twostepapprovermode"].(string)
 		maxPending, _ := m["maxpendingrequestsperuser"].(string)

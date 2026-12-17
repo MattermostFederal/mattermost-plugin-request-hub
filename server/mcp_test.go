@@ -249,6 +249,7 @@ func TestOnConfigurationChange_TogglesMCPServer(t *testing.T) {
 
 	enabled := false
 	api.On("GetPluginConfig").Return(map[string]any{}).Maybe()
+	api.On("KVGet", kvNewInstallDefaultsV1).Return([]byte("1"), nil).Maybe()
 	api.On("KVGet", kvPrefixMaxLenV48).Return([]byte("1"), nil)
 	api.On("KVGet", kvBotComplianceStatementMigrated).Return([]byte("1"), nil).Maybe()
 	api.On("KVGet", kvBotComplianceEnabledPreserveV1).Return([]byte("1"), nil).Maybe()
@@ -303,6 +304,7 @@ func TestOnConfigurationChange_LogsMCPFailure(t *testing.T) {
 	prior.PerTeamApprovalChannels = true
 	p.setConfiguration(&prior)
 	api.On("GetPluginConfig").Return(map[string]any{}).Maybe()
+	api.On("KVGet", kvNewInstallDefaultsV1).Return([]byte("1"), nil).Maybe()
 	api.On("KVGet", kvPrefixMaxLenV48).Return([]byte("1"), nil)
 	api.On("KVGet", kvBotComplianceStatementMigrated).Return([]byte("1"), nil).Maybe()
 	api.On("KVGet", kvBotComplianceEnabledPreserveV1).Return([]byte("1"), nil).Maybe()

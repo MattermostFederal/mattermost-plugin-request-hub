@@ -473,15 +473,17 @@ export const SecurityApproverGroupSetting: React.FC<Props> = (props) => {
 
     const current = (value || '').trim() || DEFAULT_SECURITY_GROUP;
 
-    // Prefer exact handle (name) over display_name so two groups that share
-    // a friendly label do not resolve to the wrong membership list.
+    // Prefer exact handle (name). Custom groups match Name only (same as
+    // server lookupApproverGroup) so a DisplayName lookalike cannot become
+    // the member-editor target. LDAP/synced groups may still resolve by
+    // display_name when no name matches.
     const matched = useMemo(() => {
         const want = draft.trim().toLowerCase() || current.toLowerCase();
         const byName = groups.find((g) => g.name.toLowerCase() === want);
         if (byName) {
             return byName;
         }
-        return groups.find((g) => g.display_name.toLowerCase() === want);
+        return groups.find((g) => g.source !== 'custom' && g.display_name.toLowerCase() === want);
     }, [groups, draft, current]);
 
     selectedGroupIdRef.current = matched?.id;
