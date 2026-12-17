@@ -7,6 +7,7 @@ import {
     fetchBotMembershipChannels,
     fetchEnabledRequestTypes,
     fetchEnabledRequestTypesStrict,
+    fetchManageableUserGroups,
     fetchOwnedBots,
     fetchPrefixes,
     fetchSidebarCategories,
@@ -21,6 +22,8 @@ import {
     submitTeamCreationRequest,
     submitTeamGuestRequest,
     submitTeamMemberRequest,
+    submitUserGroupManageRequest,
+    submitUserGroupRequest,
     submitWebhookTransferRequest,
     uploadBotQuestionnaire,
 } from './client';
@@ -140,6 +143,8 @@ test.describe('fetchPrefixes', () => {
     ['submitOutgoingWebhookRequest', () => submitOutgoingWebhookRequest({channel_id: 'chan1', display_name: 'Relay', callback_url: 'https://example.com/hook'}), 'submit_outgoing_webhook_request'],
     ['submitBotTransferRequest', () => submitBotTransferRequest({bot_user_id: 'b1', action: 'transfer', new_owner_user_id: 'u2'}), 'submit_bot_transfer_request'],
     ['submitWebhookTransferRequest', () => submitWebhookTransferRequest({hook_id: 'h1', action: 'reassign', new_owner_user_id: 'u2'}), 'submit_webhook_transfer_request'],
+    ['submitUserGroupRequest', () => submitUserGroupRequest({display_name: 'Security Reviewers', name: 'security-reviewers', members: ['alice']}), 'submit_user_group_request'],
+    ['submitUserGroupManageRequest', () => submitUserGroupManageRequest({group_id: 'g1', action: 'add', nominees: ['alice']}), 'submit_user_group_manage_request'],
 ] as const).forEach(([name, submit, path]) => {
     test.describe(name, () => {
         test('posts JSON with the CSRF token', async () => {
@@ -311,6 +316,47 @@ test.describe('fetchBotMembershipChannels', () => {
     });
 });
 
+test.describe('fetchManageableUserGroups', () => {
+    test('returns the group list', async () => {
+        const list = [{id: 'g1', name: 'security-reviewers', display_name: 'Security Reviewers'}];
+        mockFetch(200, list);
+        expect(await fetchManageableUserGroups()).toEqual(list);
+        expect(calls[0].url).toBe(`/plugins/${manifest.id}/api/v1/manageable_user_groups`);
+        expect(calls[0].init?.method).toBe('GET');
+    });
+
+    test('returns an empty list for a non-array body', async () => {
+        mockFetch(200, {unexpected: true});
+        expect(await fetchManageableUserGroups()).toEqual([]);
+    });
+
+    test('throws on a non-OK status', async () => {
+        mockFetch(500, {});
+        await expect(fetchManageableUserGroups()).rejects.toThrow('Failed to load user groups (500)');
+    });
+});
+
+test.describe('user group manage payloads', () => {
+    test('modify carries set_description so an empty description clears it', async () => {
+        setCookie('MMCSRF=token123');
+        mockFetch(200, {message: 'ok'});
+        await submitUserGroupManageRequest({
+            group_id: 'g1',
+            action: 'modify',
+            new_display_name: 'Renamed',
+            new_description: '',
+            set_description: true,
+        });
+        expect(JSON.parse(String(calls[0].init?.body))).toMatchObject({
+            group_id: 'g1',
+            action: 'modify',
+            new_display_name: 'Renamed',
+            new_description: '',
+            set_description: true,
+        });
+    });
+});
+
 test.describe('fetchEnabledRequestTypes', () => {
     const failOpen = {
         channel: true,
@@ -324,10 +370,12 @@ test.describe('fetchEnabledRequestTypes', () => {
         bugReport: true,
         botTransfer: true,
         webhookTransfer: true,
+        userGroup: true,
+        userGroupManage: true,
     };
 
     test('maps the config fields', async () => {
-        mockFetch(200, {channel: true, channel_admin: false, team: true, team_admin: false, team_member: true, team_guest: true, bot: false, webhook: true, bug_report: true, bot_transfer: true, webhook_transfer: false});
+        mockFetch(200, {channel: true, channel_admin: false, team: true, team_admin: false, team_member: true, team_guest: true, bot: false, webhook: true, bug_report: true, bot_transfer: true, webhook_transfer: false, user_group: true, user_group_manage: false});
         expect(await fetchEnabledRequestTypes()).toEqual({
             channel: true,
             channelAdmin: false,
@@ -340,6 +388,8 @@ test.describe('fetchEnabledRequestTypes', () => {
             bugReport: true,
             botTransfer: true,
             webhookTransfer: false,
+            userGroup: true,
+            userGroupManage: false,
         });
         expect(calls[0].url).toBe(`/plugins/${manifest.id}/api/v1/config`);
         expect(calls[0].init?.method).toBe('GET');

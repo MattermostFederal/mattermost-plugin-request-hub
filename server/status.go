@@ -43,6 +43,7 @@ var allPendingKinds = []string{
 	pendingKindChannel, pendingKindAdmin, pendingKindTeam, pendingKindTeamAdmin,
 	pendingKindTeamMember, pendingKindTeamGuest, pendingKindBot, pendingKindBotManage, pendingKindWebhook,
 	pendingKindBotTransfer, pendingKindWebhookTransfer,
+	pendingKindUserGroup, pendingKindUserGroupManage,
 	pendingKindAuditExport, pendingKindBugReport,
 }
 
@@ -262,6 +263,8 @@ func (p *Plugin) canDecide(user *model.User, rec storedRequest) bool {
 	case *botRequest, *webhookRequest, *botTransferRequest, *webhookTransferRequest:
 		canSec, canSys := p.twoStepPools(user, "request status")
 		return canSec || canSys
+	case *userGroupRequest, *userGroupManageRequest:
+		return p.canApprove(user)
 	default:
 		return user.IsSystemAdmin()
 	}
@@ -319,6 +322,10 @@ func (p *Plugin) summarize(config *configuration, kind string, rec storedRequest
 		s.Summary = fmt.Sprintf("Audit export (%s): %s", strings.ToUpper(req.Filter.Format), p.describeExportFilter(req.Filter))
 	case *bugReportRequest:
 		s.Summary = fmt.Sprintf("%s report about %s", bugReportCategoryLabel(req.Category), bugReportAboutLabel(req.AboutKind))
+	case *userGroupRequest:
+		s.Summary = fmt.Sprintf("User group **%s** (`@%s`)", escapeMarkdown(req.DisplayName), req.Name)
+	case *userGroupManageRequest:
+		s.Summary = fmt.Sprintf("Update user group **@%s** (%s)", req.GroupName, strings.ToLower(userGroupManageActionLabel(req.Action)))
 	}
 	s.Expired = requestExpired(s.CreatedAt, config.ExpiryDays(), model.GetMillis())
 	if days := config.ExpiryDays(); days > 0 && s.CreatedAt > 0 {

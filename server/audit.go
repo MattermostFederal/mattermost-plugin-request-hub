@@ -539,6 +539,10 @@ func kindLabel(kind string) string {
 		return "audit export"
 	case pendingKindBugReport:
 		return "bug/feedback report"
+	case pendingKindUserGroup:
+		return "user group"
+	case pendingKindUserGroupManage:
+		return "user group update"
 	default:
 		return kind
 	}

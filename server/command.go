@@ -38,6 +38,8 @@ const (
 	teamArgsHint            = "<Team name> [--name <url name>] [--description <text>] [--invite-only] [--team-admin]"
 	teamMemberArgsHint      = "@user [@user ...] [--reason <text>]"
 	teamGuestArgsHint       = "<email> --channels ~channel [~channel ...] [--reason <text>]"
+	userGroupArgsHint       = "<Display name> --handle <name> [--description <text>] [--members @user ...] [--reason <text>]"
+	userGroupManageArgsHint = "<group handle> [--action add|remove|modify] [--members @user ...] [--name <new display name>] [--description <text>] [--reason <text>]"
 	botArgsHint             = "<username> <Display name> --purpose <text> [--backup-owner @user] [--owner @user] [--accept-compliance]"
 	incomingWebhookArgsHint = "~channel <Display name> [--description <text>]"
 	outgoingWebhookArgsHint = "~channel <Display name> --callback <url> [--description <text>]"
@@ -60,7 +62,7 @@ func getCommand() *model.Command {
 		Trigger:          commandTrigger,
 		AutoComplete:     true,
 		AutoCompleteDesc: "Request admin-gated permissions (channels, teams, admin roles) or open docs",
-		AutoCompleteHint: "[docs|help|channel|channel-admin|prefixes|list|approve|deny|withdraw|audit|exercise|team-admin|team|team-member|team-guest|bot|webhook-incoming|webhook-outgoing|bug]",
+		AutoCompleteHint: "[docs|help|channel|channel-admin|prefixes|list|approve|deny|withdraw|audit|exercise|team-admin|team|team-member|team-guest|bot|webhook-incoming|webhook-outgoing|user-group|user-group-manage|bug]",
 		AutocompleteData: getAutocompleteData(),
 		DisplayName:      "Mattermost Request Hub",
 	}
@@ -95,6 +97,8 @@ func getAutocompleteData() *model.AutocompleteData {
 	root.AddCommand(model.NewAutocompleteData("bot", "["+botArgsHint+"]", "Request creation of a bot account (no arguments opens the form)"))
 	root.AddCommand(model.NewAutocompleteData("webhook-incoming", "["+incomingWebhookArgsHint+"]", "Request an incoming webhook (external → Mattermost; no arguments opens the form)"))
 	root.AddCommand(model.NewAutocompleteData("webhook-outgoing", "["+outgoingWebhookArgsHint+"]", "Request an outgoing webhook (Mattermost → external; no arguments opens the form)"))
+	root.AddCommand(model.NewAutocompleteData("user-group", "["+userGroupArgsHint+"]", "Request creation of a custom user group (no arguments opens the form)"))
+	root.AddCommand(model.NewAutocompleteData("user-group-manage", "["+userGroupManageArgsHint+"]", "Request changes to a custom user group (handle alone opens the form)"))
 	root.AddCommand(model.NewAutocompleteData("bug", "", "Report a Request Hub bug or feedback (opens the form)"))
 	return root
 }
@@ -195,6 +199,13 @@ func (p *Plugin) ExecuteCommand(_ *plugin.Context, args *model.CommandArgs) (res
 			return p.executeWebhookCreateCommand(args, webhookTypeOutgoing, params), nil
 		}
 		return p.executeOutgoingWebhookRequestCommand(args)
+	case "user-group":
+		if len(params) > 0 {
+			return p.executeUserGroupCreateCommand(args, params), nil
+		}
+		return p.executeUserGroupRequestCommand(args)
+	case "user-group-manage":
+		return p.executeUserGroupManageCommand(args, params), nil
 	case "bug", "feedback":
 		return p.executeBugReportCommand(args)
 	default:
@@ -292,6 +303,133 @@ func (p *Plugin) executeTeamGuestRequestCommand(args *model.CommandArgs) (*model
 		return ephemeralResponse("Could not open the guest invite request form. Please try again."), nil
 	}
 	return &model.CommandResponse{}, nil
+}
+
+func (p *Plugin) executeUserGroupRequestCommand(args *model.CommandArgs) (*model.CommandResponse, *model.AppError) {
+	if !p.getConfiguration().RequestEnabled(requestTypeUserGroup) {
+		return ephemeralResponse(userGroupRequestsDisabledMsg), nil
+	}
+	if err := p.openUserGroupRequestDialog(args.TriggerId); err != nil {
+		p.API.LogError("failed to open user-group request dialog", "error", err.Error())
+		return ephemeralResponse("Could not open the user group request form. Please try again."), nil
+	}
+	return &model.CommandResponse{}, nil
+}
+
+// executeUserGroupCreateCommand submits a user group create request from the
+// command line, mirroring the create dialog.
+func (p *Plugin) executeUserGroupCreateCommand(args *model.CommandArgs, params []commandArg) *model.CommandResponse {
+	if !p.getConfiguration().RequestEnabled(requestTypeUserGroup) {
+		return ephemeralResponse(userGroupRequestsDisabledMsg)
+	}
+	usage := func(err error) *model.CommandResponse { return usageReply(err, "user-group", userGroupArgsHint) }
+	positional, flags, err := readArgs(params, "--handle", "--description", "--members", "--reason")
+	if err != nil {
+		return usage(err)
+	}
+	if len(positional) == 0 {
+		return usage(errors.New("give a display name"))
+	}
+	handle, err := flagText(flags, "--handle", "a group handle")
+	if err != nil {
+		return usage(err)
+	}
+	if handle == "" {
+		return usage(errors.New("give the group handle with `--handle`"))
+	}
+	description, err := flagText(flags, "--description", "some text")
+	if err != nil {
+		return usage(err)
+	}
+	reason, err := flagText(flags, "--reason", "some text")
+	if err != nil {
+		return usage(err)
+	}
+	memberRefs, err := flagList(flags, "--members")
+	if err != nil {
+		return usage(err)
+	}
+	memberIDs, err := p.resolveUsernameList(memberRefs)
+	if err != nil {
+		return ephemeralResponse(err.Error())
+	}
+	return submitReply(p.submitUserGroupRequest(args.UserId, userGroupInput{
+		DisplayName: strings.Join(positional, " "),
+		Name:        handle,
+		Description: description,
+		MemberIDs:   memberIDs,
+		Reason:      reason,
+	}))
+}
+
+// executeUserGroupManageCommand opens the manage form when given only a group
+// handle, or submits the change when action flags are present.
+func (p *Plugin) executeUserGroupManageCommand(args *model.CommandArgs, params []commandArg) *model.CommandResponse {
+	if !p.getConfiguration().RequestEnabled(requestTypeUserGroupManage) {
+		return ephemeralResponse(userGroupRequestsDisabledMsg)
+	}
+	usage := func(err error) *model.CommandResponse {
+		return usageReply(err, "user-group-manage", userGroupManageArgsHint)
+	}
+	if len(params) == 0 {
+		return ephemeralResponse(fmt.Sprintf("Name the group handle: `/%s user-group-manage %s`", commandTrigger, userGroupManageArgsHint))
+	}
+	positional, flags, err := readArgs(params, "--action", "--members", "--name", "--description", "--reason")
+	if err != nil {
+		return usage(err)
+	}
+	if len(positional) != 1 {
+		return usage(errors.New("give exactly one group handle"))
+	}
+	group, lookupErr := p.API.GetGroupByName(strings.ToLower(strings.TrimPrefix(positional[0], "@")))
+	if lookupErr != nil || group == nil {
+		return ephemeralResponse(fmt.Sprintf("Could not find a user group with the handle %s", inlineCode(positional[0])))
+	}
+
+	action, err := flagText(flags, "--action", "add, remove or modify")
+	if err != nil {
+		return usage(err)
+	}
+	// Handle alone (no action) opens the pre-filled manage dialog.
+	if action == "" && len(flags) == 0 {
+		if dialogErr := p.openUserGroupManageRequestDialog(args.TriggerId, group.Id); dialogErr != nil {
+			p.API.LogError("failed to open user-group manage dialog", "error", dialogErr.Error())
+			return ephemeralResponse("Could not open the user group update form. Please try again.")
+		}
+		return &model.CommandResponse{}
+	}
+	if action == "" {
+		return usage(errors.New("give an action with `--action add|remove|modify`"))
+	}
+
+	name, err := flagText(flags, "--name", "a display name")
+	if err != nil {
+		return usage(err)
+	}
+	reason, err := flagText(flags, "--reason", "some text")
+	if err != nil {
+		return usage(err)
+	}
+	descValues, setDescription := flags["--description"]
+	description := strings.TrimSpace(strings.Join(descValues, " "))
+	memberRefs, err := flagList(flags, "--members")
+	if err != nil {
+		return usage(err)
+	}
+	memberIDs, err := p.resolveUsernameList(memberRefs)
+	if err != nil {
+		return ephemeralResponse(err.Error())
+	}
+
+	return submitReply(p.submitUserGroupManageRequest(args.UserId, userGroupManageInput{
+		GroupID:        group.Id,
+		Action:         action,
+		NomineeIDs:     memberIDs,
+		NewDisplayName: name,
+		NewDescription: description,
+		SetDescription: setDescription,
+		Reason:         reason,
+	}))
 }
 
 // openChannelAdminRequestDialog opens a slash-command-driven dialog for
@@ -412,6 +550,10 @@ var helpRows = []helpRow{
 	{requestTypeWebhook, "webhook-incoming " + incomingWebhookArgsHint, "Request an incoming webhook posting to that channel"},
 	{requestTypeWebhook, "webhook-outgoing", "Request an outgoing webhook (opens the form)"},
 	{requestTypeWebhook, "webhook-outgoing " + outgoingWebhookArgsHint, "Request an outgoing webhook for that channel"},
+	{requestTypeUserGroup, "user-group", "Request a custom user group (opens the form)"},
+	{requestTypeUserGroup, "user-group " + userGroupArgsHint, "Request a custom user group without the form"},
+	{requestTypeUserGroupManage, "user-group-manage <group handle>", "Request changes to a custom user group (opens the form)"},
+	{requestTypeUserGroupManage, "user-group-manage " + userGroupManageArgsHint, "Request changes to a custom user group without the form"},
 	{requestTypeBugReport, "bug", "Report a Request Hub bug or feedback (opens the form)"},
 }
 
@@ -1127,6 +1269,10 @@ func (p *Plugin) kindDecider(kind string) decider {
 		return p.decideAuditExportRequest
 	case pendingKindBugReport:
 		return p.decideBugReportRequest
+	case pendingKindUserGroup:
+		return p.decideUserGroupRequest
+	case pendingKindUserGroupManage:
+		return p.decideUserGroupManageRequest
 	default:
 		return nil
 	}

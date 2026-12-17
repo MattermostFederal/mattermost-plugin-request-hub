@@ -21,6 +21,8 @@ export const ALL_ON = {
     bug_report: true,
     bot_transfer: true,
     webhook_transfer: true,
+    user_group: true,
+    user_group_manage: true,
 };
 
 // routeConfig answers /config with ALL_ON plus any overrides, and starts

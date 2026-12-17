@@ -486,6 +486,9 @@ func TestSyncPrimaryTeamAdminVisibility_SeedsAllPrimaryChannels(t *testing.T) {
 	}
 	// Bug reports is System Admin-only — looked up for eviction, never seeded for TAs.
 	api.On("GetChannelByName", "team-hq", "mattermost-bug-reports", true).Return(nil, testAppErr("missing")).Maybe()
+	// User groups: AllowUserGroupRequests is off here, so it's looked up for
+	// eviction but never seeded.
+	api.On("GetChannelByName", "team-hq", "mattermost-usergroup-requests", true).Return(nil, testAppErr("missing")).Maybe()
 
 	api.On("GetTeamMembers", "team-hq", 0, 200).Return([]*model.TeamMember{
 		{TeamId: "team-hq", UserId: "u_tadmin", SchemeAdmin: true},
@@ -552,6 +555,7 @@ func TestEvictStalePrimaryTeamAdminChannelMembers_RemovesDemoted(t *testing.T) {
 	api.On("GetChannelByName", "team-hq", "mattermost-team-requests", true).Return(teamCh, nil)
 	api.On("GetChannelByName", "team-hq", "mattermost-audit-requests", true).Return(audit, nil)
 	api.On("GetChannelByName", "team-hq", "mattermost-bug-reports", true).Return(nil, testAppErr("missing")).Maybe()
+	api.On("GetChannelByName", "team-hq", "mattermost-usergroup-requests", true).Return(nil, testAppErr("missing")).Maybe()
 	api.On("GetUsers", mock.Anything).Return([]*model.User{}, nil).Maybe()
 
 	// Only root has a demoted member; team/audit have empty ledgers.
@@ -597,6 +601,7 @@ func TestEvictStalePrimaryTeamAdminChannelMembers_ToggleOffEvictsSeededTeamAdmin
 	api.On("GetChannelByName", "team-hq", "mattermost-team-requests", true).Return(nil, testAppErr("missing"))
 	api.On("GetChannelByName", "team-hq", "mattermost-audit-requests", true).Return(nil, testAppErr("missing"))
 	api.On("GetChannelByName", "team-hq", "mattermost-bug-reports", true).Return(nil, testAppErr("missing"))
+	api.On("GetChannelByName", "team-hq", "mattermost-usergroup-requests", true).Return(nil, testAppErr("missing")).Maybe()
 
 	api.On("GetChannelMember", "ch-root", "still-admin").Return(&model.ChannelMember{UserId: "still-admin"}, nil).Once()
 	api.On("GetChannelMember", "ch-root", "still-admin").Return(nil, notFoundErr()).Maybe()

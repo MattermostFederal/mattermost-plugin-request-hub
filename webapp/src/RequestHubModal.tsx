@@ -28,6 +28,8 @@ import {
     openTeamCreationModal,
     openTeamGuestRequestModal,
     openTeamMemberRequestModal,
+    openUserGroupManageRequestModal,
+    openUserGroupRequestModal,
     openWebhookTransferModal,
 } from './store';
 import type {GlobalState} from './store';
@@ -122,6 +124,8 @@ const defaultEnabled: EnabledRequestTypes = {
     bugReport: true,
     botTransfer: true,
     webhookTransfer: true,
+    userGroup: true,
+    userGroupManage: true,
 };
 
 export const RequestHubModal = () => {
@@ -270,6 +274,20 @@ export const RequestHubModal = () => {
             // owners still hand off or retire what they already have.
             action: () => (enabled.botTransfer ? openBotTransferModal() : openWebhookTransferModal()),
             enabled: enabled.botTransfer || enabled.webhookTransfer,
+        },
+        {
+            icon: '👤',
+            title: 'Request a User Group',
+            description: 'Ask for a new custom @mention user group to be created.',
+            action: openUserGroupRequestModal,
+            enabled: enabled.userGroup,
+        },
+        {
+            icon: '🛠️',
+            title: 'Manage a User Group',
+            description: 'Add or remove members, or edit the name and description.',
+            action: openUserGroupManageRequestModal,
+            enabled: enabled.userGroupManage,
         },
     ];
 

@@ -1196,6 +1196,8 @@ var (
 		routeSubmitOutgoingWebhookWebapp,
 		routeSubmitBugReportWebapp, routeBugReportDialog,
 		routeSubmitBotTransferWebapp, routeSubmitWebhookTransferWebapp,
+		routeUserGroupDialog, routeUserGroupManageDialog,
+		routeSubmitUserGroupWebapp, routeSubmitUserGroupManage,
 	}
 	// untoggledSubmitRoutes take requests of a type with no admin toggle.
 	untoggledSubmitRoutes = []string{routeSubmitAuditExportWebapp}
@@ -1203,6 +1205,7 @@ var (
 		routePrefixes, routeTeams, routeChannels, routeUserAutocomplete, routeBotAutocomplete,
 		routeSidebarCategories, routeConfig, routeBotForm, routeAuditExport, routeAuditRequests, routeAuditRequest, routeAuditBotForensic, routeAuditAccess,
 		routeMyRequests, routeTransferableAssets, routeOwnedBots, routeBotMembershipChannels, routeBotQuestionnaire, routeBotQuestionnairePDF, routeQuestionnaireTemplate, routeQuestionnaireTemplatePDF,
+		routeManageableUserGroups,
 	}
 	actionRoutes = []string{
 		routeApprove, routeDeny, routeWithdraw, routeApproveAdmin, routeDenyAdmin,
@@ -1213,6 +1216,8 @@ var (
 		routeApproveBotTransfer, routeDenyBotTransfer,
 		routeApproveWebhookTransfer, routeDenyWebhookTransfer,
 		routeApproveAuditExport, routeDenyAuditExport, routeAcknowledgeBugReport,
+		routeApproveUserGroup, routeDenyUserGroup,
+		routeApproveUserGroupManage, routeDenyUserGroupManage,
 	}
 )
 
