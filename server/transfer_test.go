@@ -1974,6 +1974,10 @@ func botTransferFulfillFixture(t *testing.T, req *botTransferRequest) (*Plugin, 
 	api.On("GetUser", mock.Anything).Return(func(id string) (*model.User, *model.AppError) {
 		return &model.User{Id: id, Username: "u", Roles: model.SystemUserRoleId}, nil
 	}).Maybe()
+	// Active by default; orphaned-owner suites that need DeleteAt set register
+	// GetBot first so their Once/Return wins over this Maybe.
+	api.On("GetBot", req.BotUserID, true).
+		Return(&model.Bot{UserId: req.BotUserID, OwnerId: req.RequesterID}, nil).Maybe()
 	api.On("GetDirectChannel", mock.Anything, mock.Anything).Return(&model.Channel{Id: "dm1"}, nil).Maybe()
 	api.On("CreatePost", mock.Anything).Return(&model.Post{Id: "p1"}, nil).Maybe()
 	api.On("GetPost", mock.Anything).Return(nil, testAppErr("none")).Maybe()
@@ -2072,6 +2076,32 @@ func TestFulfillBotTransfer_RecordsTheHandoverBeforeRotating(t *testing.T) {
 	require.True(t, atRotate.ResumeAfterAssign, "the rotation runs under a recoverable record")
 	require.Contains(t, res.Outcome, "Fully approved")
 	require.Empty(t, store[key], "the record goes once the rotation is done")
+}
+
+// Mattermost disables bots when their owner is deactivated. AssignBot does
+// not clear DeleteAt, so transfer must EnableBot or the successor inherits
+// a hidden bot (Client4 getBot without include_deleted → "Bot does not exist").
+func TestFulfillBotTransfer_ReenablesDisabledBotAfterAssign(t *testing.T) {
+	req := newBotTransfer("t-enable")
+	req.Reason = transferReasonOwnerDeactivated
+	p, _, key := botTransferFulfillFixture(t, req)
+	raw := recordJSON(t, req)
+	p.assignBotFn = func(string, string, string) error { return nil }
+	enabled := false
+	p.enableBotFn = func(botUserID, _ string) error {
+		require.Equal(t, "bot1", botUserID)
+		enabled = true
+		return nil
+	}
+	api := p.API.(*plugintest.API)
+	api.On("GetBot", "bot1", true).
+		Return(&model.Bot{UserId: "bot1", OwnerId: "u_new", DeleteAt: 1}, nil).Once()
+
+	res := fulfillBotTransfer(p, req, raw, key)
+
+	require.True(t, enabled)
+	require.Contains(t, res.Outcome, "Fully approved")
+	require.NotContains(t, res.Outcome, "could not be re-enabled")
 }
 
 func TestWebhookTransferAuditSnapshot_HidesIncomingHookID(t *testing.T) {
