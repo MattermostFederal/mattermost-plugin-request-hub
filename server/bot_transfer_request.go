@@ -118,7 +118,8 @@ func transferActionLabel(action string) string {
 }
 
 // transferActionPast is the past-tense verb for audit notes ("transferred",
-// "retired"). Do not append "d" to transferActionLabel — that yields "transferd".
+// "retired"). Do not append "d" to transferActionLabel — that is not a valid
+// past tense; use this helper instead.
 func transferActionPast(action string) string {
 	if action == transferActionRetire {
 		return "retired"
