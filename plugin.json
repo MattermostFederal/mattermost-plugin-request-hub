@@ -344,7 +344,7 @@
                                 "value": "lifecycle"
                             },
                             {
-                                "display_name": "Everything, including refusals and every relayed message",
+                                "display_name": "Everything, including refusals (ticket replies stay in their request threads)",
                                 "value": "all"
                             }
                         ]

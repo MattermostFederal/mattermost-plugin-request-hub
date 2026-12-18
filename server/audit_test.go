@@ -218,7 +218,7 @@ func TestRecordEvent_AuditChannelDetailLevels(t *testing.T) {
 		"decisions": {"✅ Approved"},
 		"lifecycle": {"📨 Submitted", "☑️ Step approved", "✅ Approved"},
 		"":          {"📨 Submitted", "☑️ Step approved", "✅ Approved"},
-		"all":       {"📨 Submitted", "☑️ Step approved", "✅ Approved", "🚫 Refused", "💬 Message"},
+		"all":       {"📨 Submitted", "☑️ Step approved", "✅ Approved", "🚫 Refused"},
 	} {
 		t.Run(level, func(t *testing.T) {
 			api := &plugintest.API{}
