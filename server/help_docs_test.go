@@ -185,12 +185,14 @@ func TestSettingsHeaderLinksToTheDocs(t *testing.T) {
 func TestDocsBannerIsFirstSettingAndLinksToTheDocs(t *testing.T) {
 	want := fmt.Sprintf("(/plugins/%s/public/help/docs.html)", manifest.Id)
 	require.NotNil(t, manifest.SettingsSchema)
+	require.NotEmpty(t, manifest.SettingsSchema.Settings)
+	first := manifest.SettingsSchema.Settings[0]
+	require.Equal(t, "DocsBanner", first.Key)
+	require.Contains(t, first.HelpText, want)
+	// Sections start at ApprovalRouting — DocsBanner stays top-level first,
+	// not buried under a Documentation section (MM renders settings + sections).
 	require.NotEmpty(t, manifest.SettingsSchema.Sections)
-	firstSection := manifest.SettingsSchema.Sections[0]
-	require.Equal(t, "Documentation", firstSection.Key)
-	require.NotEmpty(t, firstSection.Settings)
-	require.Equal(t, "DocsBanner", firstSection.Settings[0].Key)
-	require.Contains(t, firstSection.Settings[0].HelpText, want)
+	require.Equal(t, "ApprovalRouting", manifest.SettingsSchema.Sections[0].Key)
 }
 
 // The pages are served from the bundle, often on servers with no route

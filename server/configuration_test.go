@@ -251,7 +251,8 @@ func TestOnConfigurationChange_PreservesLegacyDefaultsOnUpgrade(t *testing.T) {
 		"securityapproverattribute":    defaultSecurityApproverAttribute,
 		// the four re-pinned keys intentionally absent
 	}).Maybe()
-	api.On("KVSetWithOptions", kvNewInstallDefaultsV1, []byte("1"), mock.Anything).Return(true, nil).Once()
+	api.On("KVSetWithOptions", kvNewInstallDefaultsV1, []byte(newInstallDefaultsRunning), mock.Anything).Return(true, nil).Once()
+	api.On("KVSetWithOptions", kvNewInstallDefaultsV1, []byte(newInstallDefaultsDone), mock.Anything).Return(true, nil).Once()
 	api.On("SavePluginConfig", mock.MatchedBy(func(m map[string]any) bool {
 		mode, _ := m["twostepapprovermode"].(string)
 		custom, _ := m["allowcustomapprovergroups"].(bool)
@@ -287,7 +288,8 @@ func TestOnConfigurationChange_FreshInstallKeepsNewDefaults(t *testing.T) {
 	api.On("KVGet", kvBotComplianceStatementMigrated).Return(nil, nil)
 	api.On("KVGet", kvBotComplianceEnabledPreserveV1).Return(nil, nil)
 	api.On("GetPluginConfig").Return(map[string]any{}).Maybe()
-	api.On("KVSetWithOptions", kvNewInstallDefaultsV1, []byte("1"), mock.Anything).Return(true, nil).Once()
+	api.On("KVSetWithOptions", kvNewInstallDefaultsV1, []byte(newInstallDefaultsRunning), mock.Anything).Return(true, nil).Once()
+	api.On("KVSetWithOptions", kvNewInstallDefaultsV1, []byte(newInstallDefaultsDone), mock.Anything).Return(true, nil).Once()
 	api.On("KVSetWithOptions", kvSectionDefaultsPersistLockV1, mock.Anything, mock.Anything).Return(true, nil).Maybe()
 	api.On("KVDelete", kvSectionDefaultsPersistLockV1).Return(nil).Maybe()
 	// Fresh installs on servers that skip section defaults also persist the
@@ -386,7 +388,8 @@ func TestOnConfigurationChange_AppliesSectionDefaultsOnFreshInstall(t *testing.T
 	api.On("KVGet", kvBotComplianceStatementMigrated).Return(nil, nil)
 	api.On("KVGet", kvBotComplianceEnabledPreserveV1).Return(nil, nil)
 	api.On("GetPluginConfig").Return(map[string]any{}).Maybe()
-	api.On("KVSetWithOptions", kvNewInstallDefaultsV1, []byte("1"), mock.Anything).Return(true, nil).Once()
+	api.On("KVSetWithOptions", kvNewInstallDefaultsV1, []byte(newInstallDefaultsRunning), mock.Anything).Return(true, nil).Once()
+	api.On("KVSetWithOptions", kvNewInstallDefaultsV1, []byte(newInstallDefaultsDone), mock.Anything).Return(true, nil).Once()
 	api.On("KVSetWithOptions", kvSectionDefaultsPersistLockV1, mock.Anything, mock.Anything).Return(true, nil).Maybe()
 	api.On("KVDelete", kvSectionDefaultsPersistLockV1).Return(nil).Maybe()
 	api.On("KVSet", kvPrefixMaxLenV48, []byte("1")).Return(nil).Maybe()
@@ -434,7 +437,8 @@ func TestOnConfigurationChange_AppliesAllowDefaultsWhenApprovalTeamSeeded(t *tes
 		"approvalteam":        "test",
 		"channelnameprefixes": "proj-|Projects|32",
 	}).Maybe()
-	api.On("KVSetWithOptions", kvNewInstallDefaultsV1, []byte("1"), mock.Anything).Return(true, nil).Once()
+	api.On("KVSetWithOptions", kvNewInstallDefaultsV1, []byte(newInstallDefaultsRunning), mock.Anything).Return(true, nil).Once()
+	api.On("KVSetWithOptions", kvNewInstallDefaultsV1, []byte(newInstallDefaultsDone), mock.Anything).Return(true, nil).Once()
 	api.On("KVSetWithOptions", kvSectionDefaultsPersistLockV1, mock.Anything, mock.Anything).Return(true, nil).Maybe()
 	api.On("KVDelete", kvSectionDefaultsPersistLockV1).Return(nil).Maybe()
 	api.On("KVSet", kvPrefixMaxLenV48, []byte("1")).Return(nil).Maybe()
@@ -553,7 +557,8 @@ func TestOnConfigurationChange_PreserveLegacyWinsBeforePrefixMigration(t *testin
 		"securityapproverattribute":    defaultSecurityApproverAttribute,
 		// the four re-pinned keys intentionally absent
 	}).Maybe()
-	api.On("KVSetWithOptions", kvNewInstallDefaultsV1, []byte("1"), mock.Anything).Return(true, nil).Once()
+	api.On("KVSetWithOptions", kvNewInstallDefaultsV1, []byte(newInstallDefaultsRunning), mock.Anything).Return(true, nil).Once()
+	api.On("KVSetWithOptions", kvNewInstallDefaultsV1, []byte(newInstallDefaultsDone), mock.Anything).Return(true, nil).Once()
 	api.On("KVSet", kvPrefixMaxLenV48, []byte("1")).Return(nil).Once()
 	// Preserve may save |24 first; the prefix migration must still save |48
 	// with the legacy pins (not only bump in memory).
@@ -661,7 +666,7 @@ func TestOnConfigurationChange_SectionDefaultsMergeDoesNotOverwriteLegacyPins(t 
 		"allowcustomapprovergroups": false,
 	}
 	api.On("GetPluginConfig").Return(live).Maybe()
-	api.On("KVSetWithOptions", kvNewInstallDefaultsV1, []byte("1"), mock.Anything).Return(false, nil).Maybe()
+	api.On("KVSetWithOptions", kvNewInstallDefaultsV1, []byte(newInstallDefaultsRunning), mock.Anything).Return(false, nil).Maybe()
 	api.On("KVSetWithOptions", kvSectionDefaultsPersistLockV1, mock.Anything, mock.Anything).Return(true, nil).Once()
 	api.On("KVDelete", kvSectionDefaultsPersistLockV1).Return(nil).Once()
 	api.On("SavePluginConfig", mock.MatchedBy(func(m map[string]any) bool {

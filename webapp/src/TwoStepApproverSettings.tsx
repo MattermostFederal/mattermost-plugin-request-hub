@@ -13,6 +13,32 @@ import {siteURL} from './sitePath';
 const DEFAULT_SECURITY_GROUP = 'security-approvers';
 const DEFAULT_SECURITY_ATTR = 'security_approver';
 
+// Matches server model.GroupNameMaxLength.
+const GROUP_NAME_MAX_LENGTH = 64;
+
+// slugifyGroupName mirrors server slugifyGroupName: lowercased, spaces/dashes
+// collapsed, invalid chars dropped, capped to GROUP_NAME_MAX_LENGTH.
+function slugifyGroupName(name: string): string {
+    let out = '';
+    let prevDash = false;
+    for (const ch of name.trim().toLowerCase()) {
+        if ((ch >= 'a' && ch <= 'z') || (ch >= '0' && ch <= '9') || ch === '.' || ch === '_') {
+            out += ch;
+            prevDash = false;
+        } else if (ch === '-' || ch === ' ') {
+            if (out.length > 0 && !prevDash) {
+                out += '-';
+                prevDash = true;
+            }
+        }
+    }
+    let slug = out.replace(/-+$/, '');
+    if (slug.length > GROUP_NAME_MAX_LENGTH) {
+        slug = slug.slice(0, GROUP_NAME_MAX_LENGTH).replace(/-+$/, '');
+    }
+    return slug;
+}
+
 type Mode = 'attribute' | 'usergroup' | 'system_admin';
 
 type Props = {
@@ -476,13 +502,17 @@ export const SecurityApproverGroupSetting: React.FC<Props> = (props) => {
 
     const current = (value || '').trim() || DEFAULT_SECURITY_GROUP;
 
-    // Prefer exact handle (name). Custom groups match Name only (same as
-    // server lookupApproverGroup) so a DisplayName lookalike cannot become
-    // the member-editor target. LDAP/synced groups may still resolve by
-    // display_name when no name matches.
+    // Prefer exact handle (name) or the slugified Name custom groups get on
+    // create (same as server lookupApproverGroup). Custom groups match Name
+    // only so a DisplayName lookalike cannot become the member-editor target.
+    // LDAP/synced groups may still resolve by display_name when no name matches.
     const matched = useMemo(() => {
         const want = draft.trim().toLowerCase() || current.toLowerCase();
-        const byName = groups.find((g) => g.name.toLowerCase() === want);
+        const wantSlug = slugifyGroupName(want);
+        const byName = groups.find((g) => {
+            const name = g.name.toLowerCase();
+            return name === want || name === wantSlug;
+        });
         if (byName) {
             return byName;
         }
@@ -636,7 +666,7 @@ export const SecurityApproverGroupSetting: React.FC<Props> = (props) => {
                 <input
                     className='form-control'
                     list={listId}
-                    disabled={disabled || loading}
+                    disabled={disabled}
                     value={draft}
                     onChange={(e) => setDraft(e.target.value)}
                     onBlur={() => applyGroupName(draft)}
@@ -662,7 +692,7 @@ export const SecurityApproverGroupSetting: React.FC<Props> = (props) => {
                 </datalist>
                 <select
                     className='form-control'
-                    disabled={disabled || loading || groups.length === 0}
+                    disabled={disabled}
                     value={matched?.name || ''}
                     onChange={(e) => {
                         if (e.target.value) {

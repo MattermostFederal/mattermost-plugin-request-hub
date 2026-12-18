@@ -30,7 +30,18 @@ const kvBotComplianceEnabledPreserveV1 = "migration_bot_compliance_enabled_prese
 // kvNewInstallDefaultsV1 marks that the v0.8 schema-default changes
 // (TwoStepApproverMode usergroup, a higher pending limit, full audit detail;
 // AllowCustomApproverGroups stays off) were considered for upgrade preservation.
+// Values: newInstallDefaultsRunning while the claim holder runs preserve /
+// Terms / prefix / statement one-shots; newInstallDefaultsDone when finished.
+// Legacy stores may already hold "1" (done) from earlier builds.
 const kvNewInstallDefaultsV1 = "migration_new_install_defaults_v1"
+
+const (
+	newInstallDefaultsRunning = "running"
+	newInstallDefaultsDone    = "1"
+	// newInstallDefaultsClaimTTL matches pending-migration claims: long enough
+	// for SavePluginConfig re-entry, short enough that a crashed holder retries.
+	newInstallDefaultsClaimTTL = 10 * 60
+)
 
 // kvSectionDefaultsPersistLockV1 is a short-lived HA lock around the
 // merge-only section-defaults SavePluginConfig so two nodes do not race
@@ -459,17 +470,22 @@ func (p *Plugin) OnConfigurationChange() error {
 	// Fresh installs keep the new defaults.
 	//
 	// Atomic claim so HA nodes do not all think they own the one-shot.
-	// claimed=true → this node runs preserve + full-map migration saves.
-	// claimed=false with the marker already set → defaults one-shot finished
+	// Claim writes "running" (not done) so SavePluginConfig re-entry still
+	// treats migration KV as a prior-install signal until CAS to done.
+	// claimed=true → this node runs preserve + Terms + full-map migration saves.
+	// claimed=false with done ("1") already set → defaults one-shot finished
 	// on a prior load; still run prefix/Terms one-shots and publish pins.
-	// claimed=false with no prior marker → lost the first-time race; publish
-	// the peer's committed pins and do not SavePluginConfig from this node's
-	// stale snapshot until the winner finishes.
+	// claimed=false with "running" (or other non-done) → peer holds the claim;
+	// publish the peer's committed pins and do not SavePluginConfig from this
+	// node's stale snapshot until the winner finishes (or the TTL expires).
+	// claimed=false with no prior marker → lost the first-time race.
 	// err!=nil → classification is unknown; skip migration writes entirely.
 	priorDefaultsClaim, _ := p.API.KVGet(kvNewInstallDefaultsV1)
-	claimed, claimErr := p.API.KVSetWithOptions(kvNewInstallDefaultsV1, []byte("1"), model.PluginKVSetOptions{
-		Atomic:   true,
-		OldValue: nil,
+	priorDefaultsDone := string(priorDefaultsClaim) == newInstallDefaultsDone
+	claimed, claimErr := p.API.KVSetWithOptions(kvNewInstallDefaultsV1, []byte(newInstallDefaultsRunning), model.PluginKVSetOptions{
+		Atomic:          true,
+		OldValue:        nil,
+		ExpireInSeconds: newInstallDefaultsClaimTTL,
 	})
 	runFullMapMigrations := false
 	switch {
@@ -478,24 +494,50 @@ func (p *Plugin) OnConfigurationChange() error {
 			"error", claimErr.Error())
 	case claimed:
 		runFullMapMigrations = true
-		if preserveLegacySettingDefaults(configuration, storedPluginConfig, priorInstall) {
-			if cfgMap, mapErr := configurationToMap(configuration); mapErr != nil {
+		// Fold Terms preserve into the same SavePluginConfig as legacy pins so
+		// re-entry never persists botcomplianceenabled=false before Terms is on.
+		termsPreserveDirty := false
+		if preserved, _ := p.API.KVGet(kvBotComplianceEnabledPreserveV1); preserved == nil {
+			if !hasPersistedBotComplianceEnabled(storedPluginConfig) && priorInstall {
+				configuration.BotComplianceEnabled = true
+				_ = p.API.KVSet(kvBotComplianceEnabledPreserveV1, []byte("1"))
+				termsPreserveDirty = true
+			} else {
+				// Fresh / already persisted: mark done immediately so re-entry
+				// cannot mishandle Terms after a preserve-only save.
+				_ = p.API.KVSet(kvBotComplianceEnabledPreserveV1, []byte("1"))
+			}
+		}
+		legacyDirty := preserveLegacySettingDefaults(configuration, storedPluginConfig, priorInstall)
+		if legacyDirty || termsPreserveDirty {
+			rollbackClaimedPreserve := func() {
+				if termsPreserveDirty {
+					_ = p.API.KVDelete(kvBotComplianceEnabledPreserveV1)
+				}
 				_ = p.API.KVDelete(kvNewInstallDefaultsV1)
+			}
+			if cfgMap, mapErr := configurationToMap(configuration); mapErr != nil {
+				rollbackClaimedPreserve()
 				p.API.LogWarn("channel-requests: failed to serialize config for default preservation",
 					"error", mapErr.Error())
 			} else {
 				withLegacyStatement(cfgMap)
 				if appErr := p.API.SavePluginConfig(cfgMap); appErr != nil {
-					_ = p.API.KVDelete(kvNewInstallDefaultsV1)
+					rollbackClaimedPreserve()
 					p.API.LogWarn("channel-requests: failed to persist default preservation",
 						"error", appErr.Error())
 				} else {
 					sectionDefaultsDirty = false
-					p.API.LogInfo("channel-requests: preserved pre-0.8 setting defaults for upgrade that never stored them")
+					if legacyDirty {
+						p.API.LogInfo("channel-requests: preserved pre-0.8 setting defaults for upgrade that never stored them")
+					}
+					if termsPreserveDirty {
+						p.API.LogInfo("channel-requests: preserved Require bot Terms acceptance=true for upgrade that never stored the setting")
+					}
 				}
 			}
 		}
-	case priorDefaultsClaim != nil:
+	case priorDefaultsDone:
 		runFullMapMigrations = true
 		storedPluginConfig = p.API.GetPluginConfig()
 		applyCommittedSettingPins(configuration, storedPluginConfig)
@@ -506,17 +548,17 @@ func (p *Plugin) OnConfigurationChange() error {
 
 	if runFullMapMigrations {
 		// One-shot: older builds defaulted Require bot Terms to on. Schema default
-		// is now off (opt-in). Runs after legacy-default re-pin so a Terms save
-		// cannot race ahead and persist the new TwoStep / AllowCustom / pending /
-		// audit defaults on an upgrade that must keep the pre-0.8 values.
+		// is now off (opt-in). On the claim holder this usually already ran above
+		// (folded into the legacy-preserve save). Kept here for prior-done loads
+		// that still need Terms, and as a no-op when the flag is already set.
 		// Upgrades that never persisted the toggle keep Terms on; fresh installs stay off.
 		if preserved, _ := p.API.KVGet(kvBotComplianceEnabledPreserveV1); preserved == nil {
 			if !hasPersistedBotComplianceEnabled(storedPluginConfig) && priorInstall {
 				configuration.BotComplianceEnabled = true
 				_ = p.API.KVSet(kvBotComplianceEnabledPreserveV1, []byte("1"))
 				// Roll back both one-shots on failure. Leaving kvNewInstallDefaultsV1
-				// set would make the next load treat this upgrade as fresh (migration
-				// KV no longer counts), mark Terms preserve done, and never retry.
+				// set to done would make the next load treat this upgrade as fresh
+				// (migration KV no longer counts), mark Terms preserve done, and never retry.
 				rollbackBotCompliancePreserve := func() {
 					_ = p.API.KVDelete(kvBotComplianceEnabledPreserveV1)
 					_ = p.API.KVDelete(kvNewInstallDefaultsV1)
@@ -613,6 +655,18 @@ func (p *Plugin) OnConfigurationChange() error {
 			} else {
 				_ = p.API.KVSet(kvBotComplianceStatementMigrated, []byte("1"))
 			}
+		}
+	}
+
+	// Claim holder: promote running → done (no TTL) once one-shots finished.
+	// A failed preserve already deleted the claim; CAS then no-ops.
+	if claimed && claimErr == nil {
+		if _, doneErr := p.API.KVSetWithOptions(kvNewInstallDefaultsV1, []byte(newInstallDefaultsDone), model.PluginKVSetOptions{
+			Atomic:   true,
+			OldValue: []byte(newInstallDefaultsRunning),
+		}); doneErr != nil {
+			p.API.LogWarn("channel-requests: failed to mark new-install defaults migration done; will retry on the next load",
+				"error", doneErr.Error())
 		}
 	}
 
@@ -893,22 +947,27 @@ var priorInstallMigrationKVKeys = []string{
 // enough: e2e and first-console setup often seed those before enable on a
 // fresh install, which must keep the new schema defaults.
 //
-// Migration one-shot KV flags (prefix/compliance) only count while
-// kvNewInstallDefaultsV1 is unset — that is the upgrade window where an
-// older build activated but settings were never saved. Fresh installs also
-// write those same flags in the same OnConfigurationChange pass; once
-// kvNewInstallDefaultsV1 is set they no longer distinguish upgrade from
-// fresh, so a failed section-defaults persist can retry with the new
-// schema defaults instead of sticking on legacy attribute mode.
+// Migration one-shot KV flags (prefix/compliance) are a reliable prior signal
+// for upgrades from 0.6.0+ (those builds always wrote them on first
+// activation). They count while kvNewInstallDefaultsV1 is unset or still
+// "running" — the upgrade window where an older build activated but settings
+// were never saved, including SavePluginConfig re-entry during the claim
+// holder's preserve pass. Fresh installs also write those same flags in the
+// same OnConfigurationChange pass; once kvNewInstallDefaultsV1 is done ("1")
+// they no longer distinguish upgrade from fresh, so a failed section-defaults
+// persist can retry with the new schema defaults instead of sticking on
+// legacy attribute mode.
 // A failed BotComplianceEnabled preserve clears kvNewInstallDefaultsV1 so
 // that upgrade window opens again for retry.
 func (p *Plugin) looksLikePriorPluginInstall(cfg map[string]any) bool {
 	if looksLikePriorPluginInstallConfig(cfg) {
 		return true
 	}
-	if migrated, _ := p.API.KVGet(kvNewInstallDefaultsV1); migrated != nil {
+	if migrated, _ := p.API.KVGet(kvNewInstallDefaultsV1); string(migrated) == newInstallDefaultsDone {
 		return false
 	}
+	// Unset, "running", or any non-done value: keep counting migration flags
+	// so in-progress upgrades (and re-entry during the claim) still look prior.
 	for _, key := range priorInstallMigrationKVKeys {
 		if v, _ := p.API.KVGet(key); v != nil {
 			return true
