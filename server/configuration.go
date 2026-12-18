@@ -515,6 +515,9 @@ func (p *Plugin) OnConfigurationChange() error {
 					_ = p.API.KVDelete(kvBotComplianceEnabledPreserveV1)
 				}
 				_ = p.API.KVDelete(kvNewInstallDefaultsV1)
+				// Stop remaining migration writes / completion: claim is gone
+				// and a peer may now own the one-shot.
+				runFullMapMigrations = false
 			}
 			if cfgMap, mapErr := configurationToMap(configuration); mapErr != nil {
 				rollbackClaimedPreserve()
@@ -963,13 +966,24 @@ func (p *Plugin) looksLikePriorPluginInstall(cfg map[string]any) bool {
 	if looksLikePriorPluginInstallConfig(cfg) {
 		return true
 	}
-	if migrated, _ := p.API.KVGet(kvNewInstallDefaultsV1); string(migrated) == newInstallDefaultsDone {
+	if migrated, err := p.API.KVGet(kvNewInstallDefaultsV1); err != nil {
+		// Fail closed: KV read failure must not treat an upgrade as fresh.
+		p.API.LogWarn("channel-requests: failed to read new-install defaults marker; treating as prior install",
+			"error", err.Error())
+		return true
+	} else if string(migrated) == newInstallDefaultsDone {
 		return false
 	}
 	// Unset, "running", or any non-done value: keep counting migration flags
 	// so in-progress upgrades (and re-entry during the claim) still look prior.
 	for _, key := range priorInstallMigrationKVKeys {
-		if v, _ := p.API.KVGet(key); v != nil {
+		v, err := p.API.KVGet(key)
+		if err != nil {
+			p.API.LogWarn("channel-requests: failed to read prior-install migration marker; treating as prior install",
+				"key", key, "error", err.Error())
+			return true
+		}
+		if v != nil {
 			return true
 		}
 	}

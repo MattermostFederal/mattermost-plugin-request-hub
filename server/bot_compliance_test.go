@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"maps"
 	"net/http"
 	"strings"
 	"testing"
@@ -518,7 +519,7 @@ func TestOnConfigurationChange_TermsPreserveSurvivesSavePluginConfigReentry(t *t
 		"securityapproverattribute":    defaultSecurityApproverAttribute,
 	}
 	kv := map[string][]byte{
-		kvPrefixMaxLenV48:               []byte("1"),
+		kvPrefixMaxLenV48:                []byte("1"),
 		kvBotComplianceStatementMigrated: []byte("1"),
 	}
 	reentries := 0
@@ -588,9 +589,7 @@ func TestOnConfigurationChange_TermsPreserveSurvivesSavePluginConfigReentry(t *t
 		},
 	).Maybe()
 	api.On("SavePluginConfig", mock.Anything).Return(func(m map[string]any) *model.AppError {
-		for k, v := range m {
-			live[k] = v
-		}
+		maps.Copy(live, m)
 		reentries++
 		// Re-enter like Mattermost does after SavePluginConfig.
 		require.NoError(t, p.OnConfigurationChange())
