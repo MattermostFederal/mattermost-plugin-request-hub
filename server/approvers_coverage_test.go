@@ -657,7 +657,7 @@ func TestLinkTwoStepGroupsToChannel_SyncableFailuresAreLogged(t *testing.T) {
 	api.AssertNumberOfCalls(t, "UpsertGroupSyncable", 2)
 }
 
-// approvalChannels resolves the bot and webhook approval channels in team
+// approvalChannels resolves the bot, webhook, and audit channels in team
 // "tid" through the Approval team "appteam".
 func approvalChannels(api *plugintest.API) {
 	api.On("GetTeamByName", "appteam").Return(&model.Team{Id: "tid", Name: "appteam"}, nil)
@@ -666,6 +666,8 @@ func approvalChannels(api *plugintest.API) {
 		&model.Channel{Type: model.ChannelTypePrivate, CreatorId: "bot-user-id", Id: "bot-ch", TeamId: "tid"}, nil)
 	api.On("GetChannelByName", "tid", "mattermost-webhook-requests", true).Return(
 		&model.Channel{Type: model.ChannelTypePrivate, CreatorId: "bot-user-id", Id: "wh-ch", TeamId: "tid"}, nil)
+	api.On("GetChannelByName", "tid", "mattermost-audit-requests", true).Return(
+		&model.Channel{Type: model.ChannelTypePrivate, CreatorId: "bot-user-id", Id: "audit-ch", TeamId: "tid"}, nil)
 }
 
 func TestTwoStepChannelAccess_BlankInputsDoNothing(t *testing.T) {

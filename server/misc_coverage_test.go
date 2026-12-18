@@ -414,7 +414,7 @@ func TestOnConfigurationChange_TwoStepPoolChangeReseedsChannels(t *testing.T) {
 	api := &plugintest.API{}
 	done := make(chan struct{})
 	// Registered before the catch-all log stubs so it is matched first.
-	api.On("LogInfo", "two-step channel access: reseeding approvers into bot/webhook channels", "count", 0).
+	api.On("LogInfo", "two-step channel access: reseeding approvers into bot/webhook/audit channels", "count", 0).
 		Run(func(mock.Arguments) { close(done) }).Once()
 	// Keep the log stubs: the background reseed still logs after the wait.
 	stubLogLevels(api)
