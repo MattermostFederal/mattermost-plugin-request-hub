@@ -20,6 +20,11 @@ import (
 // those by prefix. History is never deleted.
 const kvHistoryPrefix = "history_"
 
+// kvAuditCardPrefix maps a request to its single audit-channel card:
+// audit_card_{requestID} → post ID. Lifecycle events UpdatePost that card
+// instead of CreatePost-ing a new one each time.
+const kvAuditCardPrefix = "audit_card_"
+
 // historyUpdateAttempts bounds the compare-and-set retries when two events
 // for the same request land at once. More than the pending list's, since
 // ticket thread messages can arrive in bursts from several nodes.
@@ -255,7 +260,7 @@ func (p *Plugin) recordEvent(e auditEntry) {
 		text = strings.TrimSpace(e.CardText)
 	}
 	if spec.level != auditNever && spec.level <= p.getConfiguration().AuditChannelLevel() && text != "" {
-		p.postAuditCard(spec.card, exerciseLabel(e.Exercise)+text, e.ThreadPostID)
+		p.postAuditCard(spec.card, exerciseLabel(e.Exercise)+text, e.ThreadPostID, e.RequestID)
 	}
 }
 
