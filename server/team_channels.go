@@ -1365,11 +1365,14 @@ func (p *Plugin) keepSeededTeamAdminOnChannel(ch *model.Channel, approvalTeamID 
 	cfg := p.getConfiguration()
 	switch ch.Name {
 	case "mattermost-team-requests":
-		return cfg.AllowApprovalTeamAdminsForTeamRequests
+		// Toggle alone is not enough: when Approval team changes, old-team
+		// cleanup passes the previous team as approvalTeamID. Keep only when
+		// this channel lives on the currently configured Approval team.
+		return cfg.AllowApprovalTeamAdminsForTeamRequests && p.channelOnConfiguredApprovalTeam(ch)
 	case "mattermost-audit-requests":
 		return p.auditChannelMayIncludeTeamAdmins()
 	case userGroupApprovalChannelName:
-		return cfg.AllowTeamAdminApprovers
+		return cfg.AllowTeamAdminApprovers && p.channelOnConfiguredApprovalTeam(ch)
 	case "mattermost-bug-reports":
 		// Reporter content is System Admin-only; never seed Team Admins.
 		return false
@@ -1384,6 +1387,20 @@ func (p *Plugin) keepSeededTeamAdminOnChannel(ch *model.Channel, approvalTeamID 
 	default:
 		return true
 	}
+}
+
+// channelOnConfiguredApprovalTeam reports whether ch belongs to the team named
+// in ApprovalTeam. Fail-closed when the setting is blank or the team cannot be
+// resolved — keeps old-team TA eviction honest after an Approval team change.
+func (p *Plugin) channelOnConfiguredApprovalTeam(ch *model.Channel) bool {
+	if ch == nil || strings.TrimSpace(p.getConfiguration().ApprovalTeam) == "" {
+		return false
+	}
+	team, err := p.approvalTeam()
+	if err != nil || team == nil {
+		return false
+	}
+	return ch.TeamId == team.Id
 }
 
 // evictStaleApproversFromApprovalChannel removes plugin-seeded members who are

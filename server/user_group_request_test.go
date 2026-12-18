@@ -74,3 +74,25 @@ func TestDecideUserGroupRequest_PermissionDenied(t *testing.T) {
 	res := p.decideUserGroupRequest("u_actor", model.NewId(), "post1", true)
 	require.Contains(t, res.Reply, "permission")
 }
+
+func TestSubmitUserGroupRequest_RejectsSecurityPoolHandle(t *testing.T) {
+	p := newTestPlugin(&plugintest.API{})
+	p.setConfiguration(&configuration{
+		AllowUserGroupRequests: true,
+		SecurityApproverGroup:  defaultSecurityApproverGroup,
+	})
+	_, err := p.submitUserGroupRequest("u_req", userGroupInput{
+		DisplayName: "Security Approvers",
+		Name:        defaultSecurityApproverGroup,
+	})
+	require.Error(t, err)
+	require.Contains(t, err.Error(), "reserved for the security approver pool")
+}
+
+func TestReservedSecurityApproverGroupName(t *testing.T) {
+	p := newTestPlugin(&plugintest.API{})
+	p.setConfiguration(&configuration{SecurityApproverGroup: "Security Approvers"})
+	require.True(t, p.reservedSecurityApproverGroupName("security-approvers"))
+	require.True(t, p.reservedSecurityApproverGroupName("Security Approvers"))
+	require.False(t, p.reservedSecurityApproverGroupName("ops-reviewers"))
+}

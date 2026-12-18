@@ -314,6 +314,10 @@ export const RequestUserGroupManageModal = () => {
                                     </label>
                                     {setDescription ? (
                                         <>
+                                            <label
+                                                style={{...labelStyle, marginTop: 8}}
+                                                htmlFor='rugm-description'
+                                            >{'New description'}</label>
                                             <textarea
                                                 id='rugm-description'
                                                 className='form-control'
