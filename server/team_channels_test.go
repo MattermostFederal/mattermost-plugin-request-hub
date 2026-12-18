@@ -1164,7 +1164,7 @@ func TestKeepSeededTeamAdminOnChannel_TeamRequestsAndAuditBranches(t *testing.T)
 		AllowTeamAdminApprovers: true,
 	})
 	require.False(t, p.keepSeededTeamAdminOnChannel(teamCh, "team-hq"))
-	require.True(t, p.keepSeededTeamAdminOnChannel(ugCh, "team-old")) // current approval team
+	require.True(t, p.keepSeededTeamAdminOnChannel(ugCh, "team-old"))   // current approval team
 	require.False(t, p.keepSeededTeamAdminOnChannel(oldUg, "team-old")) // previous approval team
 	require.True(t, p.keepSeededTeamAdminOnChannel(audit, "team-hq"))
 }

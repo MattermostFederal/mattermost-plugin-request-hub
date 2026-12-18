@@ -18,7 +18,7 @@ const CHANNEL_SUBMITTED = 'Your channel request has been submitted for approval.
 // requests are off by default).
 const DEFAULT_SUBCOMMANDS = [
     'approve', 'audit', 'bot', 'bug', 'channel', 'channel-admin', 'deny', 'docs', 'exercise', 'help', 'list', 'prefixes',
-    'team', 'team-admin', 'team-member', 'webhook-incoming', 'webhook-outgoing', 'withdraw',
+    'team', 'team-admin', 'team-member', 'user-group', 'user-group-manage', 'webhook-incoming', 'webhook-outgoing', 'withdraw',
 ];
 
 // The reply for arguments readArgs or a flag helper can't use.
@@ -329,6 +329,7 @@ test.describe('inline request forms refuse what they cannot submit', () => {
             allowchannelrequests: false, allowchanneladminrequests: false, allowteamrequests: false, allowteamadminrequests: false,
             allowteammemberrequests: false, allowteamguestrequests: false, allowbottokenrequests: false, allowwebhookrequests: false,
             allowbugreportrequests: false, allowbottransferrequests: false, allowwebhooktransferrequests: false,
+            allowusergrouprequests: false,
         };
         await hub.withPluginConfig(off, async () => {
             const disabled = (what: string) => `${what} requests are currently disabled by an administrator.`;
@@ -346,6 +347,9 @@ test.describe('inline request forms refuse what they cannot submit', () => {
                 ['bot', disabled('Bot account')],
                 ['webhook-incoming ~town-square Hook', disabled('Webhook')],
                 ['webhook-outgoing ~town-square Hook --callback https://example.com', disabled('Webhook')],
+                ['user-group Dev --handle dev --members @carol', disabled('User group')],
+                ['user-group', disabled('User group')],
+                ['user-group-manage some-group --action add --members @carol', disabled('User group')],
                 ['list', 'Every request type is currently disabled by an administrator.'],
                 ['list approvals', 'Every request type is currently disabled by an administrator.'],
             ]);

@@ -1,4 +1,4 @@
-import React, {useEffect, useState} from 'react';
+import React, {useEffect, useRef, useState} from 'react';
 import {useDispatch, useSelector} from 'react-redux';
 
 import {
@@ -9,6 +9,7 @@ import {
 import type {ManageableUserGroup} from './client';
 import {useDialogFocusTrap} from './dialogA11y';
 import {MemberPicker, parseUsernames} from './MemberPicker';
+import type {MemberPickerHandle} from './MemberPicker';
 import {
     closeUserGroupRequestModal,
     getCurrentTeamId,
@@ -44,12 +45,13 @@ const labelStyle: React.CSSProperties = {display: 'block', fontWeight: 600, marg
 const validHandle = /^[a-z0-9.\-_]+$/;
 
 type Mode = 'create' | 'manage';
-type ManageAction = 'add' | 'remove' | 'modify';
+type ManageAction = 'add' | 'remove';
 
 export const RequestUserGroupModal = () => {
     const dispatch = useDispatch();
     const isOpen = useSelector(isUserGroupRequestModalOpen);
     const teamId = useSelector((state: GlobalState) => getCurrentTeamId(state));
+    const membersPickerRef = useRef<MemberPickerHandle>(null);
 
     const [mode, setMode] = useState<Mode>('create');
 
@@ -65,9 +67,6 @@ export const RequestUserGroupModal = () => {
     const [loadError, setLoadError] = useState('');
     const [groupId, setGroupId] = useState('');
     const [action, setAction] = useState<ManageAction>('add');
-    const [newDisplayName, setNewDisplayName] = useState('');
-    const [newDescription, setNewDescription] = useState('');
-    const [setDescription, setSetDescription] = useState(false);
 
     const [submitting, setSubmitting] = useState(false);
     const [error, setError] = useState('');
@@ -84,9 +83,6 @@ export const RequestUserGroupModal = () => {
         setLoadError('');
         setGroupId('');
         setAction('add');
-        setNewDisplayName('');
-        setNewDescription('');
-        setSetDescription(false);
         setError('');
         setSuccess('');
         setSubmitting(false);
@@ -132,6 +128,12 @@ export const RequestUserGroupModal = () => {
         return null;
     }
 
+    const flushedMembers = (): string[] => {
+        const raw = membersPickerRef.current?.flush() ?? membersText;
+        setMembersText(raw);
+        return parseUsernames(raw);
+    };
+
     const submitCreate = async () => {
         const name = handle.trim().toLowerCase();
         if (!displayName.trim()) {
@@ -146,6 +148,11 @@ export const RequestUserGroupModal = () => {
             setError('The handle can only use lowercase letters, numbers, dots, dashes and underscores.');
             return;
         }
+        const members = flushedMembers();
+        if (members.length === 0) {
+            setError('Add at least one member. A user group needs people in it.');
+            return;
+        }
 
         setSubmitting(true);
         setError('');
@@ -153,7 +160,7 @@ export const RequestUserGroupModal = () => {
             const result = await submitUserGroupRequest({
                 display_name: displayName.trim(),
                 name,
-                members: parseUsernames(membersText),
+                members,
                 reason: reason.trim() || undefined,
             });
             if (result.error) {
@@ -173,12 +180,9 @@ export const RequestUserGroupModal = () => {
             setError('Pick a user group.');
             return;
         }
-        if ((action === 'add' || action === 'remove') && parseUsernames(membersText).length === 0) {
+        const members = flushedMembers();
+        if (members.length === 0) {
             setError('Pick at least one person.');
-            return;
-        }
-        if (action === 'modify' && !newDisplayName.trim() && !setDescription) {
-            setError('Provide a new display name and/or check “Change the description”.');
             return;
         }
 
@@ -188,10 +192,7 @@ export const RequestUserGroupModal = () => {
             const result = await submitUserGroupManageRequest({
                 group_id: groupId,
                 action,
-                nominees: (action === 'add' || action === 'remove') ? parseUsernames(membersText) : undefined,
-                new_display_name: action === 'modify' && newDisplayName.trim() ? newDisplayName.trim() : undefined,
-                new_description: action === 'modify' && setDescription ? newDescription : undefined,
-                set_description: action === 'modify' ? setDescription : undefined,
+                nominees: members,
                 reason: reason.trim() || undefined,
             });
             if (result.error) {
@@ -211,9 +212,42 @@ export const RequestUserGroupModal = () => {
     const actionLabels: Record<ManageAction, string> = {
         add: 'Add members',
         remove: 'Remove members',
-        modify: 'Edit details',
     };
-    const actionLabel = (a: ManageAction): string => actionLabels[a];
+
+    const reasonField = (id: string, label: string) => (
+        <div style={fieldStyle}>
+            <label
+                style={labelStyle}
+                htmlFor={id}
+            >{label}</label>
+            <textarea
+                id={id}
+                className='form-control'
+                rows={3}
+                value={reason}
+                onChange={(e) => setReason(e.target.value)}
+                disabled={submitting}
+            />
+        </div>
+    );
+
+    const footer = (onSubmit: () => void, disabled: boolean) => (
+        <div style={{textAlign: 'right'}}>
+            <button
+                className='btn btn-tertiary'
+                style={{marginRight: 8}}
+                onClick={close}
+                disabled={submitting}
+            >{'Cancel'}</button>
+            <button
+                className='btn btn-primary'
+                onClick={onSubmit}
+                disabled={submitting || disabled}
+            >
+                {submitting ? 'Submitting…' : 'Submit request'}
+            </button>
+        </div>
+    );
 
     let body: React.ReactNode;
     if (success) {
@@ -270,8 +304,9 @@ export const RequestUserGroupModal = () => {
                     </small>
                 </div>
                 <div style={fieldStyle}>
-                    <label style={labelStyle}>{'Initial members (optional)'}</label>
+                    <label style={labelStyle}>{'Members'}</label>
                     <MemberPicker
+                        ref={membersPickerRef}
                         value={membersText}
                         teamId={teamId}
                         onChange={setMembersText}
@@ -279,20 +314,7 @@ export const RequestUserGroupModal = () => {
                         placeholder='Type a username — Tab / Enter to add'
                     />
                 </div>
-                <div style={fieldStyle}>
-                    <label
-                        style={labelStyle}
-                        htmlFor='rug-reason'
-                    >{'Reason for creation (optional)'}</label>
-                    <textarea
-                        id='rug-reason'
-                        className='form-control'
-                        rows={3}
-                        value={reason}
-                        onChange={(e) => setReason(e.target.value)}
-                        disabled={submitting}
-                    />
-                </div>
+                {reasonField('rug-reason', 'Reason for creation (optional)')}
                 {error ? (
                     <div
                         className='alert alert-danger'
@@ -300,21 +322,7 @@ export const RequestUserGroupModal = () => {
                         style={{marginBottom: 16}}
                     >{error}</div>
                 ) : null}
-                <div style={{textAlign: 'right'}}>
-                    <button
-                        className='btn btn-tertiary'
-                        style={{marginRight: 8}}
-                        onClick={close}
-                        disabled={submitting}
-                    >{'Cancel'}</button>
-                    <button
-                        className='btn btn-primary'
-                        onClick={submitCreate}
-                        disabled={submitting}
-                    >
-                        {submitting ? 'Submitting…' : 'Submit request'}
-                    </button>
-                </div>
+                {footer(submitCreate, false)}
             </div>
         );
     } else {
@@ -362,7 +370,7 @@ export const RequestUserGroupModal = () => {
                     </div>
                     <div style={fieldStyle}>
                         <span style={labelStyle}>{'What to change'}</span>
-                        {(['add', 'remove', 'modify'] as ManageAction[]).map((a) => (
+                        {(['add', 'remove'] as ManageAction[]).map((a) => (
                             <label
                                 key={a}
                                 style={{display: 'flex', alignItems: 'center', gap: 8, marginBottom: 6, fontWeight: 400, cursor: 'pointer'}}
@@ -377,86 +385,24 @@ export const RequestUserGroupModal = () => {
                                         setError('');
                                     }}
                                 />
-                                {actionLabel(a)}
+                                {actionLabels[a]}
                             </label>
                         ))}
                     </div>
-                    {(action === 'add' || action === 'remove') && (
-                        <div style={fieldStyle}>
-                            <label style={labelStyle}>
-                                {action === 'add' ? 'Members to add' : 'Members to remove'}
-                            </label>
-                            <MemberPicker
-                                value={membersText}
-                                teamId={teamId}
-                                onChange={setMembersText}
-                                disabled={submitting}
-                                placeholder='Type a username — Tab / Enter to add'
-                            />
-                        </div>
-                    )}
-                    {action === 'modify' && (
-                        <>
-                            <div style={fieldStyle}>
-                                <label
-                                    style={labelStyle}
-                                    htmlFor='rug-new-display-name'
-                                >{'New display name (optional)'}</label>
-                                <input
-                                    id='rug-new-display-name'
-                                    className='form-control'
-                                    value={newDisplayName}
-                                    onChange={(e) => setNewDisplayName(e.target.value)}
-                                    disabled={submitting}
-                                    placeholder='Leave blank to keep the current name'
-                                />
-                            </div>
-                            <div style={fieldStyle}>
-                                <label style={{...labelStyle, display: 'flex', alignItems: 'center', gap: 8, fontWeight: 400}}>
-                                    <input
-                                        type='checkbox'
-                                        checked={setDescription}
-                                        disabled={submitting}
-                                        onChange={(e) => setSetDescription(e.target.checked)}
-                                    />
-                                    {'Change the description'}
-                                </label>
-                                {setDescription ? (
-                                    <>
-                                        <label
-                                            style={{...labelStyle, marginTop: 8}}
-                                            htmlFor='rug-new-description'
-                                        >{'New description'}</label>
-                                        <textarea
-                                            id='rug-new-description'
-                                            className='form-control'
-                                            rows={2}
-                                            value={newDescription}
-                                            onChange={(e) => setNewDescription(e.target.value)}
-                                            disabled={submitting}
-                                        />
-                                        <small style={{opacity: 0.7}}>
-                                            {'Leave empty to clear the current description.'}
-                                        </small>
-                                    </>
-                                ) : null}
-                            </div>
-                        </>
-                    )}
                     <div style={fieldStyle}>
-                        <label
-                            style={labelStyle}
-                            htmlFor='rug-manage-reason'
-                        >{'Reason (optional)'}</label>
-                        <textarea
-                            id='rug-manage-reason'
-                            className='form-control'
-                            rows={3}
-                            value={reason}
-                            onChange={(e) => setReason(e.target.value)}
+                        <label style={labelStyle}>
+                            {action === 'add' ? 'Members to add' : 'Members to remove'}
+                        </label>
+                        <MemberPicker
+                            ref={membersPickerRef}
+                            value={membersText}
+                            teamId={teamId}
+                            onChange={setMembersText}
                             disabled={submitting}
+                            placeholder='Type a username — Tab / Enter to add'
                         />
                     </div>
+                    {reasonField('rug-manage-reason', 'Reason (optional)')}
                 </>
             );
         }
@@ -464,7 +410,7 @@ export const RequestUserGroupModal = () => {
         body = (
             <div>
                 <p style={{opacity: 0.8}}>
-                    {'Add or remove members, or edit the display name and description. '}
+                    {'Add or remove members on a custom user group. '}
                     {'A System Admin (or approval-team Team Admin when that setting is on) will review the request.'}
                 </p>
                 {manageContent}
@@ -475,24 +421,28 @@ export const RequestUserGroupModal = () => {
                         style={{marginBottom: 16}}
                     >{error}</div>
                 ) : null}
-                <div style={{textAlign: 'right'}}>
-                    <button
-                        className='btn btn-tertiary'
-                        style={{marginRight: 8}}
-                        onClick={close}
-                        disabled={submitting}
-                    >{'Cancel'}</button>
-                    <button
-                        className='btn btn-primary'
-                        onClick={submitManage}
-                        disabled={submitting || groupsLoading || Boolean(loadError) || groups.length === 0}
-                    >
-                        {submitting ? 'Submitting…' : 'Submit request'}
-                    </button>
-                </div>
+                {footer(submitManage, groupsLoading || Boolean(loadError) || groups.length === 0)}
             </div>
         );
     }
+
+    const modeRadio = (value: Mode, label: string) => (
+        <label style={{display: 'inline-flex', alignItems: 'center', gap: 6, fontWeight: 600, cursor: 'pointer'}}>
+            <input
+                type='radio'
+                name='user-group-mode'
+                checked={mode === value}
+                disabled={submitting}
+                onChange={() => {
+                    setMode(value);
+                    setError('');
+                    setMembersText('');
+                    setGroupId('');
+                }}
+            />
+            {label}
+        </label>
+    );
 
     return (
         <div
@@ -516,32 +466,8 @@ export const RequestUserGroupModal = () => {
 
                 {!success && (
                     <div style={{display: 'flex', gap: 16, flexWrap: 'wrap', marginBottom: 16}}>
-                        <label style={{display: 'inline-flex', alignItems: 'center', gap: 6, fontWeight: 600, cursor: 'pointer'}}>
-                            <input
-                                type='radio'
-                                name='user-group-mode'
-                                checked={mode === 'create'}
-                                disabled={submitting}
-                                onChange={() => {
-                                    setMode('create');
-                                    setError('');
-                                }}
-                            />
-                            {'Request a new group'}
-                        </label>
-                        <label style={{display: 'inline-flex', alignItems: 'center', gap: 6, fontWeight: 600, cursor: 'pointer'}}>
-                            <input
-                                type='radio'
-                                name='user-group-mode'
-                                checked={mode === 'manage'}
-                                disabled={submitting}
-                                onChange={() => {
-                                    setMode('manage');
-                                    setError('');
-                                }}
-                            />
-                            {'Update an existing group'}
-                        </label>
+                        {modeRadio('create', 'Request a new group')}
+                        {modeRadio('manage', 'Update an existing group')}
                     </div>
                 )}
 

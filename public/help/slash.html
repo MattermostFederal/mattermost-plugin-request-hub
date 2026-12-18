@@ -71,7 +71,7 @@
                 <tr><td><a href="#webhook-incoming"><code>/mattermost-request-hub webhook-incoming</code></a></td><td>Opens the incoming webhook form, or with a channel and display name requests the webhook without it.</td></tr>
                 <tr><td><a href="#webhook-outgoing"><code>/mattermost-request-hub webhook-outgoing</code></a></td><td>Opens the outgoing webhook form, or with a channel, display name and callback URL requests the webhook without it.</td></tr>
                 <tr><td><a href="#user-group"><code>/mattermost-request-hub user-group</code></a></td><td>Opens the Request a User Group form, or with a display name and <code>--handle</code> requests a new custom user group without it.</td></tr>
-                <tr><td><a href="#user-group-manage"><code>/mattermost-request-hub user-group-manage</code></a></td><td>With a group handle alone opens the update form, or with <code>--action</code> asks to add/remove members or edit the name/description of a custom user group.</td></tr>
+                <tr><td><a href="#user-group-manage"><code>/mattermost-request-hub user-group-manage</code></a></td><td>With a group handle alone opens the update form, or with <code>--action</code> asks to add or remove members on a custom user group.</td></tr>
                 <tr><td><a href="#bug"><code>/mattermost-request-hub bug</code></a></td><td>Opens the Report a Bug or Feedback form. Reports go to Mattermost: Bug Reports for System Admins to acknowledge (not approve/deny). <code>feedback</code> is an alias.</td></tr>
             </tbody>
         </table>
@@ -471,20 +471,20 @@
         <p>Requests an outgoing webhook for that channel. See <a href="webhook.html" data-nav="webhook">Webhooks</a>.</p>
 
         <h3 id="user-group"><code>/mattermost-request-hub user-group</code></h3>
-<pre><code>/mattermost-request-hub user-group &lt;Display name&gt; --handle &lt;name&gt; [--members @user ...] [--reason &lt;text&gt;]</code></pre>
+<pre><code>/mattermost-request-hub user-group &lt;Display name&gt; --handle &lt;name&gt; --members @user ... [--reason &lt;text&gt;]</code></pre>
         <p>
             Requests a new custom user group. The handle is the @mention name (lowercase letters, numbers, dots,
-            dashes and underscores). <code>--members</code> is an optional list of people to add when the group is
-            created. Approved by System Admins, and by approval-team Team Admins when
-            <em>Allow Team Admin Approvers</em> is on. See <a href="user-group.html" data-nav="user_group">User groups</a>.
+            dashes and underscores). <code>--members</code> is required (at least one person). Approved by System
+            Admins, and by approval-team Team Admins when <em>Allow Team Admin Approvers</em> is on. See
+            <a href="user-group.html" data-nav="user_group">User groups</a>.
         </p>
 
         <h3 id="user-group-manage"><code>/mattermost-request-hub user-group-manage</code></h3>
-<pre><code>/mattermost-request-hub user-group-manage &lt;group handle&gt; [--action add|remove|modify] [--members @user ...] [--name &lt;new display name&gt;] [--description &lt;text&gt;] [--reason &lt;text&gt;]</code></pre>
+<pre><code>/mattermost-request-hub user-group-manage &lt;group handle&gt; [--action add|remove] [--members @user ...] [--reason &lt;text&gt;]</code></pre>
         <p>
-            Requests a change to an existing custom user group: add or remove members, or edit its display name
-            and/or description. A handle on its own opens the pre-filled form. Only custom groups can be managed;
-            LDAP and plugin-synced groups are rejected. Same approvers as <code>user-group</code>. See
+            Requests to add or remove members on an existing custom user group. A handle on its own opens the
+            update form. Only custom groups can be updated; LDAP and plugin-synced groups are rejected. Same
+            approvers as <code>user-group</code>. See
             <a href="user-group.html" data-nav="user_group">User groups</a>.
         </p>
 

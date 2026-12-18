@@ -108,7 +108,8 @@ func TestFulfillUserGroupManageRequest_Add(t *testing.T) {
 	p := newTestPlugin(api)
 
 	groupID := model.NewId()
-	api.On("UpsertGroupMembers", groupID, []string{"m1", "m2"}).Return([]*model.GroupMember{}, nil)
+	api.On("UpsertGroupMembers", groupID, []string{"m1"}).Return([]*model.GroupMember{}, nil)
+	api.On("UpsertGroupMembers", groupID, []string{"m2"}).Return([]*model.GroupMember{}, nil)
 	api.On("GetUser", "m1").Return(&model.User{Id: "m1", Username: "a"}, nil)
 	api.On("GetUser", "m2").Return(&model.User{Id: "m2", Username: "b"}, nil)
 
@@ -116,6 +117,26 @@ func TestFulfillUserGroupManageRequest_Add(t *testing.T) {
 		GroupID: groupID, GroupName: "ops", Action: userGroupManageActionAdd, NomineeIDs: []string{"m1", "m2"},
 	})
 	require.NoError(t, err)
-	require.Nil(t, failed)
+	require.Empty(t, failed)
 	require.Contains(t, summary, "ops")
 }
+
+func TestFulfillUserGroupManageRequest_AddPartial(t *testing.T) {
+	api := &plugintest.API{}
+	stubLogs(api)
+	defer api.AssertExpectations(t)
+	p := newTestPlugin(api)
+
+	groupID := model.NewId()
+	api.On("UpsertGroupMembers", groupID, []string{"m1"}).Return([]*model.GroupMember{}, nil)
+	api.On("UpsertGroupMembers", groupID, []string{"m2"}).Return(nil, &model.AppError{Message: "nope"})
+	api.On("GetUser", "m1").Return(&model.User{Id: "m1", Username: "a"}, nil)
+
+	summary, failed, err := p.fulfillUserGroupManageRequest(&userGroupManageRequest{
+		GroupID: groupID, GroupName: "ops", Action: userGroupManageActionAdd, NomineeIDs: []string{"m1", "m2"},
+	})
+	require.NoError(t, err)
+	require.Equal(t, []string{"m2"}, failed)
+	require.Contains(t, summary, "ops")
+}
+
