@@ -44,7 +44,7 @@ func TestPostAuditCard_LinksThreadAndLogsPostFailure(t *testing.T) {
 			att[0].Text == "note\n\n[Open ticket thread](https://mm.example.com/appteam/pl/ap)"
 	})).Return(nil, testAppErr("down"))
 
-	p.postAuditCard(auditOutcome(99), " note ", "ap")
+	p.postAuditCard(auditOutcome(99), " note ", "ap", "")
 
 	api.AssertCalled(t, "LogError", "audit post failed", "channel_id", "auditch", "error", mock.Anything)
 }

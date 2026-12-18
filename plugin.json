@@ -333,7 +333,7 @@
                         "display_name": "Audit channel detail",
                         "type": "dropdown",
                         "default": "all",
-                        "help_text": "How much the plugin posts to the Mattermost: Audit Requests channel. This only changes the channel: every event on every request is always kept in the request history (see /mattermost-request-hub audit and the audit export) and sent to the server audit log, whatever is chosen here.",
+                        "help_text": "How much the plugin posts to the Mattermost: Audit Requests channel. Each request keeps one card there that is updated in place (submitted → approved/denied). This only changes the channel: every event on every request is always kept in the request history (see /mattermost-request-hub audit and the audit export) and sent to the server audit log, whatever is chosen here.",
                         "options": [
                             {
                                 "display_name": "Decisions only (approved, denied, expired)",
@@ -344,7 +344,7 @@
                                 "value": "lifecycle"
                             },
                             {
-                                "display_name": "Everything, including refusals (ticket replies stay in their request threads)",
+                                "display_name": "Everything, including refusals (one card per request, updated in place)",
                                 "value": "all"
                             }
                         ]
