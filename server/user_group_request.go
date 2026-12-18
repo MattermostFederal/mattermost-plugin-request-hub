@@ -367,6 +367,8 @@ func (p *Plugin) isSecurityApproverPoolGroup(group *model.Group) bool {
 
 // createUserGroup creates the custom group and adds any initial members.
 // Returns the created group and any member user IDs that could not be added.
+// Members are upserted one at a time (same API manage-add uses) so one bad
+// user ID does not drop the whole initial roster after a successful create.
 func (p *Plugin) createUserGroup(req *userGroupRequest) (*model.Group, []string, error) {
 	group := &model.Group{
 		Name:           model.NewPointer(req.Name),
@@ -380,10 +382,14 @@ func (p *Plugin) createUserGroup(req *userGroupRequest) (*model.Group, []string,
 		return nil, nil, errors.Wrap(appErr, "failed to create user group")
 	}
 	var failed []string
-	if len(req.MemberIDs) > 0 {
-		if _, appErr := p.API.UpsertGroupMembers(created.Id, req.MemberIDs); appErr != nil {
-			p.API.LogWarn("failed to add initial members to new user group", "group_id", created.Id, "error", appErr.Error())
-			failed = req.MemberIDs
+	for _, userID := range req.MemberIDs {
+		if userID == "" {
+			continue
+		}
+		if _, memberErr := p.API.UpsertGroupMembers(created.Id, []string{userID}); memberErr != nil {
+			p.API.LogWarn("failed to add initial member to new user group",
+				"group_id", created.Id, "user_id", userID, "error", memberErr.Error())
+			failed = append(failed, userID)
 		}
 	}
 	return created, failed, nil
@@ -508,20 +514,14 @@ func (p *Plugin) openUserGroupRequestDialog(triggerID string) error {
 				Name:        fieldDisplayName,
 				Type:        "text",
 				MaxLength:   model.GroupDisplayNameMaxLength,
-				HelpText:    "The group's human-readable name.",
+				HelpText:    "Example: Development Team.",
 			},
 			{
 				DisplayName: "Handle",
 				Name:        fieldUserGroupName,
 				Type:        "text",
 				MaxLength:   model.GroupNameMaxLength,
-				HelpText:    "Mention handle, e.g. security-reviewers. Lowercase letters, numbers, dots, dashes, underscores.",
-			},
-			{
-				DisplayName: "Description",
-				Name:        fieldUserGroupDescription,
-				Type:        "textarea",
-				Optional:    true,
+				HelpText:    "Mention handle, e.g. dev-team. Lowercase letters, numbers, dots, dashes, underscores.",
 			},
 			{
 				DisplayName: "Initial members",
@@ -533,7 +533,7 @@ func (p *Plugin) openUserGroupRequestDialog(triggerID string) error {
 				HelpText:    "Optional: people to add when the group is created.",
 			},
 			{
-				DisplayName: "Reason",
+				DisplayName: "Reason for creation",
 				Name:        "reason",
 				Type:        "textarea",
 				Optional:    true,

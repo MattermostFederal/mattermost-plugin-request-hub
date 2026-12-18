@@ -57,7 +57,6 @@ test.describe('plugin entry point', () => {
             'RequestBugReportModal',
             'TransferModal',
             'RequestUserGroupModal',
-            'RequestUserGroupManageModal',
         ]);
         expect(r.called.filter((c) => c === 'registerChannelHeaderButtonAction')).toHaveLength(1);
         expect(r.menus.map((m) => m.text)).toEqual([
@@ -92,6 +91,7 @@ test.describe('plugin entry point', () => {
             'AllowBugReportRequests',
             'AllowBotTransferRequests',
             'AllowWebhookTransferRequests',
+            'AllowUserGroupRequests',
             'ExerciseScenarioJSON',
         ]);
         expect(r.called).toContain('registerAdminConsoleCustomSection');

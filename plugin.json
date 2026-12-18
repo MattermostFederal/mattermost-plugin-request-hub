@@ -22,11 +22,10 @@
         "header": "## Mattermost Request Hub\n\nGovernance plugin: non-admins request channel creation, Channel Admin promotion, Team Admin promotion, team creation, team membership, guest invites, bot accounts, and incoming/outgoing webhooks, all via /mattermost-request-hub or the sidebar UI. Requests route to the appropriate approval channel; System Admins (and optionally Team Admins) approve or deny with full two-way messaging.\n\n**Bot and webhook requests use two-step approval**: a security approver, then a System Admin. The security pool is a Mattermost user group by default, or a User Attribute (CPA); pick one under **Two-step approval** below.\n\n**Breaking change:** plugin ID changed in 0.5.0. Uninstall the previous Mattermost Request Hub / channel-requests bundle before installing this one (settings and pending KV tickets do not migrate).\n\n### Approval channel routing\n\nThe plugin auto-creates these private channels in the approval team on first use:\n\n| Request type | Auto-created channel |\n|---|---|\n| Channel creation, Channel Admin | Mattermost: Channel Requests (root or per-team) |\n| Bot account creation | mattermost-bot-requests |\n| Incoming / outgoing webhooks | mattermost-webhook-requests |\n| Team creation, Team Admin, team member, guest | mattermost-team-requests |\n| Audit log | mattermost-audit-requests |\n\nAll channels are seeded with System Admins automatically. Set the approval team under **Approval routing** below, then define channel domain prefixes.\n\n[View the documentation](/plugins/com.mattermostfederal.mattermost-plugin-request-hub/public/help/docs.html)",
         "settings": [
             {
-                "key": "PerTeamApprovalChannels",
-                "display_name": "Per-team approval channels",
-                "type": "bool",
-                "default": true,
-                "help_text": "Mirrored at top level so Mattermost 11.3 (pre-MM-68276) applies the schema default before enable. Prefer the Approval routing section in the console."
+                "key": "DocsBanner",
+                "display_name": "",
+                "type": "custom",
+                "help_text": "See the [plugin documentation](/plugins/com.mattermostfederal.mattermost-plugin-request-hub/public/help/docs.html) for setup, approval routing, commands and troubleshooting."
             },
             {
                 "key": "AllowChannelRequests",
@@ -107,18 +106,6 @@
             }
         ],
         "sections": [
-            {
-                "key": "Documentation",
-                "title": "",
-                "settings": [
-                    {
-                        "key": "DocsBanner",
-                        "display_name": "",
-                        "type": "custom",
-                        "help_text": "See the [plugin documentation](/plugins/com.mattermostfederal.mattermost-plugin-request-hub/public/help/docs.html) for setup, approval routing, commands and troubleshooting."
-                    }
-                ]
-            },
             {
                 "key": "ApprovalRouting",
                 "title": "Approval routing",
