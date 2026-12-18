@@ -55,7 +55,9 @@ func newTestPlugin(api *plugintest.API) *Plugin {
 func decisionCardsOnly(p *Plugin) func(auditEntry, auditEventSpec) {
 	return func(e auditEntry, spec auditEventSpec) {
 		if spec.level == auditLevelDecisions {
-			p.postAuditCard(spec.card, exerciseLabel(e.Exercise)+strings.TrimSpace(e.Note), e.ThreadPostID)
+			// Empty requestID: decision fixtures only assert card content via
+			// CreatePost, not the production one-card-per-request upsert path.
+			p.postAuditCard(spec.card, exerciseLabel(e.Exercise)+strings.TrimSpace(e.Note), e.ThreadPostID, "")
 		}
 	}
 }

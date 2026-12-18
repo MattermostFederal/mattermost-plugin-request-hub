@@ -19,7 +19,7 @@ const twoStepChannelReconcileJobKey = "two_step_channel_reconcile"
 // bot/webhook channels until login. Documented in docs/admin-guide.md.
 const securityPoolMaxMembers = 75
 
-// UserHasLoggedIn adds or evicts the user from bot/webhook approval channels
+// UserHasLoggedIn adds or evicts the user from bot/webhook/audit channels
 // based on current pool / admin status. Mattermost has no plugin hook for
 // custom-group membership changes, so login + periodic reconcile cover joins
 // and demotions. Also reconciles primary-team Team Admin visibility (seed on
@@ -38,8 +38,9 @@ func (p *Plugin) UserHasLoggedIn(_ *plugin.Context, user *model.User) {
 }
 
 // startTwoStepChannelReconciler periodically adds current pool members to the
-// bot/webhook channels and evicts demoted Team Admins from primary visibility
-// channels and per-team channel-requests. Runs on one cluster node at a time.
+// bot/webhook/audit channels and evicts demoted Team Admins from primary
+// visibility channels and per-team channel-requests. Runs on one cluster node
+// at a time.
 func (p *Plugin) startTwoStepChannelReconciler() {
 	p.stopTwoStepChannelReconciler()
 	run := func() {
@@ -82,7 +83,7 @@ func (p *Plugin) warnSecurityPoolCapOnce(pool string, members int) {
 	if _, loaded := p.securityPoolCapWarned.LoadOrStore(pool, struct{}{}); loaded {
 		return
 	}
-	p.API.LogWarn("two-step channel access: security pool listing hit member cap; extra members can still approve but are not seeded into bot/webhook until login",
+	p.API.LogWarn("two-step channel access: security pool listing hit member cap; extra members can still approve but are not seeded into bot/webhook/audit until login",
 		"pool", pool, "members", members, "max_members", securityPoolMaxMembers)
 }
 
@@ -122,19 +123,34 @@ func (p *Plugin) reconcileTwoStepApproverChannels() {
 	p.evictStaleTwoStepApproverChannelMembers()
 }
 
+// twoStepApproverChannels are the private channels the security pool is seeded
+// into: bot + webhook approval, plus the audit channel so reviewers can follow
+// the trail without a System Admin seat.
+func (p *Plugin) twoStepApproverChannels() []*model.Channel {
+	out := make([]*model.Channel, 0, 3)
+	for _, ch := range []*model.Channel{
+		p.ensureBotApprovalChannel(),
+		p.ensureWebhookApprovalChannel(),
+		p.ensureAuditChannel(),
+	} {
+		if ch != nil {
+			out = append(out, ch)
+		}
+	}
+	return out
+}
+
 // syncTwoStepApproverChannels reseeds every current security/system pool
-// member into bot + webhook approval channels (idempotent). Also links
+// member into bot + webhook + audit channels (idempotent). Also links
 // LDAP/plugin syncable groups as channel AutoAdd syncables when supported.
 // Custom user groups are not syncable in Mattermost — those members are
 // added via explicit AddChannelMember below (and on login / periodic reconcile).
 func (p *Plugin) syncTwoStepApproverChannels() {
-	for _, ch := range []*model.Channel{p.ensureBotApprovalChannel(), p.ensureWebhookApprovalChannel()} {
-		if ch != nil {
-			p.linkTwoStepGroupsToChannel(ch)
-		}
+	for _, ch := range p.twoStepApproverChannels() {
+		p.linkTwoStepGroupsToChannel(ch)
 	}
 	ids := p.listTwoStepApproverUserIDs()
-	p.API.LogInfo("two-step channel access: reseeding approvers into bot/webhook channels",
+	p.API.LogInfo("two-step channel access: reseeding approvers into bot/webhook/audit channels",
 		"count", len(ids))
 	if len(ids) == 0 {
 		p.warnNoSecurityApprovers()
@@ -209,16 +225,13 @@ func (p *Plugin) ensureTwoStepApproverChannelAccess(user *model.User) {
 }
 
 // reconcileTwoStepAccessForUser adds the user when they still qualify, or
-// removes them from bot/webhook channels when demoted (unless System Admin or
-// Team Admin on the approval team).
+// removes them from bot/webhook/audit channels when demoted (unless System
+// Admin or Team Admin on the approval team).
 func (p *Plugin) reconcileTwoStepAccessForUser(user *model.User) {
 	if user == nil || user.Id == "" || user.Id == p.botUserID {
 		return
 	}
-	for _, ch := range []*model.Channel{p.ensureBotApprovalChannel(), p.ensureWebhookApprovalChannel()} {
-		if ch == nil {
-			continue
-		}
+	for _, ch := range p.twoStepApproverChannels() {
 		retain, confident := p.shouldRetainTwoStepApprovalChannelAccess(user, ch.TeamId)
 		if !confident {
 			continue
@@ -250,10 +263,8 @@ func (p *Plugin) evictStaleTwoStepApproverChannelMembers() {
 	default:
 		return
 	}
-	for _, ch := range []*model.Channel{p.ensureBotApprovalChannel(), p.ensureWebhookApprovalChannel()} {
-		if ch != nil {
-			p.evictStaleMembersFromTwoStepChannel(ch)
-		}
+	for _, ch := range p.twoStepApproverChannels() {
+		p.evictStaleMembersFromTwoStepChannel(ch)
 	}
 }
 
@@ -297,8 +308,8 @@ func (p *Plugin) evictStaleMembersFromTwoStepChannel(ch *model.Channel) {
 }
 
 // shouldRetainTwoStepApprovalChannelAccess reports whether user should stay in
-// bot/webhook channels. confident=false means a pool lookup failed — caller
-// must not evict (fail closed).
+// bot/webhook/audit channels. confident=false means a pool lookup failed —
+// caller must not evict (fail closed).
 func (p *Plugin) shouldRetainTwoStepApprovalChannelAccess(user *model.User, teamID string) (retain, confident bool) {
 	if user == nil || user.Id == "" || user.Id == p.botUserID {
 		return true, true
@@ -349,15 +360,12 @@ func (p *Plugin) userIsTeamAdmin(teamID, userID string) bool {
 }
 
 // addUserToTwoStepApprovalChannels ensures the user is on the approval team and
-// a member of the bot + webhook private channels.
+// a member of the bot + webhook + audit private channels.
 func (p *Plugin) addUserToTwoStepApprovalChannels(userID string) {
 	if userID == "" || userID == p.botUserID {
 		return
 	}
-	for _, ch := range []*model.Channel{p.ensureBotApprovalChannel(), p.ensureWebhookApprovalChannel()} {
-		if ch == nil {
-			continue
-		}
+	for _, ch := range p.twoStepApproverChannels() {
 		p.addUserToApprovalChannel(ch, userID)
 	}
 }

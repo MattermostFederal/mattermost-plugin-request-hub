@@ -20,6 +20,11 @@ import (
 // those by prefix. History is never deleted.
 const kvHistoryPrefix = "history_"
 
+// kvAuditCardPrefix maps a request to its single audit-channel card:
+// audit_card_{requestID} → post ID. Lifecycle events UpdatePost that card
+// instead of CreatePost-ing a new one each time.
+const kvAuditCardPrefix = "audit_card_"
+
 // historyUpdateAttempts bounds the compare-and-set retries when two events
 // for the same request land at once. More than the pending list's, since
 // ticket thread messages can arrive in bursts from several nodes.
@@ -130,8 +135,12 @@ var auditEventSpecs = map[string]auditEventSpec{
 	eventClosedAfterTeardown:       {status: historyClosed, card: auditNote, level: auditLevelLifecycle},
 	eventReconciled:                {status: historyClosed, card: auditNote, level: auditLevelDecisions},
 	eventDecisionRefused:           {card: auditRefused, level: auditLevelAll, failed: true, existingOnly: true},
-	eventMessageRelayed:            {card: auditMessage, level: auditLevelAll},
-	eventMessageDropped:            {card: auditRefused, level: auditLevelAll, failed: true},
+	// Ticket-thread replies already live in the request channel (and DM) thread.
+	// Keep them in history + server audit log, but never re-post them as audit-
+	// channel cards — that duplicates conversation and is especially noisy after
+	// a ticket is closed.
+	eventMessageRelayed: {level: auditNever},
+	eventMessageDropped: {level: auditNever, failed: true},
 	eventTokenReminder:             {card: auditNote, level: auditLevelLifecycle},
 	eventTokenTrackingEnded:        {card: auditNote, level: auditLevelLifecycle},
 	eventTokenPostDeleted:          {card: auditNote, level: auditLevelLifecycle},
@@ -251,7 +260,7 @@ func (p *Plugin) recordEvent(e auditEntry) {
 		text = strings.TrimSpace(e.CardText)
 	}
 	if spec.level != auditNever && spec.level <= p.getConfiguration().AuditChannelLevel() && text != "" {
-		p.postAuditCard(spec.card, exerciseLabel(e.Exercise)+text, e.ThreadPostID)
+		p.postAuditCard(spec.card, exerciseLabel(e.Exercise)+text, e.ThreadPostID, e.RequestID)
 	}
 }
 

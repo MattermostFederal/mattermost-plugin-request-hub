@@ -11,6 +11,18 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+// stubTwoStepSeedChannels returns bot/webhook/audit channel fixtures and
+// registers GetChannelByName for each under team tid.
+func stubTwoStepSeedChannels(api *plugintest.API, teamID, creator string) (bot, webhook, audit *model.Channel) {
+	bot = &model.Channel{Type: model.ChannelTypePrivate, CreatorId: creator, Id: "bot-ch", TeamId: teamID, Name: "mattermost-bot-requests"}
+	webhook = &model.Channel{Type: model.ChannelTypePrivate, CreatorId: creator, Id: "wh-ch", TeamId: teamID, Name: "mattermost-webhook-requests"}
+	audit = &model.Channel{Type: model.ChannelTypePrivate, CreatorId: creator, Id: "audit-ch", TeamId: teamID, Name: "mattermost-audit-requests"}
+	api.On("GetChannelByName", teamID, "mattermost-bot-requests", true).Return(bot, nil)
+	api.On("GetChannelByName", teamID, "mattermost-webhook-requests", true).Return(webhook, nil)
+	api.On("GetChannelByName", teamID, "mattermost-audit-requests", true).Return(audit, nil)
+	return bot, webhook, audit
+}
+
 func TestAddUserToTwoStepApprovalChannels_AddsTeamAndChannelMembers(t *testing.T) {
 	api := &plugintest.API{}
 	stubLogs(api)
@@ -23,16 +35,13 @@ func TestAddUserToTwoStepApprovalChannels_AddsTeamAndChannelMembers(t *testing.T
 	})
 
 	team := &model.Team{Id: "tid", Name: "appteam"}
-	botCh := &model.Channel{Type: model.ChannelTypePrivate, CreatorId: "bot-user-id", Id: "bot-ch", TeamId: "tid", Name: "mattermost-bot-requests"}
-	whCh := &model.Channel{Type: model.ChannelTypePrivate, CreatorId: "bot-user-id", Id: "wh-ch", TeamId: "tid", Name: "mattermost-webhook-requests"}
-
 	api.On("GetTeamByName", "appteam").Return(team, nil)
 	stubApprovalTeamRecord(api)
-	api.On("GetChannelByName", "tid", "mattermost-bot-requests", true).Return(botCh, nil)
-	api.On("GetChannelByName", "tid", "mattermost-webhook-requests", true).Return(whCh, nil)
-	api.On("CreateTeamMember", "tid", "groot").Return(&model.TeamMember{}, nil).Twice()
+	botCh, _, _ := stubTwoStepSeedChannels(api, "tid", "bot-user-id")
+	api.On("CreateTeamMember", "tid", "groot").Return(&model.TeamMember{}, nil).Times(3)
 	api.On("AddChannelMember", "bot-ch", "groot").Return(&model.ChannelMember{}, nil).Once()
 	api.On("AddChannelMember", "wh-ch", "groot").Return(&model.ChannelMember{}, nil).Once()
+	api.On("AddChannelMember", "audit-ch", "groot").Return(&model.ChannelMember{}, nil).Once()
 	// Sidebar category helpers may call GetChannel / GetUsers / etc.
 	api.On("GetChannel", mock.Anything).Return(botCh, nil).Maybe()
 	api.On("GetChannelSidebarCategories", mock.Anything, mock.Anything).Return(nil, testAppErr("none")).Maybe()
@@ -42,6 +51,7 @@ func TestAddUserToTwoStepApprovalChannels_AddsTeamAndChannelMembers(t *testing.T
 
 	api.AssertCalled(t, "AddChannelMember", "bot-ch", "groot")
 	api.AssertCalled(t, "AddChannelMember", "wh-ch", "groot")
+	api.AssertCalled(t, "AddChannelMember", "audit-ch", "groot")
 }
 
 func TestSyncTwoStepApproverChannels_SeedsSecurityGroupMembers(t *testing.T) {
@@ -56,14 +66,11 @@ func TestSyncTwoStepApproverChannels_SeedsSecurityGroupMembers(t *testing.T) {
 
 	secName := "security-approvers"
 	team := &model.Team{Id: "tid", Name: "appteam"}
-	botCh := &model.Channel{Type: model.ChannelTypePrivate, CreatorId: "bot-user-id", Id: "bot-ch", TeamId: "tid", Name: "mattermost-bot-requests"}
-	whCh := &model.Channel{Type: model.ChannelTypePrivate, CreatorId: "bot-user-id", Id: "wh-ch", TeamId: "tid", Name: "mattermost-webhook-requests"}
 	secGroup := &model.Group{Id: "g-sec", Name: &secName, Source: model.GroupSourceLdap, DeleteAt: 0}
 
 	api.On("GetTeamByName", "appteam").Return(team, nil)
 	stubApprovalTeamRecord(api)
-	api.On("GetChannelByName", "tid", "mattermost-bot-requests", true).Return(botCh, nil)
-	api.On("GetChannelByName", "tid", "mattermost-webhook-requests", true).Return(whCh, nil)
+	botCh, _, _ := stubTwoStepSeedChannels(api, "tid", "bot-user-id")
 	api.On("GetGroupByName", "security-approvers").Return(secGroup, nil)
 	api.On("GetGroupByName", "system-approvers").Return(nil, testAppErr("missing")).Maybe()
 	api.On("GetGroups", mock.Anything, mock.Anything, mock.Anything, mock.Anything).Return([]*model.Group{}, nil).Maybe()
@@ -85,6 +92,8 @@ func TestSyncTwoStepApproverChannels_SeedsSecurityGroupMembers(t *testing.T) {
 
 	api.AssertCalled(t, "AddChannelMember", "bot-ch", "groot")
 	api.AssertCalled(t, "AddChannelMember", "bot-ch", "dual")
+	api.AssertCalled(t, "AddChannelMember", "audit-ch", "groot")
+	api.AssertCalled(t, "AddChannelMember", "audit-ch", "dual")
 }
 
 func TestListApproverGroupMemberIDs_IgnoresCustomGroups(t *testing.T) {
@@ -156,14 +165,11 @@ func TestReconcileTwoStepApproverChannels_UsesGroupMembersOnly(t *testing.T) {
 
 	secName := "security-approvers"
 	team := &model.Team{Id: "tid", Name: "appteam"}
-	botCh := &model.Channel{Type: model.ChannelTypePrivate, CreatorId: "bot", Id: "bot-ch", TeamId: "tid", Name: "mattermost-bot-requests"}
-	whCh := &model.Channel{Type: model.ChannelTypePrivate, CreatorId: "bot", Id: "wh-ch", TeamId: "tid", Name: "mattermost-webhook-requests"}
 	secGroup := &model.Group{Id: "g-sec", Name: &secName, Source: model.GroupSourceLdap, DeleteAt: 0}
 
 	api.On("GetTeamByName", "appteam").Return(team, nil)
 	stubApprovalTeamRecord(api)
-	api.On("GetChannelByName", "tid", "mattermost-bot-requests", true).Return(botCh, nil)
-	api.On("GetChannelByName", "tid", "mattermost-webhook-requests", true).Return(whCh, nil)
+	botCh, _, _ := stubTwoStepSeedChannels(api, "tid", "bot")
 	api.On("GetGroupByName", "security-approvers").Return(secGroup, nil)
 	api.On("GetGroupByName", "system-approvers").Return(nil, testAppErr("missing")).Maybe()
 	api.On("GetGroups", mock.Anything, mock.Anything, mock.Anything, mock.Anything).Return([]*model.Group{}, nil).Maybe()
@@ -173,6 +179,7 @@ func TestReconcileTwoStepApproverChannels_UsesGroupMembersOnly(t *testing.T) {
 	api.On("CreateTeamMember", "tid", "readded").Return(&model.TeamMember{}, nil).Maybe()
 	api.On("AddChannelMember", "bot-ch", "readded").Return(&model.ChannelMember{}, nil).Once()
 	api.On("AddChannelMember", "wh-ch", "readded").Return(&model.ChannelMember{}, nil).Once()
+	api.On("AddChannelMember", "audit-ch", "readded").Return(&model.ChannelMember{}, nil).Once()
 	api.On("GetChannel", mock.Anything).Return(botCh, nil).Maybe()
 	api.On("GetChannelSidebarCategories", mock.Anything, mock.Anything).Return(nil, testAppErr("none")).Maybe()
 	api.On("CreateChannelSidebarCategory", mock.Anything, mock.Anything, mock.Anything).Return(nil, nil).Maybe()
@@ -183,6 +190,9 @@ func TestReconcileTwoStepApproverChannels_UsesGroupMembersOnly(t *testing.T) {
 	api.On("GetChannelMembers", "wh-ch", 0, 100).Return(model.ChannelMembers{
 		{UserId: "readded"}, {UserId: "bot"},
 	}, nil)
+	api.On("GetChannelMembers", "audit-ch", 0, 100).Return(model.ChannelMembers{
+		{UserId: "readded"}, {UserId: "bot"},
+	}, nil)
 	api.On("GetUser", "readded").Return(&model.User{Id: "readded"}, nil).Maybe()
 	api.On("GetTeamMember", "tid", "readded").Return(&model.TeamMember{UserId: "readded", Roles: model.TeamUserRoleId}, nil).Maybe()
 	api.On("GetGroupsForUser", "readded").Return([]*model.Group{{Id: "g-sec", Name: &secName}}, nil).Maybe()
@@ -191,6 +201,7 @@ func TestReconcileTwoStepApproverChannels_UsesGroupMembersOnly(t *testing.T) {
 
 	api.AssertCalled(t, "AddChannelMember", "bot-ch", "readded")
 	api.AssertCalled(t, "AddChannelMember", "wh-ch", "readded")
+	api.AssertCalled(t, "AddChannelMember", "audit-ch", "readded")
 	api.AssertNotCalled(t, "GetUsers", mock.Anything)
 	api.AssertNotCalled(t, "DeleteChannelMember", mock.Anything, mock.Anything)
 }
@@ -208,15 +219,12 @@ func TestEvictStaleTwoStepApproverChannelMembers_RemovesDemotedKeepsAdmins(t *te
 
 	secName := "security-approvers"
 	team := &model.Team{Id: "tid", Name: "appteam"}
-	botCh := &model.Channel{Type: model.ChannelTypePrivate, CreatorId: "bot", Id: "bot-ch", TeamId: "tid", Name: "mattermost-bot-requests"}
-	whCh := &model.Channel{Type: model.ChannelTypePrivate, CreatorId: "bot", Id: "wh-ch", TeamId: "tid", Name: "mattermost-webhook-requests"}
 
 	api.On("GetTeamByName", "appteam").Return(team, nil)
 	stubApprovalTeamRecord(api)
 	stubSyncedGroup(api, "security-approvers", "g-sec")
 	stubSyncedGroup(api, "system-approvers", "g-sys")
-	api.On("GetChannelByName", "tid", "mattermost-bot-requests", true).Return(botCh, nil)
-	api.On("GetChannelByName", "tid", "mattermost-webhook-requests", true).Return(whCh, nil)
+	stubTwoStepSeedChannels(api, "tid", "bot")
 
 	api.On("GetChannelMembers", "bot-ch", 0, 100).Return(model.ChannelMembers{
 		{UserId: "bot"},
@@ -226,6 +234,7 @@ func TestEvictStaleTwoStepApproverChannelMembers_RemovesDemotedKeepsAdmins(t *te
 		{UserId: "still-in"},
 	}, nil)
 	api.On("GetChannelMembers", "wh-ch", 0, 100).Return(model.ChannelMembers{}, nil)
+	api.On("GetChannelMembers", "audit-ch", 0, 100).Return(model.ChannelMembers{}, nil)
 
 	api.On("GetUser", "demoted").Return(&model.User{Id: "demoted", Username: "demoted"}, nil)
 	api.On("GetUser", "sysadmin").Return(&model.User{Id: "sysadmin", Username: "sys", Roles: model.SystemAdminRoleId}, nil)
@@ -263,24 +272,23 @@ func TestReconcileTwoStepAccessForUser_EvictsWhenDemoted(t *testing.T) {
 	})
 
 	team := &model.Team{Id: "tid", Name: "appteam"}
-	botCh := &model.Channel{Type: model.ChannelTypePrivate, CreatorId: "bot-user-id", Id: "bot-ch", TeamId: "tid", Name: "mattermost-bot-requests"}
-	whCh := &model.Channel{Type: model.ChannelTypePrivate, CreatorId: "bot-user-id", Id: "wh-ch", TeamId: "tid", Name: "mattermost-webhook-requests"}
 
 	api.On("GetTeamByName", "appteam").Return(team, nil)
 	stubApprovalTeamRecord(api)
 	stubSyncedGroup(api, "security-approvers", "g-sec")
 	stubSyncedGroup(api, "system-approvers", "g-sys")
-	api.On("GetChannelByName", "tid", "mattermost-bot-requests", true).Return(botCh, nil)
-	api.On("GetChannelByName", "tid", "mattermost-webhook-requests", true).Return(whCh, nil)
+	stubTwoStepSeedChannels(api, "tid", "bot-user-id")
 	api.On("GetTeamMember", "tid", "demoted").Return(&model.TeamMember{UserId: "demoted", Roles: model.TeamUserRoleId}, nil)
 	api.On("GetGroupsForUser", "demoted").Return([]*model.Group{}, nil)
 	api.On("DeleteChannelMember", "bot-ch", "demoted").Return(nil).Once()
 	api.On("DeleteChannelMember", "wh-ch", "demoted").Return(nil).Once()
+	api.On("DeleteChannelMember", "audit-ch", "demoted").Return(nil).Once()
 
 	p.reconcileTwoStepAccessForUser(&model.User{Id: "demoted", Username: "demoted"})
 
 	api.AssertCalled(t, "DeleteChannelMember", "bot-ch", "demoted")
 	api.AssertCalled(t, "DeleteChannelMember", "wh-ch", "demoted")
+	api.AssertCalled(t, "DeleteChannelMember", "audit-ch", "demoted")
 }
 
 func TestEnsureTwoStepApproverChannelAccess_SecurityGroupMember(t *testing.T) {
@@ -295,8 +303,6 @@ func TestEnsureTwoStepApproverChannelAccess_SecurityGroupMember(t *testing.T) {
 
 	secName := "security-approvers"
 	team := &model.Team{Id: "tid", Name: "appteam"}
-	botCh := &model.Channel{Type: model.ChannelTypePrivate, CreatorId: "bot-user-id", Id: "bot-ch", TeamId: "tid", Name: "mattermost-bot-requests"}
-	whCh := &model.Channel{Type: model.ChannelTypePrivate, CreatorId: "bot-user-id", Id: "wh-ch", TeamId: "tid", Name: "mattermost-webhook-requests"}
 
 	api.On("GetGroupsForUser", "groot").Return([]*model.Group{{Id: "g-sec", Name: &secName}}, nil)
 	api.On("GetTeamMember", "tid", "groot").Return(&model.TeamMember{UserId: "groot", Roles: model.TeamUserRoleId}, nil).Maybe()
@@ -304,11 +310,11 @@ func TestEnsureTwoStepApproverChannelAccess_SecurityGroupMember(t *testing.T) {
 	stubApprovalTeamRecord(api)
 	stubSyncedGroup(api, "security-approvers", "g-sec")
 	stubSyncedGroup(api, "system-approvers", "g-sys")
-	api.On("GetChannelByName", "tid", "mattermost-bot-requests", true).Return(botCh, nil)
-	api.On("GetChannelByName", "tid", "mattermost-webhook-requests", true).Return(whCh, nil)
+	botCh, _, _ := stubTwoStepSeedChannels(api, "tid", "bot-user-id")
 	api.On("CreateTeamMember", "tid", "groot").Return(&model.TeamMember{}, nil).Maybe()
 	api.On("AddChannelMember", "bot-ch", "groot").Return(&model.ChannelMember{}, nil).Once()
 	api.On("AddChannelMember", "wh-ch", "groot").Return(&model.ChannelMember{}, nil).Once()
+	api.On("AddChannelMember", "audit-ch", "groot").Return(&model.ChannelMember{}, nil).Once()
 	api.On("GetChannel", mock.Anything).Return(botCh, nil).Maybe()
 	api.On("GetChannelSidebarCategories", mock.Anything, mock.Anything).Return(nil, testAppErr("none")).Maybe()
 	api.On("CreateChannelSidebarCategory", mock.Anything, mock.Anything, mock.Anything).Return(nil, nil).Maybe()
@@ -317,6 +323,7 @@ func TestEnsureTwoStepApproverChannelAccess_SecurityGroupMember(t *testing.T) {
 
 	api.AssertCalled(t, "AddChannelMember", "bot-ch", "groot")
 	api.AssertCalled(t, "AddChannelMember", "wh-ch", "groot")
+	api.AssertCalled(t, "AddChannelMember", "audit-ch", "groot")
 }
 
 func TestListApproverAttributeUserIDs_AffirmativeOnly(t *testing.T) {

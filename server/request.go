@@ -615,12 +615,15 @@ const (
 	auditNote                             // gray: anything else
 )
 
-// postAuditCard posts a colored attachment card to the auto-created audit
-// channel. When threadPostID is set (usually the approval-card root), the
-// card includes an "Open ticket thread" markdown link. No-op when
-// ApprovalTeam is unset. Use recordEvent, which also keeps the request
-// history and the server audit log.
-func (p *Plugin) postAuditCard(kind auditOutcome, body, threadPostID string) {
+// postAuditCard posts or updates the colored attachment card for a request in
+// the auto-created audit channel. When requestID is set, the first channel-
+// visible event CreatePost-s a card and later events UpdatePost that same
+// card (submit → step → approve/deny all share one message). Events with no
+// requestID still CreatePost each time. When threadPostID is set (usually the
+// approval-card root), the card includes an "Open ticket thread" markdown
+// link. No-op when ApprovalTeam is unset. Use recordEvent, which also keeps
+// the request history and the server audit log.
+func (p *Plugin) postAuditCard(kind auditOutcome, body, threadPostID, requestID string) {
 	ch := p.ensureAuditChannel()
 	if ch == nil {
 		return
@@ -644,6 +647,32 @@ func (p *Plugin) postAuditCard(kind auditOutcome, body, threadPostID string) {
 		Title: title,
 		Text:  text,
 	}})
+
+	if requestID != "" {
+		key := kvAuditCardPrefix + requestID
+		if raw, appErr := p.API.KVGet(key); appErr == nil && len(raw) > 0 {
+			existingID := string(raw)
+			if existing, getErr := p.API.GetPost(existingID); getErr == nil && existing != nil && existing.ChannelId == ch.Id {
+				post.Id = existingID
+				if _, updErr := p.API.UpdatePost(post); updErr != nil {
+					p.API.LogError("audit post update failed", "channel_id", ch.Id, "post_id", existingID, "error", updErr.Error())
+				}
+				return
+			}
+		}
+		created, createErr := p.API.CreatePost(post)
+		if createErr != nil {
+			p.API.LogError("audit post failed", "channel_id", ch.Id, "error", createErr.Error())
+			return
+		}
+		if created != nil && created.Id != "" {
+			if setErr := p.API.KVSet(key, []byte(created.Id)); setErr != nil {
+				p.API.LogWarn("failed to store audit card lookup", "request_id", requestID, "post_id", created.Id, "error", setErr.Error())
+			}
+		}
+		return
+	}
+
 	if _, appErr := p.API.CreatePost(post); appErr != nil {
 		p.API.LogError("audit post failed", "channel_id", ch.Id, "error", appErr.Error())
 	}

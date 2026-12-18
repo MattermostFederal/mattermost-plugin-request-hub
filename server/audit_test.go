@@ -218,14 +218,20 @@ func TestRecordEvent_AuditChannelDetailLevels(t *testing.T) {
 		"decisions": {"✅ Approved"},
 		"lifecycle": {"📨 Submitted", "☑️ Step approved", "✅ Approved"},
 		"":          {"📨 Submitted", "☑️ Step approved", "✅ Approved"},
-		"all":       {"📨 Submitted", "☑️ Step approved", "✅ Approved", "🚫 Refused", "💬 Message"},
+		"all":       {"📨 Submitted", "☑️ Step approved", "✅ Approved", "🚫 Refused"},
 	} {
 		t.Run(level, func(t *testing.T) {
 			api := &plugintest.API{}
 			var titles []string
+			var creates int
 			api.On("CreatePost", mock.Anything).Run(func(args mock.Arguments) {
+				creates++
 				titles = append(titles, extractFirstAttachment(args.Get(0).(*model.Post)).Title)
-			}).Return(&model.Post{}, nil)
+			}).Return(&model.Post{Id: "audit-card-1", ChannelId: "audit1"}, nil)
+			api.On("GetPost", "audit-card-1").Return(&model.Post{Id: "audit-card-1", ChannelId: "audit1", UserId: "bot-user-id"}, nil).Maybe()
+			api.On("UpdatePost", mock.Anything).Run(func(args mock.Arguments) {
+				titles = append(titles, extractFirstAttachment(args.Get(0).(*model.Post)).Title)
+			}).Return(&model.Post{Id: "audit-card-1", ChannelId: "audit1"}, nil).Maybe()
 			stubLogLines(api)
 			p := newTestPlugin(api)
 			p.auditSink = nil
@@ -238,8 +244,42 @@ func TestRecordEvent_AuditChannelDetailLevels(t *testing.T) {
 			}
 
 			require.Equal(t, want, titles)
+			require.Equal(t, 1, creates, "one audit-channel card per request")
 		})
 	}
+}
+
+func TestPostAuditCard_UpdatesExistingCardForSameRequest(t *testing.T) {
+	api := &plugintest.API{}
+	stubLogLines(api)
+	p := newTestPlugin(api)
+	p.setConfiguration(&configuration{ApprovalTeam: "appteam"})
+	store := fakeKV(api)
+	api.On("GetTeamByName", "appteam").Return(&model.Team{Id: "appteam-id", Name: "appteam"}, nil)
+	api.On("GetChannelByName", "appteam-id", "mattermost-audit-requests", true).Return(pluginChannel("audit1", "mattermost-audit-requests"), nil)
+	api.On("GetConfig").Return(&model.Config{}).Maybe()
+
+	var created, updated int
+	api.On("CreatePost", mock.Anything).
+		Run(func(args mock.Arguments) {
+			created++
+			require.Equal(t, "📨 Submitted", extractFirstAttachment(args.Get(0).(*model.Post)).Title)
+		}).Return(&model.Post{Id: "card-1", ChannelId: "audit1"}, nil).Once()
+	api.On("GetPost", "card-1").Return(&model.Post{Id: "card-1", ChannelId: "audit1", UserId: "bot-user-id"}, nil)
+	api.On("UpdatePost", mock.Anything).
+		Run(func(args mock.Arguments) {
+			updated++
+			post := args.Get(0).(*model.Post)
+			require.Equal(t, "card-1", post.Id)
+			require.Equal(t, "✅ Approved", extractFirstAttachment(post).Title)
+		}).Return(&model.Post{Id: "card-1", ChannelId: "audit1"}, nil).Once()
+
+	p.postAuditCard(auditSubmitted, "submitted note", "", "req-upsert")
+	p.postAuditCard(auditApproved, "approved note", "", "req-upsert")
+
+	require.Equal(t, 1, created)
+	require.Equal(t, 1, updated)
+	require.Equal(t, "card-1", string(store[kvAuditCardPrefix+"req-upsert"]))
 }
 
 func TestAuditedDecider_RecordsWhatTheDecisionDidNotAudit(t *testing.T) {
