@@ -130,8 +130,12 @@ var auditEventSpecs = map[string]auditEventSpec{
 	eventClosedAfterTeardown:       {status: historyClosed, card: auditNote, level: auditLevelLifecycle},
 	eventReconciled:                {status: historyClosed, card: auditNote, level: auditLevelDecisions},
 	eventDecisionRefused:           {card: auditRefused, level: auditLevelAll, failed: true, existingOnly: true},
-	eventMessageRelayed:            {card: auditMessage, level: auditLevelAll},
-	eventMessageDropped:            {card: auditRefused, level: auditLevelAll, failed: true},
+	// Ticket-thread replies already live in the request channel (and DM) thread.
+	// Keep them in history + server audit log, but never re-post them as audit-
+	// channel cards — that duplicates conversation and is especially noisy after
+	// a ticket is closed.
+	eventMessageRelayed: {level: auditNever},
+	eventMessageDropped: {level: auditNever, failed: true},
 	eventTokenReminder:             {card: auditNote, level: auditLevelLifecycle},
 	eventTokenTrackingEnded:        {card: auditNote, level: auditLevelLifecycle},
 	eventTokenPostDeleted:          {card: auditNote, level: auditLevelLifecycle},

@@ -219,8 +219,9 @@
             <li><strong>The audit channel</strong>, <code>mattermost-audit-requests</code>, as cards people can read.
                 <em>Audit channel detail</em> in System Console → Plugins → Mattermost Request Hub picks what is
                 posted there: decisions only, every lifecycle event (the default), or everything including refused
-                approvals and every relayed message. It changes only the channel: the history and the server audit
-                log always get every event.</li>
+                approvals. Ticket-thread replies are not copied into the audit channel; they stay in the request
+                channel and DM threads. The history and the server audit log always get every event, including
+                those messages.</li>
         </ul>
         <p>
             If the history can't be saved, the server log has <em>failed to save request audit history</em> with the
