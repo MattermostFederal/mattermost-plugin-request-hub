@@ -1220,7 +1220,6 @@ func (p *Plugin) handleUserGroupDialogSubmit(w http.ResponseWriter, r *http.Requ
 	msg, err := p.submitUserGroupRequest(userID, userGroupInput{
 		DisplayName: submissionString(submission.Submission, fieldDisplayName),
 		Name:        submissionString(submission.Submission, fieldUserGroupName),
-		Description: submissionString(submission.Submission, fieldUserGroupDescription),
 		MemberIDs:   submissionIDList(submission.Submission, fieldUserGroupMembers),
 		Reason:      submissionString(submission.Submission, "reason"),
 	})
@@ -1305,7 +1304,6 @@ func (p *Plugin) handleSubmitUserGroupWebapp(w http.ResponseWriter, r *http.Requ
 	msg, err := p.submitUserGroupRequest(userID, userGroupInput{
 		DisplayName: payload.DisplayName,
 		Name:        payload.Name,
-		Description: payload.Description,
 		MemberIDs:   memberIDs,
 		Reason:      payload.Reason,
 	})

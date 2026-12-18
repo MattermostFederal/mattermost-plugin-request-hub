@@ -5,6 +5,7 @@ import (
 
 	"github.com/mattermost/mattermost/server/public/model"
 	"github.com/mattermost/mattermost/server/public/plugin/plugintest"
+	"github.com/stretchr/testify/mock"
 	"github.com/stretchr/testify/require"
 )
 
@@ -95,4 +96,23 @@ func TestReservedSecurityApproverGroupName(t *testing.T) {
 	require.True(t, p.reservedSecurityApproverGroupName("security-approvers"))
 	require.True(t, p.reservedSecurityApproverGroupName("Security Approvers"))
 	require.False(t, p.reservedSecurityApproverGroupName("ops-reviewers"))
+}
+
+func TestCreateUserGroup_AddsMembersIndividually(t *testing.T) {
+	api := &plugintest.API{}
+	stubLogs(api)
+	defer api.AssertExpectations(t)
+	p := newTestPlugin(api)
+
+	groupID := model.NewId()
+	api.On("CreateGroup", mock.Anything).Return(&model.Group{Id: groupID, Name: model.NewPointer("dev-team")}, nil)
+	api.On("UpsertGroupMembers", groupID, []string{"u1"}).Return([]*model.GroupMember{}, nil)
+	api.On("UpsertGroupMembers", groupID, []string{"u2"}).Return([]*model.GroupMember{}, nil)
+
+	group, failed, err := p.createUserGroup(&userGroupRequest{
+		Name: "dev-team", DisplayName: "Development Team", MemberIDs: []string{"u1", "u2"},
+	})
+	require.NoError(t, err)
+	require.Equal(t, groupID, group.Id)
+	require.Empty(t, failed)
 }

@@ -38,7 +38,7 @@ const (
 	teamArgsHint            = "<Team name> [--name <url name>] [--description <text>] [--invite-only] [--team-admin]"
 	teamMemberArgsHint      = "@user [@user ...] [--reason <text>]"
 	teamGuestArgsHint       = "<email> --channels ~channel [~channel ...] [--reason <text>]"
-	userGroupArgsHint       = "<Display name> --handle <name> [--description <text>] [--members @user ...] [--reason <text>]"
+	userGroupArgsHint       = "<Display name> --handle <name> [--members @user ...] [--reason <text>]"
 	userGroupManageArgsHint = "<group handle> [--action add|remove|modify] [--members @user ...] [--name <new display name>] [--description <text>] [--reason <text>]"
 	botArgsHint             = "<username> <Display name> --purpose <text> [--backup-owner @user] [--owner @user] [--accept-compliance]"
 	incomingWebhookArgsHint = "~channel <Display name> [--description <text>]"
@@ -323,7 +323,7 @@ func (p *Plugin) executeUserGroupCreateCommand(args *model.CommandArgs, params [
 		return ephemeralResponse(userGroupRequestsDisabledMsg)
 	}
 	usage := func(err error) *model.CommandResponse { return usageReply(err, "user-group", userGroupArgsHint) }
-	positional, flags, err := readArgs(params, "--handle", "--description", "--members", "--reason")
+	positional, flags, err := readArgs(params, "--handle", "--members", "--reason")
 	if err != nil {
 		return usage(err)
 	}
@@ -336,10 +336,6 @@ func (p *Plugin) executeUserGroupCreateCommand(args *model.CommandArgs, params [
 	}
 	if handle == "" {
 		return usage(errors.New("give the group handle with `--handle`"))
-	}
-	description, err := flagText(flags, "--description", "some text")
-	if err != nil {
-		return usage(err)
 	}
 	reason, err := flagText(flags, "--reason", "some text")
 	if err != nil {
@@ -356,7 +352,6 @@ func (p *Plugin) executeUserGroupCreateCommand(args *model.CommandArgs, params [
 	return submitReply(p.submitUserGroupRequest(args.UserId, userGroupInput{
 		DisplayName: strings.Join(positional, " "),
 		Name:        handle,
-		Description: description,
 		MemberIDs:   memberIDs,
 		Reason:      reason,
 	}))

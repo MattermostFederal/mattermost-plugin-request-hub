@@ -28,7 +28,6 @@ import {
     openTeamCreationModal,
     openTeamGuestRequestModal,
     openTeamMemberRequestModal,
-    openUserGroupManageRequestModal,
     openUserGroupRequestModal,
     openWebhookTransferModal,
 } from './store';
@@ -277,17 +276,12 @@ export const RequestHubModal = () => {
         },
         {
             icon: '👤',
-            title: 'Request a User Group',
-            description: 'Ask for a new custom @mention user group to be created.',
+            title: 'User group requests',
+            description: 'Request a new custom @mention group, or update members and details.',
             action: openUserGroupRequestModal,
-            enabled: enabled.userGroup,
-        },
-        {
-            icon: '🛠️',
-            title: 'Manage a User Group',
-            description: 'Add or remove members, or edit the name and description.',
-            action: openUserGroupManageRequestModal,
-            enabled: enabled.userGroupManage,
+
+            // One tile covers create + manage (same AllowUserGroupRequests toggle).
+            enabled: enabled.userGroup || enabled.userGroupManage,
         },
     ];
 

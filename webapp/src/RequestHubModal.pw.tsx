@@ -42,8 +42,7 @@ const ALL_TILES = [
     'Bot requests',
     'Request a Webhook',
     'Transfer or Retire',
-    'Request a User Group',
-    'Manage a User Group',
+    'User group requests',
 ];
 
 // The tiles left outside a public or private channel.
@@ -54,15 +53,14 @@ const OUTSIDE_TEAM_CHANNEL = [
     'Request Team Members',
     'Bot requests',
     'Transfer or Retire',
-    'Request a User Group',
-    'Manage a User Group',
+    'User group requests',
 ];
 
 // tiles returns the titles of the request tiles, in order. A tile's
 // accessible name is its title followed by its description. Footer rows
 // (audit, docs, bug report) are excluded by the name pattern.
 async function tiles(page: Page): Promise<string[]> {
-    const names = await page.getByRole('dialog').getByRole('button', {name: /^(Request |Bot requests|Transfer or Retire|Manage a User Group)/}).evaluateAll(
+    const names = await page.getByRole('dialog').getByRole('button', {name: /^(Request |Bot requests|Transfer or Retire|User group requests)/}).evaluateAll(
         (els) => els.map((el) => (el.textContent ?? '').replace(/^[^A-Za-z]+/, '')),
     );
     return names.map((name) => ALL_TILES.filter((t) => name.startsWith(t)).sort((a, b) => b.length - a.length)[0] ?? name);
@@ -94,8 +92,7 @@ test.describe('RequestHubModal', () => {
             'Request Team Admin',
             'Request Team Members',
             'Transfer or Retire',
-            'Request a User Group',
-            'Manage a User Group',
+            'User group requests',
         ]);
     });
 
