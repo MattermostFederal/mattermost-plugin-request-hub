@@ -388,8 +388,10 @@ func (p *Plugin) recordBotTransferPrevOwnerInactive(req *botTransferRequest) {
 }
 
 // botTransferReenableCardNote explains when approval will re-enable a disabled
-// bot (previous owner inactive). Empty when the bot is active or when
-// re-enable will not run.
+// bot (previous owner inactive). Empty when the bot is active. Fail-closed
+// wording when the previous owner cannot be confirmed — never claim
+// "will re-enable" from an empty liveBotOwnerID (userActiveStatus("") is
+// inactive+known).
 func (p *Plugin) botTransferReenableCardNote(req *botTransferRequest) string {
 	if req == nil || req.Action != transferActionTransfer {
 		return ""
@@ -398,19 +400,32 @@ func (p *Plugin) botTransferReenableCardNote(req *botTransferRequest) string {
 	if appErr != nil || bot == nil || bot.DeleteAt == 0 {
 		return ""
 	}
-	willReenable := req.PrevOwnerInactiveRecorded && req.PrevOwnerWasInactive && req.BotDisabledAtCapture
-	if !req.PrevOwnerInactiveRecorded && !req.ResumeAfterAssign {
-		// Not yet captured: infer from live previous owner for the card.
-		ownerID, err := p.liveBotOwnerID(req.BotUserID, "")
-		if err == nil && (req.NewOwnerUserID == "" || ownerID != req.NewOwnerUserID) {
-			active, known := p.userActiveStatus(ownerID)
-			willReenable = known && !active
+	const leaveKnown = "This bot is disabled; approval will leave it disabled (it was not disabled by owner deactivation). A System Admin can enable it under Integrations → Bot Accounts if that is intentional."
+	const leaveUnknown = "This bot is disabled; approval will leave it disabled because previous-owner activity could not be confirmed. A System Admin can revoke previous-owner tokens and enable it under Integrations → Bot Accounts if that is intentional."
+	const willReenable = "This bot is disabled because its owner is inactive; approval will re-enable it after previous-owner tokens are revoked."
+
+	if req.PrevOwnerInactiveRecorded {
+		if req.PrevOwnerWasInactive && req.BotDisabledAtCapture {
+			return willReenable
 		}
+		return leaveKnown
 	}
-	if willReenable {
-		return "This bot is disabled because its owner is inactive; approval will re-enable it after previous-owner tokens are revoked."
+	if req.ResumeAfterAssign {
+		return leaveUnknown
 	}
-	return "This bot is disabled; approval will leave it disabled (it was not disabled by owner deactivation). A System Admin can enable it under Integrations → Bot Accounts if that is intentional."
+	// Not yet captured: infer from live previous owner for the card.
+	ownerID, err := p.liveBotOwnerID(req.BotUserID, "")
+	if err != nil || ownerID == "" || (req.NewOwnerUserID != "" && ownerID == req.NewOwnerUserID) {
+		return leaveUnknown
+	}
+	active, known := p.userActiveStatus(ownerID)
+	if known && !active {
+		return willReenable
+	}
+	if !known {
+		return leaveUnknown
+	}
+	return leaveKnown
 }
 
 func (p *Plugin) botTransferApprovalAttachmentWithTitledNotice(req *botTransferRequest, requester *model.User, title, notice string) *model.MessageAttachment {
@@ -875,7 +890,17 @@ func (p *Plugin) fulfillBotTransferRequest(req *botTransferRequest, actingUser, 
 			" — if the bot is disabled, enable it under Integrations → Bot Accounts after confirming tokens")
 	case bot != nil && bot.DeleteAt != 0:
 		if !req.PrevOwnerInactiveRecorded || !req.PrevOwnerWasInactive || !req.BotDisabledAtCapture {
-			partialErrors = append(partialErrors, "bot left disabled: it was disabled before transfer for a reason other than owner deactivation — enable under Integrations → Bot Accounts if that is intentional")
+			const revokeBeforeEnable = " — revoke the previous owner's tokens before enabling under Integrations → Bot Accounts if that is intentional"
+			switch {
+			case !req.PrevOwnerInactiveRecorded:
+				partialErrors = append(partialErrors, "bot left disabled: previous-owner activity was not recorded before transfer"+revokeBeforeEnable)
+			case !req.PrevOwnerWasInactive && req.BotDisabledAtCapture:
+				// Active previous owner + disabled at capture: admin-disabled (or similar).
+				partialErrors = append(partialErrors, "bot left disabled: previous owner was active at approval"+revokeBeforeEnable)
+			default:
+				// Fail-closed capture (resume / owner already successor) or unknown.
+				partialErrors = append(partialErrors, "bot left disabled: could not confirm it was disabled by owner deactivation"+revokeBeforeEnable)
+			}
 			break
 		}
 		n, revErr := p.revokeBotTokens(req.BotUserID, actingUser.Id, lease)

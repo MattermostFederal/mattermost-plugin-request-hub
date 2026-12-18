@@ -1,6 +1,6 @@
 import {createAttribute, setAttribute} from '../helpers/bots';
 import {expect, test} from '../helpers/fixtures';
-import {ADMIN, REQUEST_CHANNELS, cardRequestId, uid, type RequestHub} from '../helpers/requesthub';
+import {ADMIN, PLUGIN_ID, REQUEST_CHANNELS, cardRequestId, uid, type RequestHub} from '../helpers/requesthub';
 import {
     SYSTEM_ADMIN_MODE,
     createApprovedIncomingWebhook,
@@ -158,10 +158,35 @@ test.describe('webhook transfer / retire', () => {
 
                 expect(await storedWebhookTransfer(hub, requestId)).toBeUndefined();
                 expect(await pendingWebhookTransferIds(hub, requester.id)).not.toContain(requestId);
+                expect((await requestHistory(hub, requestId))?.status).toBe('withdrawn');
                 expect(await historyEvents(hub, requestId)).toEqual(expect.arrayContaining(['submitted', 'step_approved', 'withdrawn']));
+                expect((await hooksNamed(hub, displayName)).incoming.length).toBeGreaterThanOrEqual(1);
             });
         } finally {
             await admin.deleteCustomProfileAttributeField(securityField);
         }
+    });
+
+    test('audit export can filter webhook_transfer rows', async ({hub}) => {
+        const {requester, displayName, transferHandle} = await createApprovedIncomingWebhook(hub);
+        await hub.withPluginConfig({...SYSTEM_ADMIN_MODE, allowdirectauditexport: true}, async () => {
+            const res = await submitWebhookTransfer(hub, requester.username, {
+                hook_id: transferHandle, action: 'retire_only',
+            });
+            expect(res.error).toBeUndefined();
+            const card = await hub.findCardIn(REQUEST_CHANNELS.webhook, displayName);
+            const requestId = cardRequestId(card);
+            expect(await hub.slash(ADMIN, `approve ${requestId}`)).toContain('Fully approved');
+
+            const c = await hub.client(ADMIN);
+            const exportRes = await fetch(
+                `${hub.mm.url()}/plugins/${PLUGIN_ID}/api/v1/audit/export?kind=webhook_transfer`,
+                c.getOptions({method: 'get'}),
+            );
+            expect(exportRes.status).toBe(200);
+            const rows = JSON.parse(await exportRes.text()) as Array<{request_id: string; kind: string}>;
+            expect(rows.find((r) => r.request_id === requestId)?.kind).toBe('webhook_transfer');
+            expect(rows.every((r) => r.kind === 'webhook_transfer')).toBe(true);
+        });
     });
 });

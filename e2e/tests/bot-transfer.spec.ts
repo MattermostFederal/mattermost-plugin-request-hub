@@ -93,9 +93,15 @@ test.describe('bot transfer / retire', () => {
                     throw err;
                 }
             }).toBe('gone');
-            // Client4.getBot has no include_deleted flag; list deleted bots instead.
-            const deleted = (await admin.getBotsIncludeDeleted()).find((b) => b.user_id === botId);
-            expect(deleted?.delete_at).toBeGreaterThan(0);
+            // Client4.getBot has no include_deleted flag; fetch the bot by id instead of
+            // paging getBotsIncludeDeleted() (page 0 can miss the retired bot).
+            const deletedRes = await fetch(
+                `${hub.mm.url()}/api/v4/bots/${botId}?include_deleted=true`,
+                admin.getOptions({method: 'get'}),
+            );
+            expect(deletedRes.status).toBe(200);
+            const deleted = await deletedRes.json() as {delete_at?: number};
+            expect(deleted.delete_at).toBeGreaterThan(0);
 
             const assets = await transferableAssets(hub, requester.username);
             expect(assets.bots.find((b) => b.asset_id === botId)).toBeUndefined();
