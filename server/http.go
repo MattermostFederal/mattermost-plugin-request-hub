@@ -1384,6 +1384,10 @@ func (p *Plugin) handleManageableUserGroups(w http.ResponseWriter, r *http.Reque
 			if g == nil || g.DeleteAt != 0 {
 				continue
 			}
+			// Security pool membership is managed in System Console only.
+			if p.isSecurityApproverPoolGroup(g) {
+				continue
+			}
 			out = append(out, groupDTO{ID: g.Id, Name: g.GetName(), DisplayName: g.DisplayName})
 		}
 		if len(groups) < userGroupListPageSize {

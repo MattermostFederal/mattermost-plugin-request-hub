@@ -101,6 +101,9 @@ func (p *Plugin) submitUserGroupRequest(requesterID string, in userGroupInput) (
 	if err != nil {
 		return "", err
 	}
+	if p.reservedSecurityApproverGroupName(name) {
+		return "", errors.New(reservedSecurityApproverGroupMsg)
+	}
 	description := strings.TrimSpace(in.Description)
 	if err := checkTextLen("description", description, model.GroupDescriptionMaxLength); err != nil {
 		return "", err
@@ -303,6 +306,9 @@ func (p *Plugin) userGroupApprovalBlocker(req *userGroupRequest) string {
 	if msg := p.requesterBlocker(req.RequesterID, requester, requesterErr); msg != "" {
 		return msg
 	}
+	if p.reservedSecurityApproverGroupName(req.Name) {
+		return reservedSecurityApproverGroupMsg + " Deny this request instead."
+	}
 	if msg := p.userGroupNameTakenMsg(req.Name); msg != "" {
 		return msg + " Deny this request instead."
 	}
@@ -310,6 +316,53 @@ func (p *Plugin) userGroupApprovalBlocker(req *userGroupRequest) string {
 		return err.Error()
 	}
 	return ""
+}
+
+const reservedSecurityApproverGroupMsg = "that group name is reserved for the security approver pool; manage it in System Console under Two-step approval"
+
+// reservedSecurityApproverGroupName reports whether name matches the configured
+// two-step security pool (display name or slug). Blocks Request Hub create so
+// users cannot squat the pool handle before Allow custom approver groups is on.
+func (p *Plugin) reservedSecurityApproverGroupName(name string) bool {
+	n := strings.ToLower(strings.TrimSpace(name))
+	if n == "" {
+		return false
+	}
+	pool := p.getConfiguration().approverGroupName(stepSecurity)
+	if pool == "" {
+		return false
+	}
+	poolLower := strings.ToLower(strings.TrimSpace(pool))
+	slug := slugifyGroupName(pool)
+	return n == poolLower || (slug != "" && (n == slug || slugifyGroupName(n) == slug))
+}
+
+// isSecurityApproverPoolGroup reports whether group is the live security
+// approver pool (by id or reserved name). Manage requests for that group must
+// go through System Console, not Request Hub + Team Admin approve.
+func (p *Plugin) isSecurityApproverPoolGroup(group *model.Group) bool {
+	if group == nil {
+		return false
+	}
+	if p.reservedSecurityApproverGroupName(group.GetName()) ||
+		p.reservedSecurityApproverGroupName(group.DisplayName) {
+		return true
+	}
+	cfg := p.getConfiguration()
+	// Id match only matters when the pool can be a custom group (renamed handle
+	// still points at the same id). LDAP/plugin pools are not RH-manageable.
+	if !cfg.AllowCustomApproverGroups || cfg.twoStepMode() != twoStepModeUserGroup {
+		return false
+	}
+	poolName := cfg.approverGroupName(stepSecurity)
+	if poolName == "" {
+		return false
+	}
+	resolved, _, err := p.lookupApproverGroup(poolName)
+	if err != nil || resolved == nil {
+		return false
+	}
+	return resolved.Id == group.Id
 }
 
 // createUserGroup creates the custom group and adds any initial members.

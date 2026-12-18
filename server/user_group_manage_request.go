@@ -11,6 +11,7 @@ import (
 
 const (
 	kvUserGroupManageRequestPrefix  = "usergroup_manage_request_"
+	kvUserGroupManageClaimPrefix    = "usergroup_manage_claim_"
 	userGroupManageDialogCallbackID = "user_group_manage_request"
 	userGroupListPageSize           = 200
 
@@ -87,6 +88,9 @@ func (p *Plugin) submitUserGroupManageRequest(requesterID string, in userGroupMa
 	if err != nil {
 		return "", err
 	}
+	if p.isSecurityApproverPoolGroup(group) {
+		return "", errors.New(reservedSecurityApproverGroupMsg)
+	}
 
 	action := strings.TrimSpace(strings.ToLower(in.Action))
 	req := &userGroupManageRequest{
@@ -141,6 +145,12 @@ func (p *Plugin) submitUserGroupManageRequest(requesterID string, in userGroupMa
 	}
 	sa.built(req, requester)
 
+	if held, holdErr := p.userGroupManagePendingElsewhere(req.GroupID, ""); holdErr != nil {
+		return "", errors.Wrap(holdErr, "could not check for an open update on this group")
+	} else if held {
+		return "", errors.New("there's already a pending update ticket for this user group")
+	}
+
 	if err := p.reservePending(pendingKindUserGroupManage, req.RequesterID, newPendingEntry(req), p.getConfiguration()); err != nil {
 		return "", err
 	}
@@ -149,10 +159,16 @@ func (p *Plugin) submitUserGroupManageRequest(requesterID string, in userGroupMa
 		p.API.LogError("failed to store user group manage request", "error", err.Error())
 		return "", errors.New("could not save your request; try again")
 	}
+	if err := p.claimUserGroupManageSlot(req.GroupID, req.ID); err != nil {
+		p.deletePendingRequestKV(kvUserGroupManageRequestPrefix + req.ID)
+		p.releasePending(pendingKindUserGroupManage, req.RequesterID, req.ID)
+		return "", err
+	}
 	sa.markStored()
 	rawBefore, snapErr := json.Marshal(req)
 	if snapErr != nil {
 		p.deletePendingRequestKV(kvUserGroupManageRequestPrefix + req.ID)
+		p.releaseUserGroupManageSlot(req.GroupID, req.ID)
 		p.releasePending(pendingKindUserGroupManage, req.RequesterID, req.ID)
 		return "", errors.Wrap(snapErr, "failed to snapshot user group manage request")
 	}
@@ -160,6 +176,7 @@ func (p *Plugin) submitUserGroupManageRequest(requesterID string, in userGroupMa
 	approvalPostID, approvalChannelID, err := p.postUserGroupManageApprovalRequest(req, requester)
 	if err != nil {
 		p.deletePendingRequestKV(kvUserGroupManageRequestPrefix + req.ID)
+		p.releaseUserGroupManageSlot(req.GroupID, req.ID)
 		p.releasePending(pendingKindUserGroupManage, req.RequesterID, req.ID)
 		p.API.LogError("failed to post user group manage request", "error", err.Error())
 		return "", errors.New("could not send your request to the approvers; try again or contact a System Admin")
@@ -200,6 +217,76 @@ func (p *Plugin) loadManageableCustomGroup(groupID string) (*model.Group, error)
 		return nil, errors.New("only custom user groups can be managed here; this group is synced (LDAP or plugin-managed)")
 	}
 	return group, nil
+}
+
+// userGroupManagePendingElsewhere reports whether another open manage ticket
+// already covers groupID. Per-user reservePending alone cannot see another
+// requester's list.
+func (p *Plugin) userGroupManagePendingElsewhere(groupID, excludeID string) (bool, error) {
+	prefix := kvUserGroupManageRequestPrefix
+	keys, err := p.listRequestKeys()
+	if err != nil {
+		return false, err
+	}
+	for _, key := range keys {
+		if !strings.HasPrefix(key, prefix) {
+			continue
+		}
+		id := strings.TrimPrefix(key, prefix)
+		if id == "" || id == excludeID {
+			continue
+		}
+		raw, appErr := p.API.KVGet(key)
+		if appErr != nil {
+			return false, errors.Wrap(appErr, "failed to load user group manage request while checking duplicates")
+		}
+		if raw == nil {
+			continue
+		}
+		var req userGroupManageRequest
+		if err := json.Unmarshal(raw, &req); err != nil {
+			continue
+		}
+		if req.GroupID == groupID {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
+// claimUserGroupManageSlot atomically reserves groupID for one open manage
+// ticket. Soft scans alone race under concurrent submit.
+func (p *Plugin) claimUserGroupManageSlot(groupID, requestID string) error {
+	if groupID == "" || requestID == "" {
+		return errors.New("missing group or request id for manage claim")
+	}
+	ok, appErr := p.API.KVSetWithOptions(kvUserGroupManageClaimPrefix+groupID, []byte(requestID), model.PluginKVSetOptions{
+		Atomic:   true,
+		OldValue: nil,
+	})
+	if appErr != nil {
+		return errors.Wrap(appErr, "failed to claim user group for update")
+	}
+	if !ok {
+		return errors.New("there's already a pending update ticket for this user group")
+	}
+	return nil
+}
+
+// releaseUserGroupManageSlot drops the manage claim when this request owns it.
+func (p *Plugin) releaseUserGroupManageSlot(groupID, requestID string) {
+	if groupID == "" || requestID == "" {
+		return
+	}
+	key := kvUserGroupManageClaimPrefix + groupID
+	raw, appErr := p.API.KVGet(key)
+	if appErr != nil || raw == nil || string(raw) != requestID {
+		return
+	}
+	_, _ = p.API.KVSetWithOptions(key, nil, model.PluginKVSetOptions{
+		Atomic:   true,
+		OldValue: raw,
+	})
 }
 
 func (p *Plugin) storeUserGroupManageRequest(req *userGroupManageRequest) error {
@@ -312,8 +399,12 @@ func (p *Plugin) userGroupManageApprovalBlocker(req *userGroupManageRequest) str
 	if msg := p.requesterBlocker(req.RequesterID, requester, requesterErr); msg != "" {
 		return msg
 	}
-	if _, err := p.loadManageableCustomGroup(req.GroupID); err != nil {
+	group, err := p.loadManageableCustomGroup(req.GroupID)
+	if err != nil {
 		return err.Error() + " Deny this request instead."
+	}
+	if p.isSecurityApproverPoolGroup(group) {
+		return reservedSecurityApproverGroupMsg + " Deny this request instead."
 	}
 	if req.Action == userGroupManageActionAdd {
 		if err := p.checkNominees(req.NomineeIDs, nomineeRules{role: "a group member", allowGuests: true}); err != nil {
@@ -457,7 +548,7 @@ func (p *Plugin) decideUserGroupManageRequest(actingUserID, requestID, clickedPo
 
 	if days := p.getConfiguration().ExpiryDays(); requestExpired(req.CreatedAt, days, model.GetMillis()) {
 		requester, _ := p.API.GetUser(req.RequesterID)
-		return p.expireRequest(cards, expiredRequest{
+		res := p.expireRequest(cards, expiredRequest{
 			kvKey: kvUserGroupManageRequestPrefix + req.ID, raw: rawReq, kind: pendingKindUserGroupManage,
 			requestID: req.ID, requesterID: req.RequesterID,
 			dmRootID: req.DMRootPostID, dmChannelID: req.DMChannelID, days: days,
@@ -466,6 +557,8 @@ func (p *Plugin) decideUserGroupManageRequest(actingUserID, requestID, clickedPo
 			audit: fmt.Sprintf("@%s closed the user group update request for @%s from %s, which was not reviewed within %d days",
 				actingUser.Username, req.GroupName, requesterUsername(requester, req.RequesterID), days),
 		})
+		p.releaseUserGroupManageSlot(req.GroupID, req.ID)
+		return res
 	}
 
 	if approve {
@@ -485,6 +578,7 @@ func (p *Plugin) decideUserGroupManageRequest(actingUserID, requestID, clickedPo
 		if fulfillErr != nil {
 			if restoreErr := p.storeUserGroupManageRequest(req); restoreErr != nil {
 				p.API.LogError("failed to restore user group manage request after failure", "error", restoreErr.Error())
+				p.releaseUserGroupManageSlot(req.GroupID, req.ID)
 				return p.lostRequest(cards, pendingKindUserGroupManage, req.RequesterID, actingUser.Username,
 					fulfillErr.Error()+" The pending request could not be saved either; ask the requester to submit it again.")
 			}
@@ -492,6 +586,7 @@ func (p *Plugin) decideUserGroupManageRequest(actingUserID, requestID, clickedPo
 			return decisionResult{audited: true, Reply: fmt.Sprintf("Could not apply the update: %s. The request is still pending.", fulfillErr.Error())}
 		}
 		p.releasePending(pendingKindUserGroupManage, req.RequesterID, req.ID)
+		p.releaseUserGroupManageSlot(req.GroupID, req.ID)
 
 		event, problems := eventApproved, ""
 		if len(failed) > 0 {
@@ -511,6 +606,7 @@ func (p *Plugin) decideUserGroupManageRequest(actingUserID, requestID, clickedPo
 	}
 
 	p.releasePending(pendingKindUserGroupManage, req.RequesterID, req.ID)
+	p.releaseUserGroupManageSlot(req.GroupID, req.ID)
 	outcome := fmt.Sprintf("❌ Denied by @%s for %s. User group update for **@%s** (%s).",
 		actingUser.Username, requesterUsername(requester, req.RequesterID), req.GroupName, strings.ToLower(userGroupManageActionLabel(req.Action)))
 	p.decisionEvent(cards, eventDenied, fmt.Sprintf("@%s denied a user group update for @%s", actingUser.Username, req.GroupName), nil)

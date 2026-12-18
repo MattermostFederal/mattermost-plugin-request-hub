@@ -35,6 +35,29 @@ func TestSubmitUserGroupManageRequest_RejectsSyncedGroup(t *testing.T) {
 	require.Contains(t, err.Error(), "custom user groups")
 }
 
+func TestSubmitUserGroupManageRequest_RejectsSecurityPool(t *testing.T) {
+	api := &plugintest.API{}
+	stubLogs(api)
+	defer api.AssertExpectations(t)
+	p := newTestPlugin(api)
+	p.setConfiguration(&configuration{
+		AllowUserGroupRequests: true,
+		SecurityApproverGroup:  defaultSecurityApproverGroup,
+	})
+
+	groupID := model.NewId()
+	api.On("GetUser", "u_req").Return(&model.User{Id: "u_req", Username: "reqer"}, nil)
+	api.On("GetGroup", groupID).Return(&model.Group{
+		Id: groupID, Source: model.GroupSourceCustom, Name: model.NewPointer(defaultSecurityApproverGroup),
+	}, nil)
+
+	_, err := p.submitUserGroupManageRequest("u_req", userGroupManageInput{
+		GroupID: groupID, Action: userGroupManageActionAdd, NomineeIDs: []string{testNomineeID},
+	})
+	require.Error(t, err)
+	require.Contains(t, err.Error(), "reserved for the security approver pool")
+}
+
 func TestSubmitUserGroupManageRequest_ModifyNeedsAChange(t *testing.T) {
 	api := &plugintest.API{}
 	stubLogs(api)

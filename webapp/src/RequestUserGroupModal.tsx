@@ -67,6 +67,9 @@ export const RequestUserGroupModal = () => {
     };
 
     const close = () => {
+        if (submitting) {
+            return;
+        }
         reset();
         dispatch(closeUserGroupRequestModal());
     };
