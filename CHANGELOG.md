@@ -5,6 +5,40 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.8.0](https://github.com/MattermostFederal/mattermost-plugin-request-hub/compare/v0.7.1...v0.8.0) (2026-12-17)
+
+
+### Features
+
+* bot questionnaire PDF, custom templates and backup owner ([#115](https://github.com/MattermostFederal/mattermost-plugin-request-hub/issues/115)) ([4f9d546](https://github.com/MattermostFederal/mattermost-plugin-request-hub/commit/4f9d546028c29a3e0ea4852d4da0d033bb6d9a53))
+
+
+### Bug Fixes
+
+* 120 CI: gofmt case-keys test; e2e pin Terms off. ([494636c](https://github.com/MattermostFederal/mattermost-plugin-request-hub/commit/494636cf4dc950669291e6ee7b1dd31cdf1c89e5))
+* 120 CI: gofmt case-keys test; e2e pin Terms off. ([b789310](https://github.com/MattermostFederal/mattermost-plugin-request-hub/commit/b789310f73213a577ee8ae53e967aedc71abca71))
+* 120 CI: stub Terms preserve KV and admin settings count. ([351fa39](https://github.com/MattermostFederal/mattermost-plugin-request-hub/commit/351fa392134931a435563ae38ed5d73178db9dfe))
+* 120 CI: stub Terms preserve KV and admin settings count. ([2cc93aa](https://github.com/MattermostFederal/mattermost-plugin-request-hub/commit/2cc93aa06061878eb4e2850b6ae56f8ba1f2ba31))
+* 120: run Terms preserve before other SavePluginConfig migrations. ([cda65b5](https://github.com/MattermostFederal/mattermost-plugin-request-hub/commit/cda65b597a93882c4f97a5b1003ed2c8848e2bcf))
+* 128 CI and manage authz: require live bot owner. ([c3793eb](https://github.com/MattermostFederal/mattermost-plugin-request-hub/commit/c3793eb8ec87169e0ec865e3a98b4555274e72be))
+* 128 CI and manage authz: require live bot owner. ([d3a16e1](https://github.com/MattermostFederal/mattermost-plugin-request-hub/commit/d3a16e1c1cbdf857c135b2d8ffff58cadaa265d2))
+* 128 review: manage approve rechecks, opaque webhook icons. ([1f0e7e8](https://github.com/MattermostFederal/mattermost-plugin-request-hub/commit/1f0e7e80c51c21bc33f351aaa22884ecc127dbec))
+* 128 review: manage approve rechecks, opaque webhook icons. ([2a1a751](https://github.com/MattermostFederal/mattermost-plugin-request-hub/commit/2a1a751bc030684fd0c6f37c75687db43c839c5f))
+* 129 eslint: blank line before Transfer tile comment. ([56b8d7c](https://github.com/MattermostFederal/mattermost-plugin-request-hub/commit/56b8d7cd0024eb3e32551df9b0aa4197a9ace646))
+* 129 review: transfer tile gates, bug DM fallback, docs. ([fef2298](https://github.com/MattermostFederal/mattermost-plugin-request-hub/commit/fef22988ca6dcdf630a872c627846b9bf2b02b37))
+
+
+### Dependencies
+
+* **actions:** bump the actions-minor-patch group with 3 updates ([#118](https://github.com/MattermostFederal/mattermost-plugin-request-hub/issues/118)) ([ea9fcbe](https://github.com/MattermostFederal/mattermost-plugin-request-hub/commit/ea9fcbe7c8842accbea24ececc83dff73862f59c))
+* **actions:** bump the actions-minor-patch group with 5 updates ([#123](https://github.com/MattermostFederal/mattermost-plugin-request-hub/issues/123)) ([8611a86](https://github.com/MattermostFederal/mattermost-plugin-request-hub/commit/8611a86378382ea03445bb4a330403079a620d71))
+* **e2e:** bump @playwright/test in /e2e in the e2e-minor-patch group ([#119](https://github.com/MattermostFederal/mattermost-plugin-request-hub/issues/119)) ([10264f9](https://github.com/MattermostFederal/mattermost-plugin-request-hub/commit/10264f9e7b5bf517840f2f344f2d614346956b9b))
+* **e2e:** bump the e2e-minor-patch group in /e2e with 2 updates ([#125](https://github.com/MattermostFederal/mattermost-plugin-request-hub/issues/125)) ([89b4941](https://github.com/MattermostFederal/mattermost-plugin-request-hub/commit/89b4941223b331666f6106e69210105ed851efac))
+* **go:** bump github.com/mattermost/mattermost-plugin-agents/v2 ([#116](https://github.com/MattermostFederal/mattermost-plugin-request-hub/issues/116)) ([8127c4b](https://github.com/MattermostFederal/mattermost-plugin-request-hub/commit/8127c4bb5b93140fbf575084ddeb4feefa653473))
+* **go:** bump the go-minor-patch group across 1 directory with 3 updates ([#131](https://github.com/MattermostFederal/mattermost-plugin-request-hub/issues/131)) ([d8d1bda](https://github.com/MattermostFederal/mattermost-plugin-request-hub/commit/d8d1bdadc5381be95b3deac3c04d1c110bbe4a21))
+* **npm:** bump the npm-minor-patch group in /webapp with 4 updates ([#117](https://github.com/MattermostFederal/mattermost-plugin-request-hub/issues/117)) ([24f9df4](https://github.com/MattermostFederal/mattermost-plugin-request-hub/commit/24f9df4c46e75ed65535cfd135458591e5bc37d8))
+* **npm:** bump the npm-minor-patch group in /webapp with 6 updates ([#124](https://github.com/MattermostFederal/mattermost-plugin-request-hub/issues/124)) ([09f8c99](https://github.com/MattermostFederal/mattermost-plugin-request-hub/commit/09f8c99817818d60727c4e90206065701c3d6d26))
+
 ## [Unreleased]
 
 ### Changed
