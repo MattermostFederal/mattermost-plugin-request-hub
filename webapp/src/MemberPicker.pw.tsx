@@ -531,4 +531,25 @@ test.describe('MemberPicker', () => {
             await expect(pill(page, 'alerts-bot')).toBeHidden();
         });
     });
+
+    test.describe('flush', () => {
+        test('flush commits a typed name that was never confirmed with Enter', async ({mount, page}) => {
+            const changes: string[] = [];
+            let handle: {flush: () => string} | null = null;
+            await mount(<MemberPicker
+                ref={(r) => {
+                    handle = r;
+                }}
+                value='alice'
+                teamId='t1'
+                onChange={(v) => changes.push(v)}
+                        />);
+            await expect(pill(page, 'alice')).toBeVisible();
+            await input(page).fill('bob');
+            expect(handle).not.toBeNull();
+            expect(handle!.flush()).toBe('alice, bob');
+            await expect(pill(page, 'bob')).toBeVisible();
+            expect(changes.at(-1)).toBe('alice, bob');
+        });
+    });
 });

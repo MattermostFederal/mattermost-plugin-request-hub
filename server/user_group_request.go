@@ -105,18 +105,21 @@ func (p *Plugin) submitUserGroupRequest(requesterID string, in userGroupInput) (
 		return "", errors.New(reservedSecurityApproverGroupMsg)
 	}
 	description := strings.TrimSpace(in.Description)
-	if err := checkTextLen("description", description, model.GroupDescriptionMaxLength); err != nil {
+	if err = checkTextLen("description", description, model.GroupDescriptionMaxLength); err != nil {
 		return "", err
 	}
-	if err := checkTextLen("reason", in.Reason, maxReasonLen); err != nil {
+	if err = checkTextLen("reason", in.Reason, maxReasonLen); err != nil {
 		return "", err
 	}
 
 	members := dedupeNonEmpty(in.MemberIDs)
-	if err := checkIDList(members, "group members"); err != nil {
+	if len(members) == 0 {
+		return "", errors.New("add at least one member; a user group needs people in it")
+	}
+	if err = checkIDList(members, "group members"); err != nil {
 		return "", err
 	}
-	if err := p.checkNominees(members, nomineeRules{role: "a group member", allowGuests: true}); err != nil {
+	if err = p.checkNominees(members, nomineeRules{role: "a group member", allowGuests: true}); err != nil {
 		return "", err
 	}
 
@@ -188,12 +191,21 @@ func (p *Plugin) submitUserGroupRequest(requesterID string, in userGroupInput) (
 	return "Your user group request has been submitted for approval. You'll be notified once an approver responds.", nil
 }
 
-// userGroupNameTakenMsg returns a refusal when a group with name already
-// exists, or "" when the handle is free. A lookup error is treated as free so
-// a transient failure does not block submit; approve re-checks.
+// userGroupNameTakenMsg returns a refusal when a live group with name already
+// exists, or "" when the handle is free (including soft-deleted custom groups,
+// which createUserGroup renames out of the way). Soft-deleted LDAP/plugin
+// groups still hold the unique name, so those are refused. A lookup error is
+// treated as free so a transient failure does not block submit; approve re-checks.
 func (p *Plugin) userGroupNameTakenMsg(name string) string {
-	if existing, appErr := p.API.GetGroupByName(name); appErr == nil && existing != nil {
+	existing, appErr := p.API.GetGroupByName(name)
+	if appErr != nil || existing == nil {
+		return ""
+	}
+	if existing.DeleteAt == 0 {
 		return fmt.Sprintf("a user group with the handle %s already exists", inlineCode(name))
+	}
+	if existing.Source != model.GroupSourceCustom {
+		return fmt.Sprintf("a deleted synced group still holds the handle %s; restore or rename it in System Console", inlineCode(name))
 	}
 	return ""
 }
@@ -369,7 +381,24 @@ func (p *Plugin) isSecurityApproverPoolGroup(group *model.Group) bool {
 // Returns the created group and any member user IDs that could not be added.
 // Members are upserted one at a time (same API manage-add uses) so one bad
 // user ID does not drop the whole initial roster after a successful create.
+//
+// Mattermost soft-deletes groups and keeps a unique Name. A prior remove that
+// did not rename (or a native MM delete) can leave a tombstone on the handle.
+// Rename that soft-deleted custom row out of the way, then CreateGroup — do
+// not use RestoreGroup (plugin API can refuse it without the right license).
 func (p *Plugin) createUserGroup(req *userGroupRequest) (*model.Group, []string, error) {
+	if existing, appErr := p.API.GetGroupByName(req.Name); appErr == nil && existing != nil {
+		if existing.DeleteAt != 0 && existing.Source == model.GroupSourceCustom {
+			if err := p.retireSoftDeletedUserGroupHandle(existing); err != nil {
+				return nil, nil, err
+			}
+		} else if existing.DeleteAt == 0 {
+			return nil, nil, errors.Errorf("a user group with the handle %s already exists", inlineCode(req.Name))
+		} else {
+			return nil, nil, errors.Errorf("a deleted synced group still holds the handle %s", inlineCode(req.Name))
+		}
+	}
+
 	group := &model.Group{
 		Name:           model.NewPointer(req.Name),
 		DisplayName:    req.DisplayName,
@@ -381,18 +410,45 @@ func (p *Plugin) createUserGroup(req *userGroupRequest) (*model.Group, []string,
 	if appErr != nil {
 		return nil, nil, errors.Wrap(appErr, "failed to create user group")
 	}
+	failed := p.addUserGroupMembers(created.Id, req.MemberIDs)
+	return created, failed, nil
+}
+
+// freedUserGroupHandle is a unique tombstone name so the original @handle can
+// be reused after remove. Keep within GroupNameMaxLength and valid chars.
+func freedUserGroupHandle(groupID string) string {
+	id := strings.ToLower(strings.TrimSpace(groupID))
+	const prefix = "zdel-"
+	name := prefix + id
+	if len(name) > model.GroupNameMaxLength {
+		name = name[:model.GroupNameMaxLength]
+	}
+	return name
+}
+
+// retireSoftDeletedUserGroupHandle renames a soft-deleted custom group off its
+// public handle so CreateGroup can claim the name. Keeps DeleteAt as-is.
+func (p *Plugin) retireSoftDeletedUserGroupHandle(existing *model.Group) error {
+	existing.Name = model.NewPointer(freedUserGroupHandle(existing.Id))
+	if _, err := p.API.UpdateGroup(existing); err != nil {
+		return errors.Wrap(err, "failed to free soft-deleted group handle")
+	}
+	return nil
+}
+
+func (p *Plugin) addUserGroupMembers(groupID string, userIDs []string) []string {
 	var failed []string
-	for _, userID := range req.MemberIDs {
+	for _, userID := range userIDs {
 		if userID == "" {
 			continue
 		}
-		if _, memberErr := p.API.UpsertGroupMembers(created.Id, []string{userID}); memberErr != nil {
-			p.API.LogWarn("failed to add initial member to new user group",
-				"group_id", created.Id, "user_id", userID, "error", memberErr.Error())
+		if _, memberErr := p.API.UpsertGroupMembers(groupID, []string{userID}); memberErr != nil {
+			p.API.LogWarn("failed to add member to user group",
+				"group_id", groupID, "user_id", userID, "error", memberErr.Error())
 			failed = append(failed, userID)
 		}
 	}
-	return created, failed, nil
+	return failed
 }
 
 // decideUserGroupRequest approves or denies a user group creation request.
@@ -524,13 +580,12 @@ func (p *Plugin) openUserGroupRequestDialog(triggerID string) error {
 				HelpText:    "Mention handle, e.g. dev-team. Lowercase letters, numbers, dots, dashes, underscores.",
 			},
 			{
-				DisplayName: "Initial members",
+				DisplayName: "Members",
 				Name:        fieldUserGroupMembers,
 				Type:        "select",
 				DataSource:  "users",
 				MultiSelect: true,
-				Optional:    true,
-				HelpText:    "Optional: people to add when the group is created.",
+				HelpText:    "People to add when the group is created (at least one).",
 			},
 			{
 				DisplayName: "Reason for creation",
@@ -541,9 +596,12 @@ func (p *Plugin) openUserGroupRequestDialog(triggerID string) error {
 			},
 		},
 	}
-	return p.API.OpenInteractiveDialog(model.OpenDialogRequest{
+	if appErr := p.API.OpenInteractiveDialog(model.OpenDialogRequest{
 		TriggerId: triggerID,
 		URL:       fmt.Sprintf("/plugins/%s%s", manifest.Id, routeUserGroupDialog),
 		Dialog:    dialog,
-	})
+	}); appErr != nil {
+		return appErr
+	}
+	return nil
 }

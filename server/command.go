@@ -38,8 +38,8 @@ const (
 	teamArgsHint            = "<Team name> [--name <url name>] [--description <text>] [--invite-only] [--team-admin]"
 	teamMemberArgsHint      = "@user [@user ...] [--reason <text>]"
 	teamGuestArgsHint       = "<email> --channels ~channel [~channel ...] [--reason <text>]"
-	userGroupArgsHint       = "<Display name> --handle <name> [--members @user ...] [--reason <text>]"
-	userGroupManageArgsHint = "<group handle> [--action add|remove|modify] [--members @user ...] [--name <new display name>] [--description <text>] [--reason <text>]"
+	userGroupArgsHint       = "<Display name> --handle <name> --members @user ... [--reason <text>]"
+	userGroupManageArgsHint = "<group handle> [--action add|remove] [--members @user ...] [--reason <text>]"
 	botArgsHint             = "<username> <Display name> --purpose <text> [--backup-owner @user] [--owner @user] [--accept-compliance]"
 	incomingWebhookArgsHint = "~channel <Display name> [--description <text>]"
 	outgoingWebhookArgsHint = "~channel <Display name> --callback <url> [--description <text>]"
@@ -369,7 +369,7 @@ func (p *Plugin) executeUserGroupManageCommand(args *model.CommandArgs, params [
 	if len(params) == 0 {
 		return ephemeralResponse(fmt.Sprintf("Name the group handle: `/%s user-group-manage %s`", commandTrigger, userGroupManageArgsHint))
 	}
-	positional, flags, err := readArgs(params, "--action", "--members", "--name", "--description", "--reason")
+	positional, flags, err := readArgs(params, "--action", "--members", "--reason")
 	if err != nil {
 		return usage(err)
 	}
@@ -381,7 +381,7 @@ func (p *Plugin) executeUserGroupManageCommand(args *model.CommandArgs, params [
 		return ephemeralResponse(fmt.Sprintf("Could not find a user group with the handle %s", inlineCode(positional[0])))
 	}
 
-	action, err := flagText(flags, "--action", "add, remove or modify")
+	action, err := flagText(flags, "--action", "add or remove")
 	if err != nil {
 		return usage(err)
 	}
@@ -394,19 +394,13 @@ func (p *Plugin) executeUserGroupManageCommand(args *model.CommandArgs, params [
 		return &model.CommandResponse{}
 	}
 	if action == "" {
-		return usage(errors.New("give an action with `--action add|remove|modify`"))
+		return usage(errors.New("give an action with `--action add|remove`"))
 	}
 
-	name, err := flagText(flags, "--name", "a display name")
-	if err != nil {
-		return usage(err)
-	}
 	reason, err := flagText(flags, "--reason", "some text")
 	if err != nil {
 		return usage(err)
 	}
-	descValues, setDescription := flags["--description"]
-	description := strings.TrimSpace(strings.Join(descValues, " "))
 	memberRefs, err := flagList(flags, "--members")
 	if err != nil {
 		return usage(err)
@@ -417,13 +411,10 @@ func (p *Plugin) executeUserGroupManageCommand(args *model.CommandArgs, params [
 	}
 
 	return submitReply(p.submitUserGroupManageRequest(args.UserId, userGroupManageInput{
-		GroupID:        group.Id,
-		Action:         action,
-		NomineeIDs:     memberIDs,
-		NewDisplayName: name,
-		NewDescription: description,
-		SetDescription: setDescription,
-		Reason:         reason,
+		GroupID:    group.Id,
+		Action:     action,
+		NomineeIDs: memberIDs,
+		Reason:     reason,
 	}))
 }
 

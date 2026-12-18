@@ -99,7 +99,7 @@ const (
 	// User group create + manage (hub tiles, slash command and dialogs).
 	routeUserGroupDialog        = "/api/v1/user_group_dialog"
 	routeUserGroupManageDialog  = "/api/v1/user_group_manage_dialog"
-	routeSubmitUserGroupWebapp  = "/api/v1/submit_user_group_request"
+	routeSubmitUserGroupWebapp  = "/api/v1/submit_user_group_request" //nolint:gosec // G101: API path, not a credential
 	routeSubmitUserGroupManage  = "/api/v1/submit_user_group_manage_request"
 	routeApproveUserGroup       = "/api/v1/approve_user_group"
 	routeDenyUserGroup          = "/api/v1/deny_user_group"

@@ -17,16 +17,16 @@ const (
 
 	userGroupManageActionAdd    = "add"
 	userGroupManageActionRemove = "remove"
-	userGroupManageActionModify = "modify"
+	userGroupManageActionModify = "modify" // still fulfilled for in-flight tickets; hub/dialog no longer offer it
 
 	fieldUserGroupID     = "group_id"
 	fieldUserGroupAction = "action"
 )
 
-// userGroupManageRequest changes an existing custom user group: add members,
-// remove members, or edit the display name / description. Same toggle and
-// approvers as create (see canApprove). Only custom groups are managed —
-// LDAP and plugin-synced groups are refused.
+// userGroupManageRequest adds or removes members on an existing custom user
+// group. Same toggle and approvers as create (see canApprove). Only custom
+// groups are managed — LDAP and plugin-synced groups are refused. Legacy
+// "modify" (display name / description) tickets may still fulfill if pending.
 type userGroupManageRequest struct {
 	ID          string `json:"id"`
 	RequesterID string `json:"requester_id"`
@@ -102,7 +102,7 @@ func (p *Plugin) submitUserGroupManageRequest(requesterID string, in userGroupMa
 		Reason:      strings.TrimSpace(in.Reason),
 		CreatedAt:   model.GetMillis(),
 	}
-	if err := checkTextLen("reason", in.Reason, maxReasonLen); err != nil {
+	if err = checkTextLen("reason", in.Reason, maxReasonLen); err != nil {
 		return "", err
 	}
 
@@ -112,11 +112,11 @@ func (p *Plugin) submitUserGroupManageRequest(requesterID string, in userGroupMa
 		if len(nominees) == 0 {
 			return "", errors.New("pick at least one person")
 		}
-		if err := checkIDList(nominees, "people"); err != nil {
+		if err = checkIDList(nominees, "people"); err != nil {
 			return "", err
 		}
 		if action == userGroupManageActionAdd {
-			if err := p.checkNominees(nominees, nomineeRules{role: "a group member", allowGuests: true}); err != nil {
+			if err = p.checkNominees(nominees, nomineeRules{role: "a group member", allowGuests: true}); err != nil {
 				return "", err
 			}
 		}
@@ -128,20 +128,20 @@ func (p *Plugin) submitUserGroupManageRequest(requesterID string, in userGroupMa
 			return "", errors.New("provide a new display name and/or description to change")
 		}
 		if displayName != "" {
-			if err := checkTextLen("display name", displayName, model.GroupDisplayNameMaxLength); err != nil {
+			if err = checkTextLen("display name", displayName, model.GroupDisplayNameMaxLength); err != nil {
 				return "", err
 			}
 			req.NewDisplayName = displayName
 		}
 		if in.SetDescription {
-			if err := checkTextLen("description", description, model.GroupDescriptionMaxLength); err != nil {
+			if err = checkTextLen("description", description, model.GroupDescriptionMaxLength); err != nil {
 				return "", err
 			}
 			req.NewDescription = description
 			req.SetDescription = true
 		}
 	default:
-		return "", errors.New("pick an action: add, remove or modify")
+		return "", errors.New("pick an action: add or remove")
 	}
 	sa.built(req, requester)
 
@@ -151,10 +151,10 @@ func (p *Plugin) submitUserGroupManageRequest(requesterID string, in userGroupMa
 		return "", errors.New("there's already a pending update ticket for this user group")
 	}
 
-	if err := p.reservePending(pendingKindUserGroupManage, req.RequesterID, newPendingEntry(req), p.getConfiguration()); err != nil {
+	if err = p.reservePending(pendingKindUserGroupManage, req.RequesterID, newPendingEntry(req), p.getConfiguration()); err != nil {
 		return "", err
 	}
-	if err := p.storeUserGroupManageRequest(req); err != nil {
+	if err = p.storeUserGroupManageRequest(req); err != nil {
 		p.releasePending(pendingKindUserGroupManage, req.RequesterID, req.ID)
 		p.API.LogError("failed to store user group manage request", "error", err.Error())
 		return "", errors.New("could not save your request; try again")
@@ -419,10 +419,25 @@ func (p *Plugin) userGroupManageApprovalBlocker(req *userGroupManageRequest) str
 func (p *Plugin) fulfillUserGroupManageRequest(req *userGroupManageRequest) (string, []string, error) {
 	switch req.Action {
 	case userGroupManageActionAdd:
-		if _, appErr := p.API.UpsertGroupMembers(req.GroupID, req.NomineeIDs); appErr != nil {
-			return "", req.NomineeIDs, errors.Wrap(appErr, "failed to add members")
+		// One at a time so a single bad user ID does not drop the rest of the
+		// roster (same pattern as createUserGroup).
+		var failed []string
+		var added []string
+		for _, userID := range req.NomineeIDs {
+			if userID == "" {
+				continue
+			}
+			if _, appErr := p.API.UpsertGroupMembers(req.GroupID, []string{userID}); appErr != nil {
+				p.API.LogWarn("failed to add group member", "group_id", req.GroupID, "user_id", userID, "error", appErr.Error())
+				failed = append(failed, userID)
+				continue
+			}
+			added = append(added, userID)
 		}
-		return fmt.Sprintf("Added %s to **@%s**", p.mentionList(req.NomineeIDs), req.GroupName), nil, nil
+		if len(added) == 0 && len(failed) > 0 {
+			return "", failed, errors.New("failed to add any of the requested members")
+		}
+		return fmt.Sprintf("Added %s to **@%s**", p.mentionList(added), req.GroupName), failed, nil
 	case userGroupManageActionRemove:
 		var failed []string
 		for _, userID := range req.NomineeIDs {
@@ -457,12 +472,11 @@ func (p *Plugin) fulfillUserGroupManageRequest(req *userGroupManageRequest) (str
 // exact group, not a name the requester could change mid-flight.
 func (p *Plugin) openUserGroupManageRequestDialog(triggerID, groupID string) error {
 	dialog := model.Dialog{
-		CallbackId:  userGroupManageDialogCallbackID,
-		Title:       "Update a User Group",
-		SubmitLabel: "Submit request",
-		State:       groupID,
-		IntroductionText: "Request a change to a custom user group. For **Add members** or **Remove members** pick people below. " +
-			"For **Edit details** fill in a new display name and/or description. An approver reviews it before it's applied.",
+		CallbackId:       userGroupManageDialogCallbackID,
+		Title:            "Update a User Group",
+		SubmitLabel:      "Submit request",
+		State:            groupID,
+		IntroductionText: "Request a change to a custom user group. Pick **Add members** or **Remove members**, then choose people below. An approver reviews it before it's applied.",
 		Elements: []model.DialogElement{
 			{
 				DisplayName: "Action",
@@ -471,7 +485,6 @@ func (p *Plugin) openUserGroupManageRequestDialog(triggerID, groupID string) err
 				Options: []*model.PostActionOptions{
 					{Text: "Add members", Value: userGroupManageActionAdd},
 					{Text: "Remove members", Value: userGroupManageActionRemove},
-					{Text: "Edit details", Value: userGroupManageActionModify},
 				},
 			},
 			{
@@ -484,21 +497,6 @@ func (p *Plugin) openUserGroupManageRequestDialog(triggerID, groupID string) err
 				HelpText:    "People to add or remove (for the Add / Remove actions).",
 			},
 			{
-				DisplayName: "New display name",
-				Name:        fieldDisplayName,
-				Type:        "text",
-				Optional:    true,
-				MaxLength:   model.GroupDisplayNameMaxLength,
-				HelpText:    "For Edit details.",
-			},
-			{
-				DisplayName: "New description",
-				Name:        fieldUserGroupDescription,
-				Type:        "textarea",
-				Optional:    true,
-				HelpText:    "For Edit details. Leave blank to keep the current description.",
-			},
-			{
 				DisplayName: "Reason",
 				Name:        "reason",
 				Type:        "textarea",
@@ -506,11 +504,14 @@ func (p *Plugin) openUserGroupManageRequestDialog(triggerID, groupID string) err
 			},
 		},
 	}
-	return p.API.OpenInteractiveDialog(model.OpenDialogRequest{
+	if appErr := p.API.OpenInteractiveDialog(model.OpenDialogRequest{
 		TriggerId: triggerID,
 		URL:       fmt.Sprintf("/plugins/%s%s", manifest.Id, routeUserGroupManageDialog),
 		Dialog:    dialog,
-	})
+	}); appErr != nil {
+		return appErr
+	}
+	return nil
 }
 
 // decideUserGroupManageRequest approves or denies a user group manage request.
@@ -590,7 +591,14 @@ func (p *Plugin) decideUserGroupManageRequest(actingUserID, requestID, clickedPo
 
 		event, problems := eventApproved, ""
 		if len(failed) > 0 {
-			event, problems = eventApprovedPartial, "; some members could not be removed: "+p.mentionList(failed)
+			verb := "changed"
+			switch req.Action {
+			case userGroupManageActionAdd:
+				verb = "added"
+			case userGroupManageActionRemove:
+				verb = "removed"
+			}
+			event, problems = eventApprovedPartial, fmt.Sprintf("; some members could not be %s: %s", verb, p.mentionList(failed))
 		}
 		outcome := fmt.Sprintf("✅ Approved by @%s for %s. %s.%s", actingUser.Username, requesterUsername(requester, req.RequesterID), summary, problems)
 		p.decisionEvent(cards, event, fmt.Sprintf("@%s updated user group @%s (requested by %s): %s%s",

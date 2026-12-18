@@ -241,11 +241,8 @@ export type UserGroupRequestPayload = {
 
 export type UserGroupManagePayload = {
     group_id: string;
-    action: 'add' | 'remove' | 'modify';
-    nominees?: string[]; // usernames, for add/remove
-    new_display_name?: string; // modify
-    new_description?: string; // modify
-    set_description?: boolean; // modify: whether to apply new_description (allows clearing)
+    action: 'add' | 'remove';
+    nominees?: string[]; // usernames
     reason?: string;
 };
 

@@ -337,22 +337,20 @@ test.describe('fetchManageableUserGroups', () => {
 });
 
 test.describe('user group manage payloads', () => {
-    test('modify carries set_description so an empty description clears it', async () => {
+    test('add sends group_id, action, and nominees', async () => {
         setCookie('MMCSRF=token123');
         mockFetch(200, {message: 'ok'});
         await submitUserGroupManageRequest({
             group_id: 'g1',
-            action: 'modify',
-            new_display_name: 'Renamed',
-            new_description: '',
-            set_description: true,
+            action: 'add',
+            nominees: ['alice', 'bob'],
+            reason: 'need reviewers',
         });
         expect(JSON.parse(String(calls[0].init?.body))).toMatchObject({
             group_id: 'g1',
-            action: 'modify',
-            new_display_name: 'Renamed',
-            new_description: '',
-            set_description: true,
+            action: 'add',
+            nominees: ['alice', 'bob'],
+            reason: 'need reviewers',
         });
     });
 });

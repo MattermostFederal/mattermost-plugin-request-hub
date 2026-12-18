@@ -26,83 +26,6 @@
                 "display_name": "",
                 "type": "custom",
                 "help_text": "See the [plugin documentation](/plugins/com.mattermostfederal.mattermost-plugin-request-hub/public/help/docs.html) for setup, approval routing, commands and troubleshooting."
-            },
-            {
-                "key": "AllowChannelRequests",
-                "display_name": "Channel creation",
-                "type": "bool",
-                "default": true,
-                "help_text": "Mirrored at top level so Mattermost 11.3 (pre-MM-68276) applies the schema default before enable. Prefer Allowed request types in the console."
-            },
-            {
-                "key": "AllowChannelAdminRequests",
-                "display_name": "Channel Admin promotion",
-                "type": "bool",
-                "default": true,
-                "help_text": "Mirrored at top level so Mattermost 11.3 (pre-MM-68276) applies the schema default before enable."
-            },
-            {
-                "key": "AllowTeamRequests",
-                "display_name": "Team creation",
-                "type": "bool",
-                "default": true,
-                "help_text": "Mirrored at top level so Mattermost 11.3 (pre-MM-68276) applies the schema default before enable."
-            },
-            {
-                "key": "AllowTeamAdminRequests",
-                "display_name": "Team Admin promotion",
-                "type": "bool",
-                "default": true,
-                "help_text": "Mirrored at top level so Mattermost 11.3 (pre-MM-68276) applies the schema default before enable."
-            },
-            {
-                "key": "AllowTeamMemberRequests",
-                "display_name": "Team membership",
-                "type": "bool",
-                "default": true,
-                "help_text": "Mirrored at top level so Mattermost 11.3 (pre-MM-68276) applies the schema default before enable."
-            },
-            {
-                "key": "AllowBotTokenRequests",
-                "display_name": "Bot accounts",
-                "type": "bool",
-                "default": true,
-                "help_text": "Mirrored at top level so Mattermost 11.3 (pre-MM-68276) applies the schema default before enable."
-            },
-            {
-                "key": "AllowWebhookRequests",
-                "display_name": "Webhooks",
-                "type": "bool",
-                "default": true,
-                "help_text": "Mirrored at top level so Mattermost 11.3 (pre-MM-68276) applies the schema default before enable."
-            },
-            {
-                "key": "AllowBugReportRequests",
-                "display_name": "Bug and feedback reports",
-                "type": "bool",
-                "default": true,
-                "help_text": "Mirrored at top level so Mattermost 11.3 (pre-MM-68276) applies the schema default before enable."
-            },
-            {
-                "key": "AllowBotTransferRequests",
-                "display_name": "Bot transfer / retire",
-                "type": "bool",
-                "default": true,
-                "help_text": "Mirrored at top level so Mattermost 11.3 (pre-MM-68276) applies the schema default before enable."
-            },
-            {
-                "key": "AllowWebhookTransferRequests",
-                "display_name": "Webhook transfer / retire",
-                "type": "bool",
-                "default": true,
-                "help_text": "Mirrored at top level so Mattermost 11.3 (pre-MM-68276) applies the schema default before enable."
-            },
-            {
-                "key": "AllowUserGroupRequests",
-                "display_name": "User groups",
-                "type": "bool",
-                "default": true,
-                "help_text": "Mirrored at top level so Mattermost 11.3 (pre-MM-68276) applies the schema default before enable."
             }
         ],
         "sections": [
@@ -225,7 +148,7 @@
                         "display_name": "User groups",
                         "type": "bool",
                         "default": true,
-                        "help_text": "When enabled, users can request to create and manage custom user groups (add/remove members, edit name or description). Reviewed by System Admins, and by approval-team Team Admins when Allow Team Admin Approvers is on. Routed to mattermost-usergroup-requests. Only custom groups are supported; LDAP and plugin-synced groups are rejected."
+                        "help_text": "When enabled, users can request to create custom user groups and to add or remove members. Reviewed by System Admins, and by approval-team Team Admins when Allow Team Admin Approvers is on. Routed to mattermost-usergroup-requests. Only custom groups are supported; LDAP and plugin-synced groups are rejected."
                     }
                 ]
             },
