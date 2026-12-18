@@ -1388,13 +1388,15 @@ func (p *Plugin) handleListSidebarCategories(w http.ResponseWriter, r *http.Requ
 }
 
 // handleConfig serves per-type request toggles so the webapp can hide entry
-// points for disabled types. Failures are fail-open on the client.
+// points for disabled types, plus help-nav flags (system admin, EnableMCP).
+// Failures are fail-open on the client.
 func (p *Plugin) handleConfig(w http.ResponseWriter, r *http.Request) {
-	if _, ok := requireUserID(w, r); !ok {
+	userID, ok := requireUserID(w, r)
+	if !ok {
 		return
 	}
 	config := p.getConfiguration()
-	writeJSON(w, map[string]bool{
+	payload := map[string]any{
 		requestTypeChannel:         config.RequestEnabled(requestTypeChannel),
 		requestTypeChannelAdmin:    config.RequestEnabled(requestTypeChannelAdmin),
 		requestTypeTeam:            config.RequestEnabled(requestTypeTeam),
@@ -1406,7 +1408,14 @@ func (p *Plugin) handleConfig(w http.ResponseWriter, r *http.Request) {
 		requestTypeBugReport:       config.RequestEnabled(requestTypeBugReport),
 		requestTypeBotTransfer:     config.RequestEnabled(requestTypeBotTransfer),
 		requestTypeWebhookTransfer: config.RequestEnabled(requestTypeWebhookTransfer),
-	})
+		"enable_mcp":               config.EnableMCP,
+	}
+	// Omit is_system_admin when GetUser fails so help nav stays fail-open
+	// (unknown ≠ confirmed non-admin).
+	if user, appErr := p.API.GetUser(userID); appErr == nil && user != nil {
+		payload["is_system_admin"] = user.IsSystemAdmin()
+	}
+	writeJSON(w, payload)
 }
 
 // actionRequestID reads the pending request id from the button click context,

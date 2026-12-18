@@ -91,6 +91,12 @@ body {
     transition: background 0.15s;
 }
 
+/* nav-visibility.js sets [hidden]; beat .sidebar nav a { display: block } */
+.sidebar nav a[hidden],
+a[data-nav][hidden] {
+    display: none !important;
+}
+
 .sidebar nav a:hover {
     background: var(--sidebar-hover);
     color: #ffffff;

@@ -243,15 +243,21 @@ func TestOnConfigurationChange_TogglesMCPServer(t *testing.T) {
 	defer api.AssertExpectations(t)
 	p := newTestPlugin(api)
 	p.mcpActive = true
+	prior := *p.getConfiguration()
+	prior.PerTeamApprovalChannels = true
+	p.setConfiguration(&prior)
 
 	enabled := false
 	api.On("GetPluginConfig").Return(map[string]any{}).Maybe()
+	api.On("KVGet", kvNewInstallDefaultsV1).Return([]byte("1"), nil).Maybe()
 	api.On("KVGet", kvPrefixMaxLenV48).Return([]byte("1"), nil)
 	api.On("KVGet", kvBotComplianceStatementMigrated).Return([]byte("1"), nil).Maybe()
 	api.On("KVGet", kvBotComplianceEnabledPreserveV1).Return([]byte("1"), nil).Maybe()
+	api.On("KVGet", kvNewInstallDefaultsV1).Return([]byte("1"), nil).Maybe()
 	api.On("LoadPluginConfiguration", mock.Anything).Run(func(args mock.Arguments) {
 		cfg := args.Get(0).(*configuration)
 		cfg.TwoStepApproverMode = twoStepModeSystemAdmin
+		cfg.PerTeamApprovalChannels = true
 		cfg.EnableMCP = enabled
 	}).Return(nil)
 
@@ -294,13 +300,19 @@ func TestOnConfigurationChange_LogsMCPFailure(t *testing.T) {
 	defer api.AssertExpectations(t)
 	p := newTestPlugin(api)
 	p.mcpActive = true
+	prior := *p.getConfiguration()
+	prior.PerTeamApprovalChannels = true
+	p.setConfiguration(&prior)
 	api.On("GetPluginConfig").Return(map[string]any{}).Maybe()
+	api.On("KVGet", kvNewInstallDefaultsV1).Return([]byte("1"), nil).Maybe()
 	api.On("KVGet", kvPrefixMaxLenV48).Return([]byte("1"), nil)
 	api.On("KVGet", kvBotComplianceStatementMigrated).Return([]byte("1"), nil).Maybe()
 	api.On("KVGet", kvBotComplianceEnabledPreserveV1).Return([]byte("1"), nil).Maybe()
+	api.On("KVGet", kvNewInstallDefaultsV1).Return([]byte("1"), nil).Maybe()
 	api.On("LoadPluginConfiguration", mock.Anything).Run(func(args mock.Arguments) {
 		cfg := args.Get(0).(*configuration)
 		cfg.TwoStepApproverMode = twoStepModeSystemAdmin
+		cfg.PerTeamApprovalChannels = true
 		cfg.EnableMCP = true
 	}).Return(nil)
 

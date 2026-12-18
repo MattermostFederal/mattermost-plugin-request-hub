@@ -1,0 +1,197 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Configure (Mattermost Request Hub)</title>
+    <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+<div class="layout">
+    <aside class="sidebar">
+        <div class="sidebar-brand">
+            <h2>Mattermost Request Hub</h2>
+            <span class="version">In-app documentation</span>
+        </div>
+        <nav>
+            <span class="nav-section">Start here</span>
+            <a href="docs.html">Overview</a>
+            <a href="open.html">How to open requests</a>
+            <a href="messaging.html">Messaging threads</a>
+            <span class="nav-section">Request types</span>
+            <a href="channel.html" data-nav="channel">Channels</a>
+            <a href="channel-admin.html" data-nav="channel_admin">Channel Admin</a>
+            <a href="team.html" data-nav="team">Teams</a>
+            <a href="team-member.html" data-nav="team_member">Team members</a>
+            <a href="team-guest.html" data-nav="team_guest">Guest invites</a>
+            <a href="bot.html" data-nav="bot">Bots</a>
+            <a href="webhook.html" data-nav="webhook">Webhooks</a>
+            <span class="nav-section">Also</span>
+            <a href="admin.html" class="active" data-nav="configure">Configure</a>
+            <a href="approving.html">Approving</a>
+            <a href="slash.html">Slash commands</a>
+            <a href="agents.html" data-nav="agents">AI agents</a>
+            <a href="troubleshooting.html">Troubleshooting</a>
+        </nav>
+    </aside>
+
+    <main class="content">
+        <div class="breadcrumb">
+            <span>Docs</span>
+            <span class="separator">/</span>
+            Configure
+        </div>
+
+        <h1>Configure in System Console</h1>
+        <p class="tagline">
+            Open <strong>System Console &gt; Plugins &gt; Mattermost Request Hub</strong>.
+            The documentation banner at the top links here and to the other guides.
+        </p>
+
+        <p><img src="images/admin/mattermost-admin-docs-banner.png" alt="Documentation banner on the Request Hub System Console page" width="720"></p>
+
+        <h2 id="approval-team">1. Set the approval team</h2>
+        <p>
+            Under <strong>Approval routing</strong>, pick the team that hosts the plugin-managed
+            approval channels. Create a dedicated team (for example <strong>Request Hub</strong>)
+            and select it here, then save.
+        </p>
+        <p><img src="images/admin/mattermost-admin-approval-routing.png" alt="Approval routing with Request Hub team selected" width="720"></p>
+        <p>
+            With an approval team set, the plugin creates private channels such as
+            <code>mattermost-bot-requests</code>, <code>mattermost-webhook-requests</code>,
+            <code>mattermost-team-requests</code>, and <code>mattermost-audit-requests</code>
+            in that team. Channel and Channel Admin tickets can also use per-team
+            <code>mattermost-channel-requests</code> channels when that option is on.
+        </p>
+
+        <h2 id="allowed-types">2. Choose allowed request types</h2>
+        <p>
+            Under <strong>Allowed request types</strong>, turn each request type on or off.
+            Off hides its entry points and rejects new submissions.
+        </p>
+        <p><img src="images/admin/mattermost-admin-allowed-requests.png" alt="Allowed request types toggles" width="720"></p>
+
+        <h2 id="prefixes">3. Channel domain prefixes</h2>
+        <p>
+            Channel creation needs at least one prefix under <strong>Channel domain prefixes</strong>.
+            Expand that section, add lines such as <code>ops-|Operational channels|48</code>,
+            and save. An empty list rejects every channel-creation request.
+        </p>
+        <p><img src="images/admin/mattermost-admin-prefixes.png" alt="Channel domain prefixes editor" width="520"></p>
+
+        <h2 id="two-step">4. Two-step approval (bots and webhooks)</h2>
+        <p>
+            Bot accounts, standalone webhooks, and bot/webhook transfer or retire requests all
+            use <strong>two-step approval</strong>: a security approver first, then a System Admin.
+            The system step is always a System Admin, and must be a different person than the
+            security approver (unless you turn two-step review off).
+        </p>
+        <p>
+            Under <strong>Two-step approval (bots and webhooks)</strong>, leave
+            <strong>Require a separate security approver</strong> on for production. Then pick
+            how the security pool is defined:
+        </p>
+        <table class="field-table">
+            <thead><tr><th>Mode</th><th>Security step</th><th>System step</th></tr></thead>
+            <tbody>
+                <tr>
+                    <td><strong>User group</strong> (default on new installs)</td>
+                    <td>Members of the <strong>Security approver user group</strong> (default <code>security-approvers</code>)</td>
+                    <td>A different System Admin</td>
+                </tr>
+                <tr>
+                    <td><strong>User Attribute (CPA)</strong></td>
+                    <td>Holders of the <strong>Security approver attribute</strong> (default <code>security_approver</code>)</td>
+                    <td>A different System Admin</td>
+                </tr>
+                <tr>
+                    <td><strong>Two-step review off</strong></td>
+                    <td colspan="2">Backup only: one System Admin can complete both steps. Do not use this as the normal production path.</td>
+                </tr>
+            </tbody>
+        </table>
+        <p>
+            Related settings on that section:
+        </p>
+        <ul>
+            <li><strong>Security approver user group</strong>: LDAP and plugin-synced groups always count. A custom group counts only when <strong>Allow custom approver groups</strong> is on.</li>
+            <li><strong>Security approver attribute</strong>: create and assign it under System Console &gt; User Management &gt; Attributes (or your Attribute Management UI).</li>
+            <li><strong>Allow custom approver groups</strong>: off by default. Turn on only after you restrict who can manage Custom Groups membership; then a custom Mattermost group can be the security pool.</li>
+        </ul>
+        <p>
+            If the group or attribute is missing or has no usable members, bot and webhook cards
+            stay pending and the server log says so. System Admins do <strong>not</strong> cover
+            the security step while two-step review is on.
+        </p>
+        <p><img src="images/admin/two-step-approval.png" alt="Two-step review toggle and security approver pool mode" width="720"></p>
+        <p><img src="images/admin/two-step-security-pool.png" alt="Security approver user group and allow custom groups" width="720"></p>
+        <p>
+            Cards land in <code>mattermost-bot-requests</code> or <code>mattermost-webhook-requests</code>
+            in the approval team. See <a href="bot.html" data-nav="bot">Bots</a>, <a href="webhook.html" data-nav="webhook">Webhooks</a>,
+            and <a href="approving.html">Approving</a>.
+        </p>
+
+        <h2 id="bot-terms">5. Bot Terms</h2>
+        <p>
+            Under <strong>Bot Terms</strong>:
+        </p>
+        <ul>
+            <li><strong>Require bot Terms acceptance</strong> (default off): requesters must accept the Terms pack before submit. Acceptance is acknowledgement only; both approval steps are still required. Slash needs <code>--accept-compliance</code>; Agents cannot submit bots while this is on.</li>
+            <li><strong>Bot Terms</strong>: use the built-in pack, or switch to Custom and edit title/body sections (at most 15). Changing the pack does not rewrite what earlier requesters already accepted. Invalid custom JSON blocks new submissions that require Terms until you fix it.</li>
+        </ul>
+        <p><img src="images/admin/bot-terms.png" alt="Bot Terms require acceptance setting" width="720"></p>
+
+        <h2 id="bot-questionnaire">6. Bot questionnaire</h2>
+        <p>
+            Under <strong>Bot questionnaire</strong>:
+        </p>
+        <ul>
+            <li><strong>Require bot questionnaire</strong> (default off): the bot form must attach the completed fillable PDF. Slash and Agents cannot submit bots while this is on. When off, attaching it is optional.</li>
+            <li><strong>Bot questionnaire template</strong>: upload a fillable PDF, download the current or built-in template, or reset to built-in.</li>
+            <li><strong>Bot questionnaire card fields</strong>: comma-separated field names (at most 6) whose answers appear on the approval card and in the security spreadsheet export. Every answer is still posted in the approval thread.</li>
+        </ul>
+        <p><img src="images/admin/bot-questionnaire.png" alt="Bot questionnaire require, template, and card fields" width="720"></p>
+
+        <h2 id="bot-token-transfer">7. Bot tokens and ownership transfers</h2>
+        <ul>
+            <li><strong>Bot token lifetime</strong> (1 to 12 months, default 12): how long an access token issued with an approved bot request lasts. Only affects tokens issued after you change it. On Mattermost before 11.9, tokens never expire and this setting has no effect. Needs 11.9 or later for expiry and reminders.</li>
+            <li><strong>Bot transfer / retire</strong> (in Allowed request types): lets an eligible owner request a governed handoff or retirement. Same two-step approval as new bots.</li>
+        </ul>
+        <p><img src="images/admin/limits-expiry.png" alt="Pending limits, request expiry, and bot token lifetime" width="720"></p>
+
+        <h2 id="webhook-advanced">8. Webhook transfers</h2>
+        <p>
+            Standalone incoming and outgoing webhook creates already use two-step approval (section 4).
+            Turn on <strong>Webhook transfer / retire</strong> under Allowed request types if owners
+            should request reassignment or retirement through Request Hub as well. Those tickets also
+            need security, then System Admin approval, and land in <code>mattermost-webhook-requests</code>.
+        </p>
+
+        <h2 id="limits-audit">9. Limits, expiry, and audit</h2>
+        <ul>
+            <li><strong>Pending requests per user</strong>: how many open requests of each type one user may have (default <strong>10</strong> on fresh installs; upgrades that never stored it keep 5; 0 means no limit).</li>
+            <li><strong>Request expiry (days)</strong>: pending tickets older than this can no longer be approved (0 means never). Bot and webhook age from submission, even after the security step.</li>
+            <li><strong>Audit channel detail</strong>: default <strong>Everything</strong> on fresh installs (upgrades that never stored it keep lifecycle). How much is posted to <code>mattermost-audit-requests</code> (decisions only, lifecycle, or everything including relayed messages).</li>
+            <li><strong>Let System Admins export audit history without approval</strong>: off by default; when off, exports go through an approval request.</li>
+        </ul>
+        <p><img src="images/admin/audit-log.png" alt="Audit channel detail and export settings" width="720"></p>
+
+        <h2 id="agents-exercise">10. Agents and exercise mode</h2>
+        <ul>
+            <li><strong>Offer tools to Agents</strong> (default off): lets the Mattermost Agents plugin file and list requests on a user's behalf<span data-nav-agents-ref>. See <a href="agents.html" data-nav="agents">AI agents</a></span>.</li>
+            <li><strong>Enable exercise mode</strong>: testing only. Do not enable in production. Seeds marked exercise data for drills.</li>
+        </ul>
+        <p><img src="images/admin/agents-exercise.png" alt="Exercise mode and Agent MCP access settings" width="720"></p>
+
+        <h2 id="settings-page">Full settings page</h2>
+        <p>
+            After save, scroll the System Console page to confirm each section. The repo
+            <code>docs/admin-guide.md</code> has the complete settings reference and upgrade notes.
+        </p>
+        <p><img src="images/admin/mattermost-admin-settings.png" alt="Mattermost Request Hub System Console settings page" width="720"></p>
+    </main>
+</div>
+    <script src="nav-visibility.js"></script>
+</body>
+</html>

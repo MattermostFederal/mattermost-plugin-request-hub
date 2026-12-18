@@ -155,6 +155,10 @@ func (p *Plugin) OnActivate() error {
 		for _, ch := range p.primaryTicketChannels() {
 			p.addSystemAdminsToChannel(ch.Id)
 		}
+		// Create the custom security-approver group first (user-group mode with
+		// custom groups allowed and a missing pool) so there is something to
+		// seed into the bot/webhook channels below.
+		p.ensureApproverSecurityGroup()
 		// Security / system pool members (usergroup or ABAC) into bot + webhook
 		// private channels so they can see and click Approve.
 		p.syncTwoStepApproverChannels()
