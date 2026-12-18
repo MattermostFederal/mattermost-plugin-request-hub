@@ -32,6 +32,7 @@ var helpPages = []string{
 	"team-guest.html",
 	"bot.html",
 	"webhook.html",
+	"user-group.html",
 	"admin.html",
 	"approving.html",
 	"slash.html",
@@ -185,12 +186,10 @@ func TestSettingsHeaderLinksToTheDocs(t *testing.T) {
 func TestDocsBannerIsFirstSettingAndLinksToTheDocs(t *testing.T) {
 	want := fmt.Sprintf("(/plugins/%s/public/help/docs.html)", manifest.Id)
 	require.NotNil(t, manifest.SettingsSchema)
-	require.NotEmpty(t, manifest.SettingsSchema.Sections)
-	firstSection := manifest.SettingsSchema.Sections[0]
-	require.Equal(t, "Documentation", firstSection.Key)
-	require.NotEmpty(t, firstSection.Settings)
-	require.Equal(t, "DocsBanner", firstSection.Settings[0].Key)
-	require.Contains(t, firstSection.Settings[0].HelpText, want)
+	require.NotEmpty(t, manifest.SettingsSchema.Settings)
+	first := manifest.SettingsSchema.Settings[0]
+	require.Equal(t, "DocsBanner", first.Key)
+	require.Contains(t, first.HelpText, want)
 }
 
 // The pages are served from the bundle, often on servers with no route
@@ -201,6 +200,7 @@ func TestHelpPagesAreSelfContained(t *testing.T) {
 	requestTypeNav := []string{
 		`data-nav="channel"`, `data-nav="channel_admin"`, `data-nav="team"`,
 		`data-nav="team_member"`, `data-nav="team_guest"`, `data-nav="bot"`, `data-nav="webhook"`,
+		`data-nav="user_group"`,
 	}
 	banned := []struct {
 		pattern *regexp.Regexp

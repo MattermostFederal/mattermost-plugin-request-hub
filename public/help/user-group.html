@@ -1,0 +1,132 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>User groups (Mattermost Request Hub)</title>
+    <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+<div class="layout">
+    <aside class="sidebar">
+        <div class="sidebar-brand">
+            <h2>Mattermost Request Hub</h2>
+            <span class="version">In-app documentation</span>
+        </div>
+        <nav>
+            <span class="nav-section">Start here</span>
+            <a href="docs.html">Overview</a>
+            <a href="open.html">How to open requests</a>
+            <a href="messaging.html">Messaging threads</a>
+            <span class="nav-section">Request types</span>
+            <a href="channel.html" data-nav="channel">Channels</a>
+            <a href="channel-admin.html" data-nav="channel_admin">Channel Admin</a>
+            <a href="team.html" data-nav="team">Teams</a>
+            <a href="team-member.html" data-nav="team_member">Team members</a>
+            <a href="team-guest.html" data-nav="team_guest">Guest invites</a>
+            <a href="bot.html" data-nav="bot">Bots</a>
+            <a href="webhook.html" data-nav="webhook">Webhooks</a>
+            <a href="user-group.html" class="active" data-nav="user_group">User groups</a>
+            <span class="nav-section">Also</span>
+            <a href="admin.html" data-nav="configure">Configure</a>
+            <a href="approving.html">Approving</a>
+            <a href="slash.html">Slash commands</a>
+            <a href="agents.html" data-nav="agents">AI agents</a>
+            <a href="troubleshooting.html">Troubleshooting</a>
+        </nav>
+    </aside>
+
+    <main class="content">
+        <div class="breadcrumb">
+            <span>Docs</span>
+            <span class="separator">/</span>
+            User groups
+        </div>
+
+        <h1>Request and manage custom user groups</h1>
+        <p class="tagline">
+            Ask to <strong>create a custom user group</strong> that people can @mention, and later to
+            <strong>add or remove members</strong> on an existing custom group.
+        </p>
+        <p>
+            Tickets go to <code>mattermost-usergroup-requests</code> for review. Approved by System Admins, and by
+            approval-team Team Admins when <strong>Allow Team Admin Approvers</strong> is on. On approve, a create
+            request creates the group and adds the listed members; an update request adds or removes members.
+            Request Hub does not delete whole groups — empty one by removing members, or delete it in System Console.
+        </p>
+
+        <div class="alert alert-info">
+            <strong>Custom groups only</strong>
+            Only custom user groups can be requested and managed here. LDAP-synced and plugin-managed groups are
+            rejected, since those are controlled by their source system. The security approver pool group is also
+            blocked here: manage that in System Console under Two-step approval.
+        </div>
+
+        <div class="alert alert-info">
+            <strong>Tile missing in the Request Hub?</strong>
+            Enable <strong>User groups</strong> in System Console → Plugins → Mattermost Request Hub, then reopen
+            the hub. The one toggle covers both create and manage.
+        </div>
+
+        <h2 id="how-to-open">How to open</h2>
+        <ul class="entry-list">
+            <li><strong>Hub:</strong> right App Bar <strong>plug</strong> → Requests → <strong>User group requests</strong> (create or update in one form)</li>
+            <li><strong>Slash:</strong> <code>/mattermost-request-hub user-group</code> opens the create form; <code>/mattermost-request-hub user-group-manage &lt;group handle&gt;</code> opens the manage form (a handle is required). Add further arguments to skip the forms (see <a href="slash.html#user-group">Slash commands</a>)</li>
+            <li><strong>Agents:</strong> AI agents cannot file user-group create or manage requests yet (no MCP tool for this type)</li>
+        </ul>
+        <div class="entry-shots">
+            <figure>
+                <img src="images/shared/mattermost-requests-plug-appbar.png" alt="Plug icon on the right App Bar opening Requests">
+                <figcaption>Right App Bar (plug)</figcaption>
+            </figure>
+            <figure>
+                <img src="images/shared/mattermost-request-hub.png" alt="Request Hub">
+                <figcaption>Request Hub</figcaption>
+            </figure>
+        </div>
+
+        <h2 id="create-form">Create form</h2>
+        <table>
+            <thead>
+                <tr><th>Field</th><th>What it does</th></tr>
+            </thead>
+            <tbody>
+                <tr><td><strong>Display name</strong></td><td>The group's human-readable name (example: Development Team).</td></tr>
+                <tr><td><strong>Handle</strong></td><td>The @mention name (example: <code>dev-team</code>): lowercase letters, numbers, dots, dashes and underscores.</td></tr>
+                <tr><td><strong>Members</strong></td><td>Required: at least one person to add when the group is created.</td></tr>
+                <tr><td><strong>Reason for creation</strong></td><td>Optional context for reviewers.</td></tr>
+            </tbody>
+        </table>
+
+        <h2 id="manage-form">Update form</h2>
+        <p>
+            In the same hub tile, choose <strong>Update an existing group</strong>. Pick the group, then choose
+            <strong>Add members</strong> or <strong>Remove members</strong> and pick the people. There is no
+            edit-details or remove-group action here — membership only.
+        </p>
+
+        <div class="alert alert-info">
+            <div class="alert-title">Limits</div>
+            <p>
+                A System Admin sets how many requests you can have waiting for review at once
+                (<em>Pending requests per user</em>; each request type is counted separately). A duplicate create
+                request for the same handle, or a second manage ticket for the same group, is refused while the
+                first is pending. Requests not reviewed within <em>Request expiry (days)</em> expire, and your
+                ticket DM says so.
+            </p>
+        </div>
+
+        <h2 id="on-approve">On approve</h2>
+        <ul>
+            <li><strong>Approve</strong>: the group is created with its members, or members are added/removed; the requester is notified by DM.</li>
+            <li><strong>Deny</strong>: request closed; requester notified by DM.</li>
+            <li>Requests from System Admins are queued for approval too.</li>
+            <li>Approve re-checks that the requester is still active, that the handle is free (create) and that the group is still a live custom group (manage); if not, the request stays pending so it can be denied (see <a href="approving.html#rechecks">Requests that can't be approved as they stand</a>).</li>
+        </ul>
+
+        <p>See also <a href="approving.html">approving</a> and <a href="messaging.html">messaging threads</a>.</p>
+    </main>
+</div>
+    <script src="nav-visibility.js"></script>
+</body>
+</html>

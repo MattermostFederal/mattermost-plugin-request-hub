@@ -359,6 +359,7 @@ func TestApplyMissingSectionSchemaDefaults(t *testing.T) {
 		"allowteammemberrequests": true, "allowbottokenrequests": true,
 		"allowwebhookrequests": true, "allowbugreportrequests": true,
 		"allowbottransferrequests": true, "allowwebhooktransferrequests": true,
+		"allowusergrouprequests":    true,
 		"allowcustomapprovergroups": true, "twostepapprovermode": "usergroup",
 		"securityapprovergroup": "security-approvers", "securityapproverattribute": "security_approver",
 		"botquestionnairecardfields": "data",

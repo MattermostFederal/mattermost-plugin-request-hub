@@ -78,12 +78,14 @@ func TestDuplicateRequestErrorForEveryType(t *testing.T) {
 		pendingKindBotManage:       {"botid", "there's already a pending update ticket for this bot"},
 		pendingKindBotTransfer:     {"botid", "there's already a pending transfer/retire ticket for this bot"},
 		pendingKindWebhookTransfer: {"incoming/hook1", "there's already a pending transfer/retire ticket for this webhook"},
+		pendingKindUserGroup:       {"reviewers", "you already have a pending request for a user group named reviewers"},
+		pendingKindUserGroupManage: {"groupid", "there's already a pending manage ticket for this user group"},
 	} {
 		t.Run(kind, func(t *testing.T) {
 			require.EqualError(t, duplicateRequestError(kind, tc.key), tc.want)
 		})
 	}
-	require.Len(t, pendingKinds, 13, "every request type has a duplicate message above")
+	require.Len(t, pendingKinds, 15, "every request type has a duplicate message above")
 }
 
 func TestPendingRequestExistsUnknownKind(t *testing.T) {

@@ -1,5 +1,5 @@
 import manifest from 'manifest';
-import React, {useEffect, useRef, useState} from 'react';
+import React, {forwardRef, useEffect, useImperativeHandle, useRef, useState} from 'react';
 
 import {makeDebug} from './debug';
 
@@ -17,6 +17,8 @@ const debug = makeDebug('member-picker');
 //   - "×" on a pill removes them
 //   - The picker exposes value as a comma-separated username string via
 //     onChange, so the parent Modal doesn't have to know about pills
+//   - Parents should call flush() on submit so a typed-but-uncommitted
+//     name is included (clicking Submit blurs before React state lands)
 //
 // Debounce is 200ms — snappy enough to feel live, sparse enough not to
 // hammer the endpoint on every keystroke.
@@ -27,6 +29,13 @@ type User = {
     nickname?: string;
     first_name?: string;
     last_name?: string;
+};
+
+export type MemberPickerHandle = {
+    // Commits any in-progress typed username into the pill list and returns
+    // the full comma-separated value. Use on submit so the last typed name
+    // is not dropped when the user clicks Submit without pressing Enter/Tab.
+    flush: () => string;
 };
 
 type Props = {
@@ -144,7 +153,9 @@ const UserAvatar: React.FC<{user: User; size?: number}> = ({user, size = 26}) =>
     );
 };
 
-export const MemberPicker: React.FC<Props> = ({value, disabled, onChange, placeholder, single, inputId, teamId, notInTeamId, usernameBadges, botsOnly, noBots}) => {
+export const MemberPicker = forwardRef<MemberPickerHandle, Props>(({
+    value, disabled, onChange, placeholder, single, inputId, teamId, notInTeamId, usernameBadges, botsOnly, noBots,
+}, ref) => {
     const [selected, setSelected] = useState<string[]>(() => parseUsernames(value));
     const [query, setQuery] = useState('');
     const [candidates, setCandidates] = useState<User[]>([]);
@@ -152,6 +163,10 @@ export const MemberPicker: React.FC<Props> = ({value, disabled, onChange, placeh
     const [highlightIndex, setHighlightIndex] = useState(0);
     const [dropdownRect, setDropdownRect] = useState<{top: number; left: number; width: number} | null>(null);
     const containerRef = useRef<HTMLDivElement>(null);
+    const selectedRef = useRef(selected);
+    const queryRef = useRef(query);
+    selectedRef.current = selected;
+    queryRef.current = query;
 
     // Track the input container's screen position so the dropdown can
     // render via position:fixed OUTSIDE the parent modal — the modal
@@ -294,12 +309,13 @@ export const MemberPicker: React.FC<Props> = ({value, disabled, onChange, placeh
     }, []);
 
     const commit = (next: string[]) => {
+        selectedRef.current = next;
         setSelected(next);
         onChange(next.join(', '));
     };
 
     const addUser = (username: string) => {
-        if (!username || selected.includes(username)) {
+        if (!username || selectedRef.current.includes(username)) {
             return;
         }
         if (single) {
@@ -313,14 +329,15 @@ export const MemberPicker: React.FC<Props> = ({value, disabled, onChange, placeh
             // of completing the next empty-query candidate.
             setShowDropdown(false);
         } else {
-            commit([...selected, username]);
+            commit([...selectedRef.current, username]);
         }
+        queryRef.current = '';
         setQuery('');
         setCandidates([]);
     };
 
     const removeUser = (username: string) => {
-        commit(selected.filter((u) => u !== username));
+        commit(selectedRef.current.filter((u) => u !== username));
     };
 
     // Badged (assigned-elsewhere) candidates render in a section ABOVE the
@@ -334,6 +351,37 @@ export const MemberPicker: React.FC<Props> = ({value, disabled, onChange, placeh
     const assigned = candidates.filter((u) => badges[u.username]);
     const available = candidates.filter((u) => !badges[u.username]);
     const orderedCandidates = [...assigned, ...available];
+    const orderedCandidatesRef = useRef(orderedCandidates);
+    const highlightIndexRef = useRef(highlightIndex);
+    orderedCandidatesRef.current = orderedCandidates;
+    highlightIndexRef.current = highlightIndex;
+
+    // flush commits a typed-but-unconfirmed name so Submit does not drop it.
+    // Prefers the highlighted autocomplete match when suggestions were open;
+    // otherwise commits the literal typed name. Refs keep this synchronous
+    // across the blur→click race on the submit button.
+    useImperativeHandle(ref, () => ({
+        flush: () => {
+            const pending = queryRef.current.trim().replace(/^@+/, '').trim();
+            if (!pending) {
+                return selectedRef.current.join(', ');
+            }
+            const highlighted = orderedCandidatesRef.current[highlightIndexRef.current];
+            const username = highlighted?.username || pending;
+            if (!selectedRef.current.includes(username)) {
+                if (single) {
+                    commit([username]);
+                } else {
+                    commit([...selectedRef.current, username]);
+                }
+            }
+            queryRef.current = '';
+            setQuery('');
+            setCandidates([]);
+            setShowDropdown(false);
+            return selectedRef.current.join(', ');
+        },
+    }), [onChange, single]);
 
     const handleKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
         // Backspace on empty input removes the last selected user.
@@ -579,4 +627,6 @@ export const MemberPicker: React.FC<Props> = ({value, disabled, onChange, placeh
             ) : null}
         </div>
     );
-};
+});
+
+MemberPicker.displayName = 'MemberPicker';

@@ -173,6 +173,7 @@ func TestOnConfigurationChange_NewApprovalTeamEnsuresEverySharedChannel(t *testi
 		"mattermost-bot-requests",
 		"mattermost-webhook-requests",
 		"mattermost-team-requests",
+		"mattermost-usergroup-requests",
 		"mattermost-audit-requests",
 		"mattermost-bug-reports",
 	}
