@@ -68,6 +68,7 @@ type Plugin struct {
 	// Test seams for bot ownership/state REST calls (nil in production).
 	assignBotFn  func(botUserID, newOwnerID, adminUserID string) error
 	disableBotFn func(botUserID, adminUserID string) error
+	enableBotFn  func(botUserID, adminUserID string) error
 	// updateWebhookOwnerFn reassigns a standalone webhook's creator/owner via
 	// REST (nil in production).
 	updateWebhookOwnerFn func(webhookType, hookID, newOwnerID, adminUserID string) error
