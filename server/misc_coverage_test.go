@@ -289,7 +289,7 @@ func TestOnConfigurationChange_MigratesLegacySuffixMax(t *testing.T) {
 	api.On("KVSet", kvPrefixMaxLenV48, []byte("1")).Return(nil)
 	api.On("KVGet", kvBotComplianceStatementMigrated).Return([]byte("1"), nil).Maybe()
 	api.On("KVGet", kvBotComplianceEnabledPreserveV1).Return([]byte("1"), nil).Maybe()
-	api.On("KVGet", kvNewInstallDefaultsV1).Return([]byte(newInstallDefaultsComplete), nil).Maybe()
+	api.On("KVGet", kvNewInstallDefaultsV1).Return([]byte(newInstallDefaultsDone), nil).Maybe()
 	api.On("KVSetWithOptions", kvSectionDefaultsPersistLockV1, mock.Anything, mock.Anything).Return(true, nil).Maybe()
 	api.On("KVDelete", kvSectionDefaultsPersistLockV1).Return(nil).Maybe()
 	api.On("SavePluginConfig", mock.MatchedBy(func(m map[string]any) bool {
@@ -339,7 +339,7 @@ func TestOnConfigurationChange_SuffixMigrationSaveFailureRetriesLater(t *testing
 	api.On("KVSet", kvPrefixMaxLenV48, []byte("1")).Return(nil)
 	api.On("KVGet", kvBotComplianceStatementMigrated).Return([]byte("1"), nil).Maybe()
 	api.On("KVGet", kvBotComplianceEnabledPreserveV1).Return([]byte("1"), nil).Maybe()
-	api.On("KVGet", kvNewInstallDefaultsV1).Return([]byte(newInstallDefaultsComplete), nil).Maybe()
+	api.On("KVGet", kvNewInstallDefaultsV1).Return([]byte(newInstallDefaultsDone), nil).Maybe()
 	api.On("SavePluginConfig", mock.Anything).Return(testAppErr("save failed"))
 	api.On("KVDelete", kvPrefixMaxLenV48).Return(nil)
 	stubLogLevels(api)
@@ -386,7 +386,7 @@ func TestOnConfigurationChange_NoLegacySuffixMaxJustMarksDone(t *testing.T) {
 	api.On("KVSet", kvPrefixMaxLenV48, []byte("1")).Return(nil)
 	api.On("KVGet", kvBotComplianceStatementMigrated).Return([]byte("1"), nil).Maybe()
 	api.On("KVGet", kvBotComplianceEnabledPreserveV1).Return([]byte("1"), nil).Maybe()
-	api.On("KVGet", kvNewInstallDefaultsV1).Return([]byte(newInstallDefaultsComplete), nil).Maybe()
+	api.On("KVGet", kvNewInstallDefaultsV1).Return([]byte(newInstallDefaultsDone), nil).Maybe()
 	stubLogLevels(api)
 
 	require.NoError(t, p.OnConfigurationChange())

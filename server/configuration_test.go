@@ -131,7 +131,7 @@ func TestOnConfigurationChange_ParsesRequestLimits(t *testing.T) {
 	prior.PerTeamApprovalChannels = true
 	p.setConfiguration(&prior)
 	api.On("GetPluginConfig").Return(map[string]any{}).Maybe()
-	api.On("KVGet", kvNewInstallDefaultsV1).Return([]byte(newInstallDefaultsComplete), nil).Maybe()
+	api.On("KVGet", kvNewInstallDefaultsV1).Return([]byte(newInstallDefaultsDone), nil).Maybe()
 	api.On("KVGet", kvPrefixMaxLenV48).Return([]byte("1"), nil)
 	api.On("KVGet", kvBotComplianceStatementMigrated).Return([]byte("1"), nil).Maybe()
 	api.On("KVGet", kvBotComplianceEnabledPreserveV1).Return([]byte("1"), nil).Maybe()
@@ -164,7 +164,7 @@ func TestOnConfigurationChange_CapsRequestLimits(t *testing.T) {
 	prior.PerTeamApprovalChannels = true
 	p.setConfiguration(&prior)
 	api.On("GetPluginConfig").Return(map[string]any{}).Maybe()
-	api.On("KVGet", kvNewInstallDefaultsV1).Return([]byte(newInstallDefaultsComplete), nil).Maybe()
+	api.On("KVGet", kvNewInstallDefaultsV1).Return([]byte(newInstallDefaultsDone), nil).Maybe()
 	api.On("KVGet", kvPrefixMaxLenV48).Return([]byte("1"), nil)
 	api.On("KVGet", kvBotComplianceStatementMigrated).Return([]byte("1"), nil).Maybe()
 	api.On("KVGet", kvBotComplianceEnabledPreserveV1).Return([]byte("1"), nil).Maybe()
@@ -655,7 +655,7 @@ func TestOnConfigurationChange_SectionDefaultsMergeDoesNotOverwriteLegacyPins(t 
 	}).Return(nil)
 	// Node A already claimed kvNewInstallDefaultsV1; migration KV alone must
 	// not reclassify this as prior (would skip filling missing Allow*).
-	api.On("KVGet", kvNewInstallDefaultsV1).Return([]byte(newInstallDefaultsComplete), nil)
+	api.On("KVGet", kvNewInstallDefaultsV1).Return([]byte(newInstallDefaultsDone), nil)
 	api.On("KVGet", kvPrefixMaxLenV48).Return([]byte("1"), nil).Maybe()
 	api.On("KVGet", kvBotComplianceStatementMigrated).Return([]byte("1"), nil).Maybe()
 	api.On("KVGet", kvBotComplianceEnabledPreserveV1).Return([]byte("1"), nil).Maybe()
