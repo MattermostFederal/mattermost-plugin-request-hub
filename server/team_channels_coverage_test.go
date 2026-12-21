@@ -889,17 +889,17 @@ func TestSeedTAVisibility_UndoesSeedThatNoLongerQualifies(t *testing.T) {
 	p, api := logOnlyPlugin(&configuration{AllowApprovalTeamAdminsForTeamRequests: false})
 	defer api.AssertExpectations(t)
 	ch := &model.Channel{Id: "ch-team", TeamId: "hq", Name: "mattermost-team-requests"}
-	api.On("GetChannelMember", "ch-team", "ta1").Return(nil, notFoundErr()).Once()
 	api.On("CreateTeamMember", "hq", "ta1").Return(&model.TeamMember{}, nil)
+	api.On("GetChannelMember", "ch-team", "ta1").Return(nil, notFoundErr()).Once()
 	api.On("AddChannelMember", "ch-team", "ta1").Return(&model.ChannelMember{}, nil)
-	api.On("GetChannelSidebarCategories", "ta1", "hq").Return(nil, testAppErr("down"))
-	api.On("GetChannelMember", "ch-team", "ta1").Return(&model.ChannelMember{UserId: "ta1"}, nil).Once()
 	api.On("KVGet", taVisibilitySeededKey("ch-team")).Return(nil, nil).Once()
 	api.On("KVCompareAndSet", taVisibilitySeededKey("ch-team"), []byte(nil), []byte(`["ta1"]`)).Return(true, nil).Once()
+	api.On("GetChannelSidebarCategories", "ta1", "hq").Return(nil, testAppErr("down"))
+	api.On("KVGet", taVisibilitySeededKey("ch-team")).Return([]byte(`["ta1"]`), nil).Once()
 	api.On("GetTeamMember", "hq", "ta1").Return(&model.TeamMember{TeamId: "hq", UserId: "ta1", SchemeAdmin: true}, nil)
+	api.On("DeleteChannelMember", "ch-team", "ta1").Return(nil).Once()
 	api.On("KVGet", taVisibilitySeededKey("ch-team")).Return([]byte(`["ta1"]`), nil).Once()
 	api.On("KVCompareAndSet", taVisibilitySeededKey("ch-team"), []byte(`["ta1"]`), []byte(`[]`)).Return(true, nil).Once()
-	api.On("DeleteChannelMember", "ch-team", "ta1").Return(nil).Once()
 	api.On("GetUser", "ta1").Return(&model.User{Id: "ta1"}, nil)
 	api.On("GetChannelMember", "ch-team", "ta1").Return(nil, notFoundErr()).Once()
 
@@ -910,17 +910,16 @@ func TestSeedTAVisibility_RollsBackAddWhenLedgerWriteFails(t *testing.T) {
 	p, api := logOnlyPlugin(&configuration{AllowApprovalTeamAdminsForTeamRequests: true})
 	defer api.AssertExpectations(t)
 	ch := &model.Channel{Id: "ch-team", TeamId: "hq", Name: "mattermost-team-requests"}
-	api.On("GetChannelMember", "ch-team", "ta1").Return(nil, notFoundErr()).Once()
 	api.On("CreateTeamMember", "hq", "ta1").Return(&model.TeamMember{}, nil)
+	api.On("GetChannelMember", "ch-team", "ta1").Return(nil, notFoundErr()).Once()
 	api.On("AddChannelMember", "ch-team", "ta1").Return(&model.ChannelMember{}, nil)
-	api.On("GetChannelSidebarCategories", "ta1", "hq").Return(nil, testAppErr("down"))
-	api.On("GetChannelMember", "ch-team", "ta1").Return(&model.ChannelMember{UserId: "ta1"}, nil).Once()
-	api.On("KVGet", taVisibilitySeededKey("ch-team")).Return(nil, testAppErr("kv down"))
+	api.On("KVGet", taVisibilitySeededKey("ch-team")).Return(nil, testAppErr("kv down")).Once()
 	api.On("DeleteChannelMember", "ch-team", "ta1").Return(nil).Once()
 
 	p.seedTAVisibility(ch, "ta1")
 
 	api.AssertNotCalled(t, "GetTeamMember", mock.Anything, mock.Anything)
+	api.AssertNotCalled(t, "GetChannelSidebarCategories", mock.Anything, mock.Anything)
 }
 
 func TestReconcilePerTeamApprovalAccessForUser_DeleteFailureWarnsAndKeepsLedger(t *testing.T) {
@@ -958,14 +957,14 @@ func TestReconcilePerTeamApprovalAccessForUser_PromotedMidEvictionIsReseeded(t *
 	api.On("KVCompareAndSet", taVisibilitySeededKey("ch-ops"), []byte(`["u1"]`), []byte(`[]`)).Return(true, nil).Once()
 	api.On("DeleteChannelMember", "ch-ops", "u1").Return(nil).Once()
 	api.On("GetUser", "u1").Return(&model.User{Id: "u1"}, nil)
-	// Post-clear recheck, then seedTAVisibility's own lookup.
+	// Post-clear recheck, then ensureSeededMember inside seedTAVisibility.
 	api.On("GetChannelMember", "ch-ops", "u1").Return(nil, notFoundErr()).Twice()
 	api.On("CreateTeamMember", "team-ops", "u1").Return(&model.TeamMember{}, nil)
 	api.On("AddChannelMember", "ch-ops", "u1").Return(&model.ChannelMember{}, nil).Once()
 	api.On("GetChannelSidebarCategories", "u1", "team-ops").Return(nil, testAppErr("down"))
-	api.On("GetChannelMember", "ch-ops", "u1").Return(&model.ChannelMember{UserId: "u1"}, nil).Once()
 	api.On("KVGet", taVisibilitySeededKey("ch-ops")).Return([]byte(`[]`), nil).Once()
 	api.On("KVCompareAndSet", taVisibilitySeededKey("ch-ops"), []byte(`[]`), []byte(`["u1"]`)).Return(true, nil).Once()
+	api.On("KVGet", taVisibilitySeededKey("ch-ops")).Return([]byte(`["u1"]`), nil).Once()
 
 	p.reconcilePerTeamApprovalAccessForUser(&model.User{Id: "u1", Username: "u1"})
 

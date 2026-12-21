@@ -129,7 +129,9 @@ var auditEventSpecs = map[string]auditEventSpec{
 	eventWithdrawn:           {status: historyWithdrawn, card: auditWithdrawn, level: auditLevelDecisions},
 	eventAcknowledged:        {status: historyAcknowledged, card: auditAcknowledged, level: auditLevelDecisions},
 	eventExpired:             {status: historyExpired, card: auditExpired, level: auditLevelDecisions},
-	eventApproveFailed:       {card: auditFailed, level: auditLevelLifecycle, failed: true},
+	// Approve/attach failures on a still-pending request are side notes: they
+	// must not raise the one-card rank above Submitted/Step (see postAuditCard).
+	eventApproveFailed:       {card: auditNote, level: auditLevelLifecycle, failed: true},
 	eventLost:                {status: historyLost, card: auditFailed, level: auditLevelLifecycle, failed: true},
 	eventUndelivered:         {status: historyFailed, card: auditFailed, level: auditLevelLifecycle, failed: true},
 	eventClosedAfterTeardown: {status: historyClosed, card: auditNote, level: auditLevelLifecycle},
@@ -150,7 +152,7 @@ var auditEventSpecs = map[string]auditEventSpec{
 	eventAuditExported:             {level: auditNever},
 	eventAuditBotForensicViewed:    {level: auditNever},
 	eventQuestionnaireAttached:     {card: auditNote, level: auditLevelAll},
-	eventQuestionnaireAttachFailed: {card: auditFailed, level: auditLevelLifecycle, failed: true},
+	eventQuestionnaireAttachFailed: {card: auditNote, level: auditLevelLifecycle, failed: true},
 	// A template change is rare and changes what every later bot request
 	// is asked, so it is posted at the lowest detail level.
 	eventQuestionnaireTemplateChanged: {card: auditNote, level: auditLevelLifecycle},

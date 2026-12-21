@@ -1081,19 +1081,21 @@ func (p *Plugin) seedTAVisibility(ch *model.Channel, userID string) {
 	if ch == nil || userID == "" {
 		return
 	}
-	if _, appErr := p.API.GetChannelMember(ch.Id, userID); appErr == nil {
+	if ch.TeamId != "" {
+		if _, appErr := p.API.CreateTeamMember(ch.TeamId, userID); appErr != nil {
+			p.API.LogDebug("TA visibility: CreateTeamMember",
+				"team_id", ch.TeamId, "user_id", userID, "error", appErr.Error())
+		}
+	}
+	// ensureSeededMember leaves hand-added members unrecorded. A new add is
+	// recorded, or rolled back if the ledger write fails.
+	if !p.ensureSeededMember(ch.Id, userID) {
+		return
+	}
+	if ch.TeamId != "" {
 		p.addChannelToPermissionsCategory(userID, ch.TeamId, ch.Id)
-		return
-	} else if !isNotFound(appErr) {
-		p.API.LogWarn("TA visibility: membership lookup failed; skipping seed",
-			"channel_id", ch.Id, "user_id", userID, "error", appErr.Error())
-		return
 	}
-	p.addUserToApprovalChannel(ch, userID)
-	if _, appErr := p.API.GetChannelMember(ch.Id, userID); appErr != nil {
-		return
-	}
-	if !p.recordSeededMember(ch.Id, userID) {
+	if !p.isTAVisibilitySeeded(ch.Id, userID) {
 		return
 	}
 	qualifies := func() bool { return p.seededTeamAdminQualifies(ch, userID) }

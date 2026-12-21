@@ -295,20 +295,53 @@ func TestPostAuditCard_DoesNotDowngradeFinalCard(t *testing.T) {
 	approved := &model.Post{Id: "card-1", ChannelId: "audit1", UserId: "bot-user-id"}
 	model.ParseMessageAttachment(approved, []*model.MessageAttachment{{Title: "✅ Approved", Text: "done"}})
 	api.On("GetPost", "card-1").Return(approved, nil)
-	api.On("CreatePost", mock.Anything).Return(&model.Post{}, nil).Maybe()
 	var updated int
 	api.On("UpdatePost", mock.Anything).Run(func(args mock.Arguments) {
 		updated++
-		require.Equal(t, "• Audit", extractFirstAttachment(args.Get(0).(*model.Post)).Title)
 	}).Return(&model.Post{Id: "card-1", ChannelId: "audit1"}, nil)
 
 	p.postAuditCard(auditSubmitted, "late submit", "", "req-final")
 	require.Zero(t, updated, "delayed Submitted must not overwrite Approved")
-	api.AssertNotCalled(t, "CreatePost", mock.Anything)
 
-	// Notes after a decision still update (token reminders, etc.).
+	// Notes after a decision post as thread replies; the final card stays put.
+	var replies int
+	api.On("CreatePost", mock.MatchedBy(func(post *model.Post) bool {
+		return post.RootId == "card-1"
+	})).Run(func(args mock.Arguments) {
+		replies++
+		require.Contains(t, args.Get(0).(*model.Post).Message, "token reminder")
+	}).Return(&model.Post{Id: "note-1", ChannelId: "audit1", RootId: "card-1"}, nil).Once()
+
 	p.postAuditCard(auditNote, "token reminder", "", "req-final")
-	require.Equal(t, 1, updated)
+	require.Zero(t, updated, "notes must not UpdatePost a final card")
+	require.Equal(t, 1, replies)
+}
+
+func TestPostAuditCard_SideNoteBeforeCardDoesNotBlockSubmitted(t *testing.T) {
+	api := &plugintest.API{}
+	stubLogLines(api)
+	p := newTestPlugin(api)
+	p.setConfiguration(&configuration{ApprovalTeam: "appteam"})
+	store := fakeKV(api)
+	api.On("GetTeamByName", "appteam").Return(&model.Team{Id: "appteam-id", Name: "appteam"}, nil)
+	api.On("GetChannelByName", "appteam-id", "mattermost-audit-requests", true).Return(pluginChannel("audit1", "mattermost-audit-requests"), nil)
+	api.On("GetConfig").Return(&model.Config{}).Maybe()
+
+	var createdTitles []string
+	api.On("CreatePost", mock.Anything).Run(func(args mock.Arguments) {
+		post := args.Get(0).(*model.Post)
+		if att := extractFirstAttachment(post); att != nil {
+			createdTitles = append(createdTitles, att.Title)
+		}
+	}).Return(&model.Post{Id: "card-1", ChannelId: "audit1"}, nil)
+
+	p.postAuditCard(auditNote, "questionnaire attached", "", "req-q")
+	require.Empty(t, createdTitles, "side note must not create the card before Submitted")
+	require.Empty(t, store[kvAuditCardPrefix+"req-q"])
+
+	p.postAuditCard(auditSubmitted, "submitted", "", "req-q")
+	require.Equal(t, []string{"📨 Submitted"}, createdTitles)
+	require.Equal(t, "card-1", string(store[kvAuditCardPrefix+"req-q"]))
 }
 
 func TestPostAuditCard_StepReplacesRefusedAndRefusedDoesNotClobberStep(t *testing.T) {
@@ -363,7 +396,8 @@ func TestPostAuditCard_RollsBackWhenLookupStoreFails(t *testing.T) {
 	stubLogLines(api)
 	p := newTestPlugin(api)
 	p.setConfiguration(&configuration{ApprovalTeam: "appteam"})
-	api.On("KVSet", kvAuditCardPrefix+"req-roll", []byte("card-new")).Return(testAppErr("kv full"))
+	api.On("KVSetWithOptions", kvAuditCardPrefix+"req-roll", []byte("card-new"), mock.Anything).
+		Return(false, testAppErr("kv full"))
 	fakeKV(api)
 	api.On("GetTeamByName", "appteam").Return(&model.Team{Id: "appteam-id", Name: "appteam"}, nil)
 	api.On("GetChannelByName", "appteam-id", "mattermost-audit-requests", true).Return(pluginChannel("audit1", "mattermost-audit-requests"), nil)

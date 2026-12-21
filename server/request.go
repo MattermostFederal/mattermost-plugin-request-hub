@@ -696,11 +696,16 @@ func (p *Plugin) postAuditCard(kind auditOutcome, body, threadPostID, requestID 
 			existing, getErr := p.API.GetPost(existingID)
 			switch {
 			case getErr == nil && existing != nil && existing.ChannelId == ch.Id:
-				// Lower-rank events must not replace higher-rank cards. Notes
-				// (token reminders) may still refresh a final card. Refused
-				// sits below step progress so a later step can clear it, and a
-				// refused attempt cannot clobber an approved step.
-				if kind != auditNote && auditCardRank(kind) < auditCardRankFromPost(existing) {
+				// Side notes (token reminders, questionnaire attach, approve
+				// failures) must not replace the one card — especially not a
+				// final decision. Post them as thread replies under the card.
+				if auditCardIsSideNote(kind) {
+					p.postAuditCardSideNote(ch.Id, existingID, kind, text)
+					return
+				}
+				// Lower-rank lifecycle events must not replace higher-rank
+				// cards. Refused sits below step so a later step can clear it.
+				if auditCardRank(kind) < auditCardRankFromPost(existing) {
 					return
 				}
 				post.Id = existingID
@@ -714,22 +719,68 @@ func (p *Plugin) postAuditCard(kind auditOutcome, body, threadPostID, requestID 
 			}
 			// Confirmed missing (or moved out of the audit channel): replace below.
 		}
+		// Side notes before the first lifecycle card would raise the rank and
+		// drop Submitted / Step — skip the channel post; history still has it.
+		if auditCardIsSideNote(kind) {
+			return
+		}
 		created, createErr := p.API.CreatePost(post)
 		if createErr != nil {
 			p.API.LogError("audit post failed", "channel_id", ch.Id, "error", createErr.Error())
 			return
 		}
 		if created != nil && created.Id != "" {
-			if setErr := p.API.KVSet(key, []byte(created.Id)); setErr != nil {
+			// Atomic create-if-absent so two nodes that both missed a mapping
+			// do not leave an orphan card.
+			ok, setErr := p.API.KVSetWithOptions(key, []byte(created.Id), model.PluginKVSetOptions{
+				Atomic:   true,
+				OldValue: nil,
+			})
+			if setErr != nil {
 				p.API.LogError("failed to store audit card lookup", "request_id", requestID, "post_id", created.Id, "error", setErr.Error())
-				// Roll back so the next lifecycle event can create a clean card
-				// instead of leaving an untracked duplicate.
 				if delErr := p.API.DeletePost(created.Id); delErr != nil {
 					p.API.LogError("failed to roll back audit card after lookup store failure", "post_id", created.Id, "error", delErr.Error())
+				}
+				return
+			}
+			if !ok {
+				if delErr := p.API.DeletePost(created.Id); delErr != nil {
+					p.API.LogError("failed to roll back losing audit card after concurrent create", "post_id", created.Id, "error", delErr.Error())
 				}
 			}
 		}
 	})
+}
+
+// auditCardIsSideNote reports kinds that annotate a request without moving
+// its lifecycle card title (token reminders, attach notes, approve failures).
+func auditCardIsSideNote(kind auditOutcome) bool {
+	switch kind {
+	case auditNote, auditMessage:
+		return true
+	default:
+		return false
+	}
+}
+
+// postAuditCardSideNote posts a short reply under the request's audit card.
+func (p *Plugin) postAuditCardSideNote(channelID, cardPostID string, kind auditOutcome, text string) {
+	_, title := auditCardStyle(kind)
+	body := strings.TrimSpace(text)
+	if body == "" {
+		body = title
+	} else {
+		body = title + " — " + body
+	}
+	reply := &model.Post{
+		UserId:    p.botUserID,
+		ChannelId: channelID,
+		RootId:    cardPostID,
+		Message:   body,
+	}
+	if _, err := p.API.CreatePost(reply); err != nil {
+		p.API.LogError("audit card side note failed", "channel_id", channelID, "root_id", cardPostID, "error", err.Error())
+	}
 }
 
 func auditCardStyle(kind auditOutcome) (color, title string) {
@@ -764,7 +815,8 @@ func auditCardStyle(kind auditOutcome) (color, title string) {
 // auditCardRank orders lifecycle card updates. A lower-rank event must not
 // overwrite a higher-rank card (e.g. delayed Submitted after Approved).
 // Refused sits below step so a valid step can replace a refused attempt, and a
-// refused attempt cannot replace an approved step.
+// refused attempt cannot replace an approved step. Partial / Failed are final
+// outcomes (rank 30). Side notes use auditCardIsSideNote and never compete.
 func auditCardRank(kind auditOutcome) int {
 	switch kind {
 	case auditSubmitted:
@@ -773,9 +825,7 @@ func auditCardRank(kind auditOutcome) int {
 		return 15
 	case auditStepApproved:
 		return 20
-	case auditPartial, auditFailed, auditMessage, auditNote:
-		return 25
-	case auditApproved, auditDenied, auditWithdrawn, auditAcknowledged, auditExpired:
+	case auditApproved, auditDenied, auditWithdrawn, auditAcknowledged, auditExpired, auditPartial, auditFailed:
 		return 30
 	default:
 		return 15
@@ -794,9 +844,8 @@ func auditCardRankFromPost(post *model.Post) int {
 		return 15
 	case "☑️ Step approved":
 		return 20
-	case "⚠️ Approved with problems", "⚠️ Failed", "💬 Message", "• Audit":
-		return 25
-	case "✅ Approved", "❌ Denied", "↩️ Withdrawn", "✅ Acknowledged", "⌛ Expired":
+	case "✅ Approved", "❌ Denied", "↩️ Withdrawn", "✅ Acknowledged", "⌛ Expired",
+		"⚠️ Approved with problems", "⚠️ Failed":
 		return 30
 	default:
 		return 0

@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"net/http"
 	"strings"
 	"testing"
 
@@ -23,6 +24,22 @@ func stubTwoStepSeedChannels(api *plugintest.API, teamID, creator string) (bot, 
 	return bot, webhook, audit
 }
 
+// stubTwoStepSeedAdds stubs GetUser + ensureSeededMember ledger writes for
+// addUserToTwoStepApprovalChannels / sync paths.
+func stubTwoStepSeedAdds(api *plugintest.API, userIDs ...string) {
+	notFound := model.NewAppError("test", "not_found", nil, "", http.StatusNotFound)
+	for _, id := range userIDs {
+		api.On("GetUser", id).Return(&model.User{Id: id}, nil).Maybe()
+		api.On("GetChannelMember", mock.Anything, id).Return(nil, notFound).Maybe()
+	}
+	api.On("KVGet", mock.MatchedBy(func(key string) bool {
+		return strings.HasPrefix(key, kvTAVisibilitySeededPrefix)
+	})).Return(nil, nil).Maybe()
+	api.On("KVCompareAndSet", mock.MatchedBy(func(key string) bool {
+		return strings.HasPrefix(key, kvTAVisibilitySeededPrefix)
+	}), mock.Anything, mock.Anything).Return(true, nil).Maybe()
+}
+
 func TestAddUserToTwoStepApprovalChannels_AddsTeamAndChannelMembers(t *testing.T) {
 	api := &plugintest.API{}
 	stubLogs(api)
@@ -38,6 +55,7 @@ func TestAddUserToTwoStepApprovalChannels_AddsTeamAndChannelMembers(t *testing.T
 	api.On("GetTeamByName", "appteam").Return(team, nil)
 	stubApprovalTeamRecord(api)
 	botCh, _, _ := stubTwoStepSeedChannels(api, "tid", "bot-user-id")
+	stubTwoStepSeedAdds(api, "groot")
 	api.On("CreateTeamMember", "tid", "groot").Return(&model.TeamMember{}, nil).Times(3)
 	api.On("AddChannelMember", "bot-ch", "groot").Return(&model.ChannelMember{}, nil).Once()
 	api.On("AddChannelMember", "wh-ch", "groot").Return(&model.ChannelMember{}, nil).Once()
@@ -81,6 +99,7 @@ func TestSyncTwoStepApproverChannels_SeedsSecurityGroupMembers(t *testing.T) {
 	api.On("GetGroupMemberUsers", "g-sec", 0, 100).Return([]*model.User{{Id: "groot"}, {Id: "dual"}}, nil)
 	// system-approvers missing → user-scan fallback
 	api.On("GetUsers", mock.Anything).Return([]*model.User{}, nil).Maybe()
+	stubTwoStepSeedAdds(api, "groot", "dual")
 	api.On("CreateTeamMember", "tid", mock.Anything).Return(&model.TeamMember{}, nil).Maybe()
 	api.On("AddChannelMember", mock.Anything, mock.Anything).Return(&model.ChannelMember{}, nil).Maybe()
 	api.On("GetChannel", mock.Anything).Return(botCh, nil).Maybe()
@@ -175,6 +194,7 @@ func TestReconcileTwoStepApproverChannels_UsesGroupMembersOnly(t *testing.T) {
 	api.On("GetGroups", mock.Anything, mock.Anything, mock.Anything, mock.Anything).Return([]*model.Group{}, nil).Maybe()
 	api.On("GetGroupsBySource", mock.Anything).Return([]*model.Group{}, nil).Maybe()
 	api.On("GetGroupMemberUsers", "g-sec", 0, 100).Return([]*model.User{{Id: "readded"}}, nil)
+	stubTwoStepSeedAdds(api, "readded")
 	// Must not fall back to GetUsers on the light path.
 	api.On("CreateTeamMember", "tid", "readded").Return(&model.TeamMember{}, nil).Maybe()
 	api.On("AddChannelMember", "bot-ch", "readded").Return(&model.ChannelMember{}, nil).Once()
@@ -183,17 +203,6 @@ func TestReconcileTwoStepApproverChannels_UsesGroupMembersOnly(t *testing.T) {
 	api.On("GetChannel", mock.Anything).Return(botCh, nil).Maybe()
 	api.On("GetChannelSidebarCategories", mock.Anything, mock.Anything).Return(nil, testAppErr("none")).Maybe()
 	api.On("CreateChannelSidebarCategory", mock.Anything, mock.Anything, mock.Anything).Return(nil, nil).Maybe()
-	// Eviction pass: channel already only has the pool member + bot.
-	api.On("GetChannelMembers", "bot-ch", 0, 100).Return(model.ChannelMembers{
-		{UserId: "readded"}, {UserId: "bot"},
-	}, nil)
-	api.On("GetChannelMembers", "wh-ch", 0, 100).Return(model.ChannelMembers{
-		{UserId: "readded"}, {UserId: "bot"},
-	}, nil)
-	api.On("GetChannelMembers", "audit-ch", 0, 100).Return(model.ChannelMembers{
-		{UserId: "readded"}, {UserId: "bot"},
-	}, nil)
-	api.On("GetUser", "readded").Return(&model.User{Id: "readded"}, nil).Maybe()
 	api.On("GetTeamMember", "tid", "readded").Return(&model.TeamMember{UserId: "readded", Roles: model.TeamUserRoleId}, nil).Maybe()
 	api.On("GetGroupsForUser", "readded").Return([]*model.Group{{Id: "g-sec", Name: &secName}}, nil).Maybe()
 
@@ -208,6 +217,14 @@ func TestReconcileTwoStepApproverChannels_UsesGroupMembersOnly(t *testing.T) {
 
 func TestEvictStaleTwoStepApproverChannelMembers_RemovesDemotedKeepsAdmins(t *testing.T) {
 	api := &plugintest.API{}
+	// Ledger stubs must land before stubLogs: stubLogs registers a catch-all
+	// ta_vis_seeded KVGet that returns nil, and testify takes the first match.
+	botSeed := []byte(`["demoted","sysadmin","teamadmin","still-in"]`)
+	api.On("KVGet", taVisibilitySeededKey("bot-ch")).Return(botSeed, nil)
+	api.On("KVGet", taVisibilitySeededKey("wh-ch")).Return(nil, nil)
+	api.On("KVGet", taVisibilitySeededKey("audit-ch")).Return(nil, nil)
+	api.On("KVCompareAndSet", taVisibilitySeededKey("bot-ch"), botSeed, []byte(`["sysadmin","teamadmin","still-in"]`)).Return(true, nil).Maybe()
+
 	stubLogs(api)
 	p := newTestPlugin(api)
 	p.botUserID = "bot"
@@ -233,8 +250,6 @@ func TestEvictStaleTwoStepApproverChannelMembers_RemovesDemotedKeepsAdmins(t *te
 		{UserId: "teamadmin"},
 		{UserId: "still-in"},
 	}, nil)
-	api.On("GetChannelMembers", "wh-ch", 0, 100).Return(model.ChannelMembers{}, nil)
-	api.On("GetChannelMembers", "audit-ch", 0, 100).Return(model.ChannelMembers{}, nil)
 
 	api.On("GetUser", "demoted").Return(&model.User{Id: "demoted", Username: "demoted"}, nil)
 	api.On("GetUser", "sysadmin").Return(&model.User{Id: "sysadmin", Username: "sys", Roles: model.SystemAdminRoleId}, nil)
@@ -251,6 +266,7 @@ func TestEvictStaleTwoStepApproverChannelMembers_RemovesDemotedKeepsAdmins(t *te
 	api.On("GetGroupsForUser", "teamadmin").Return([]*model.Group{}, nil).Maybe()
 
 	api.On("DeleteChannelMember", "bot-ch", "demoted").Return(nil).Once()
+	api.On("GetChannelMember", "bot-ch", "demoted").Return(nil, model.NewAppError("test", "not_found", nil, "", http.StatusNotFound)).Maybe()
 
 	p.evictStaleTwoStepApproverChannelMembers()
 
@@ -263,6 +279,16 @@ func TestEvictStaleTwoStepApproverChannelMembers_RemovesDemotedKeepsAdmins(t *te
 
 func TestReconcileTwoStepAccessForUser_EvictsWhenDemoted(t *testing.T) {
 	api := &plugintest.API{}
+	// Before stubLogs so these beat the catch-all empty-ledger KVGet.
+	notFound := model.NewAppError("test", "not_found", nil, "", http.StatusNotFound)
+	for _, ch := range []string{"bot-ch", "wh-ch", "audit-ch"} {
+		api.On("KVGet", taVisibilitySeededKey(ch)).Return([]byte(`["demoted"]`), nil)
+		api.On("KVCompareAndSet", taVisibilitySeededKey(ch), []byte(`["demoted"]`), []byte(`[]`)).Return(true, nil)
+		api.On("DeleteChannelMember", ch, "demoted").Return(nil).Once()
+		api.On("GetChannelMember", ch, "demoted").Return(nil, notFound).Maybe()
+		api.On("GetUser", "demoted").Return(&model.User{Id: "demoted", Username: "demoted"}, nil).Maybe()
+	}
+
 	stubLogs(api)
 	p := newTestPlugin(api)
 	p.setConfiguration(&configuration{
@@ -280,9 +306,6 @@ func TestReconcileTwoStepAccessForUser_EvictsWhenDemoted(t *testing.T) {
 	stubTwoStepSeedChannels(api, "tid", "bot-user-id")
 	api.On("GetTeamMember", "tid", "demoted").Return(&model.TeamMember{UserId: "demoted", Roles: model.TeamUserRoleId}, nil)
 	api.On("GetGroupsForUser", "demoted").Return([]*model.Group{}, nil)
-	api.On("DeleteChannelMember", "bot-ch", "demoted").Return(nil).Once()
-	api.On("DeleteChannelMember", "wh-ch", "demoted").Return(nil).Once()
-	api.On("DeleteChannelMember", "audit-ch", "demoted").Return(nil).Once()
 
 	p.reconcileTwoStepAccessForUser(&model.User{Id: "demoted", Username: "demoted"})
 
@@ -311,6 +334,7 @@ func TestEnsureTwoStepApproverChannelAccess_SecurityGroupMember(t *testing.T) {
 	stubSyncedGroup(api, "security-approvers", "g-sec")
 	stubSyncedGroup(api, "system-approvers", "g-sys")
 	botCh, _, _ := stubTwoStepSeedChannels(api, "tid", "bot-user-id")
+	stubTwoStepSeedAdds(api, "groot")
 	api.On("CreateTeamMember", "tid", "groot").Return(&model.TeamMember{}, nil).Maybe()
 	api.On("AddChannelMember", "bot-ch", "groot").Return(&model.ChannelMember{}, nil).Once()
 	api.On("AddChannelMember", "wh-ch", "groot").Return(&model.ChannelMember{}, nil).Once()
