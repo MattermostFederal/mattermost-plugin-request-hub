@@ -19,311 +19,385 @@
         "bundle_path": "webapp/dist/main.js"
     },
     "settings_schema": {
-        "header": "## Mattermost Request Hub\n\nGovernance plugin: non-admins request channel creation, Channel Admin promotion, Team Admin promotion, team creation, team membership, guest invites, bot accounts, and incoming/outgoing webhooks, all via /mattermost-request-hub or the sidebar UI. Requests route to the appropriate approval channel; System Admins (and optionally Team Admins) approve or deny with full two-way messaging.\n\n**Bot and webhook requests use two-step approval**: one security approver and one system approver, identified by the User Attributes configured below.\n\n**Breaking change:** plugin ID changed in 0.5.0. Uninstall the previous Mattermost Request Hub / channel-requests bundle before installing this one (settings and pending KV tickets do not migrate).\n\n### Approval channel routing\n\nThe plugin auto-creates these private channels in the approval team on first use:\n\n| Request type | Auto-created channel |\n|---|---|\n| Channel creation, Channel Admin | Mattermost: Channel Requests (root or per-team) |\n| Bot account creation | mattermost-bot-requests |\n| Incoming / outgoing webhooks | mattermost-webhook-requests |\n| Team creation, Team Admin, team member, guest | mattermost-team-requests |\n| Audit log | mattermost-audit-requests |\n\nAll channels are seeded with System Admins automatically. Configure the root approval team below, then set up channel domain prefixes.\n\n[View the documentation](/plugins/com.mattermostfederal.mattermost-plugin-request-hub/public/help/docs.html)",
+        "header": "## Mattermost Request Hub\n\nGovernance plugin: non-admins request channel creation, Channel Admin promotion, Team Admin promotion, team creation, team membership, guest invites, bot accounts, and incoming/outgoing webhooks, all via /mattermost-request-hub or the sidebar UI. Requests route to the appropriate approval channel; System Admins (and optionally Team Admins) approve or deny with full two-way messaging.\n\n**Bot and webhook requests use two-step approval**: a security approver, then a System Admin. The security pool is a Mattermost user group by default, or a User Attribute (CPA); pick one under **Two-step approval** below.\n\n**Breaking change:** plugin ID changed in 0.5.0. Uninstall the previous Mattermost Request Hub / channel-requests bundle before installing this one (settings and pending KV tickets do not migrate).\n\n### Approval channel routing\n\nThe plugin auto-creates these private channels in the approval team on first use:\n\n| Request type | Auto-created channel |\n|---|---|\n| Channel creation, Channel Admin | Mattermost: Channel Requests (root or per-team) |\n| Bot account creation | mattermost-bot-requests |\n| Incoming / outgoing webhooks | mattermost-webhook-requests |\n| Team creation, Team Admin, team member, guest | mattermost-team-requests |\n| Audit log | mattermost-audit-requests |\n\nAll channels are seeded with System Admins automatically. Set the approval team under **Approval routing** below, then define channel domain prefixes.\n\n[View the documentation](/plugins/com.mattermostfederal.mattermost-plugin-request-hub/public/help/docs.html)",
         "settings": [
             {
-                "key": "AllowChannelRequests",
-                "display_name": "Allow channel requests",
-                "type": "bool",
-                "default": true,
-                "help_text": "When enabled, users can request the creation of new channels. Turn this off to hide channel-request entry points and reject submissions."
-            },
-            {
-                "key": "AllowChannelAdminRequests",
-                "display_name": "Allow channel admin requests",
-                "type": "bool",
-                "default": true,
-                "help_text": "When enabled, members can request Channel Admin promotion on an existing channel."
-            },
-            {
-                "key": "AllowTeamRequests",
-                "display_name": "Allow team requests",
-                "type": "bool",
-                "default": true,
-                "help_text": "When enabled, users can request the creation of new teams for admin approval. Also shows a + on the team rail for non-System Admins when native Create Team is hidden."
-            },
-            {
-                "key": "AllowTeamAdminRequests",
-                "display_name": "Allow team admin requests",
-                "type": "bool",
-                "default": true,
-                "help_text": "When enabled, users can request Team Admin promotion on a team they belong to."
-            },
-            {
-                "key": "AllowTeamMemberRequests",
-                "display_name": "Allow team member requests",
-                "type": "bool",
-                "default": true,
-                "help_text": "When enabled, users can request that existing Mattermost users be added to a team. Routed to mattermost-team-requests for System Admin approval."
-            },
-            {
-                "key": "AllowTeamGuestRequests",
-                "display_name": "Allow team guest requests",
-                "type": "bool",
-                "default": false,
-                "help_text": "When enabled, users can request a guest invite to a team. Email is required. On approval, Mattermost emails a channel-scoped guest invitation (InviteGuestsToTeam), not a regular team signup link. Requires Guest Accounts enabled. Routed to mattermost-team-requests."
-            },
-            {
-                "key": "AllowBotTokenRequests",
-                "display_name": "Allow bot account requests",
-                "type": "bool",
-                "default": true,
-                "help_text": "When enabled, users can request a bot account (optional token and webhooks). Bot requests require two-step approval (security + system)."
-            },
-            {
-                "key": "BotComplianceEnabled",
-                "display_name": "Require bot Terms acceptance",
-                "type": "bool",
-                "default": false,
-                "help_text": "Opt in: when enabled, a bot requester must accept the Terms document before the request is submitted. Choose built-in defaults or your own sections below. Acceptance time and exact text are kept with the request and in audit history. Agents (MCP) can't submit bot requests while this is on."
-            },
-            {
-                "key": "BotComplianceSections",
-                "display_name": "Bot Terms",
+                "key": "DocsBanner",
+                "display_name": "",
                 "type": "custom",
-                "default": "",
-                "help_text": "Shown when Require bot Terms acceptance is on. Use the built-in pack, or switch to Custom and edit title/body sections. Requesters see one scrollable Terms page (not one page per section). Leave Custom empty only while using built-in. Changing Terms does not rewrite what earlier requesters accepted."
-            },
+                "help_text": "See the [plugin documentation](/plugins/com.mattermostfederal.mattermost-plugin-request-hub/public/help/docs.html) for setup, approval routing, commands and troubleshooting."
+            }
+        ],
+        "sections": [
             {
-                "key": "BotQuestionnaireRequired",
-                "display_name": "Require bot questionnaire",
-                "type": "bool",
-                "default": false,
-                "help_text": "When enabled, a bot request must attach the completed bot questionnaire (a fillable PDF the bot form prefills). Its answers are read from the PDF, shown on the approval card and in the approval thread, and kept with the request. The slash command and Agents (MCP) can't submit bot requests while this is on. When disabled, attaching it is optional."
-            },
-            {
-                "key": "BotQuestionnaireRenewalDays",
-                "display_name": "Bot questionnaire renewal (days)",
-                "type": "text",
-                "default": "30",
-                "help_text": "While the bot questionnaire is required, every bot Request Hub created must answer the current template. When the template changes (or a bot has no questionnaire on file), its owner and backup owner are asked to renew it from Request Hub, and reminded daily. A renewal is approved like a new bot request. A bot not renewed within this many days is deactivated, and approving its renewal reactivates it. At most 3650. 0 means bots are never deactivated: owners are only reminded."
-            },
-            {
-                "key": "BotQuestionnaireTemplate",
-                "display_name": "Bot questionnaire template",
-                "type": "custom",
-                "default": "",
-                "help_text": "The fillable PDF bot requesters download and attach. Upload your own to ask your own questions: each field's tooltip is the question, and its Required checkbox says whether it must be answered. See the admin guide for the field names that are prefilled from the bot form."
-            },
-            {
-                "key": "BotQuestionnaireCardFields",
-                "display_name": "Bot questionnaire card fields",
-                "type": "text",
-                "default": "data",
-                "help_text": "Field names from the questionnaire template whose answers are shown on the approval card and in the security spreadsheet export, separated by commas (at most 6). Every answer is always posted in the approval thread."
-            },
-            {
-                "key": "AllowWebhookRequests",
-                "display_name": "Allow webhook requests",
-                "type": "bool",
-                "default": true,
-                "help_text": "When enabled, users can request incoming or outgoing webhooks. Webhook requests require two-step approval (security + system)."
-            },
-            {
-                "key": "AllowBugReportRequests",
-                "display_name": "Allow bug and feedback reports",
-                "type": "bool",
-                "default": true,
-                "help_text": "When enabled, any user can file a bug or feedback report about Request Hub. Reports post to Mattermost: Bug Reports (System Admins only) for acknowledge (not approve/deny). Thread replies relay both ways after acknowledge."
-            },
-            {
-                "key": "AllowBotTransferRequests",
-                "display_name": "Allow bot transfer / retire requests",
-                "type": "bool",
-                "default": true,
-                "help_text": "When enabled, the owner of an RH-managed bot (or anyone eligible under the transfer policy) can request to transfer it to a new owner or retire it. Requires two-step approval (security + system). Mattermost core already notifies System Admins when a bot owner is deactivated; use this Request Hub flow for the governed handoff."
-            },
-            {
-                "key": "AllowWebhookTransferRequests",
-                "display_name": "Allow webhook transfer / retire requests",
-                "type": "bool",
-                "default": true,
-                "help_text": "When enabled, the owner of an RH-managed standalone webhook (or anyone eligible under the transfer policy) can request to reassign or retire it. Requires two-step approval (security + system)."
-            },
-            {
-                "key": "TwoStepApproverMode",
-                "display_name": "Bot/webhook two-step approver mode",
-                "type": "custom",
-                "default": "attribute",
-                "help_text": "Bot/webhook requests need two distinct people: (1) a security reviewer from the pool below, then (2) a System Admin. Default is User Attributes (CPA). User Groups is an alternative when LDAP/synced groups are available. System Admins only is a setup backup where one System Admin can complete both steps."
-            },
-            {
-                "key": "SecurityApproverAttribute",
-                "display_name": "Security approver attribute",
-                "type": "custom",
-                "default": "security_approver",
-                "help_text": "Shown when mode is User Attributes. CPA / User Attribute name for the security review. Required: System Admins do not cover this step. Default is security_approver even if that attribute is not created yet."
-            },
-            {
-                "key": "SecurityApproverGroup",
-                "display_name": "Security approver user group",
-                "type": "custom",
-                "default": "security-approvers",
-                "help_text": "Shown when mode is User Groups. Mattermost user group whose members must complete the security review (LDAP/plugin-synced, or a custom group when Allow custom approver groups is on). Required: System Admins do not cover this step. Default is security-approvers even if that group is not created yet."
-            },
-            {
-                "key": "AllowCustomApproverGroups",
-                "display_name": "Allow custom approver groups",
-                "type": "bool",
-                "default": false,
-                "help_text": "Used when mode is User Groups. Off by default: only LDAP and plugin-synced groups are used. When on, a Mattermost custom group can be the security pool: anyone who can manage that group's members can make themselves a security approver, so lock down Custom Groups permissions (System Console > User Management > Permissions)."
-            },
-            {
-                "key": "ApprovalTeam",
-                "display_name": "Approval team",
-                "type": "custom"
-            },
-            {
-                "key": "PerTeamApprovalChannels",
-                "display_name": "Per-team approval channels",
-                "type": "bool",
-                "default": true,
-                "help_text": "When enabled (default), the plugin auto-creates a dedicated approval channel (mattermost-channel-requests) in each team that has at least one Team Admin or System Admin member. Channel and Channel Admin requests from that team route there instead of the primary approval team's root channel. All ticket channels (including Mattermost: Team Requests) are kept in a managed sidebar category named Mattermost: Request Hub."
-            },
-            {
-                "key": "AllowTeamAdminApprovers",
-                "display_name": "Team Admins can approve requests",
-                "type": "bool",
-                "help_text": "When enabled, Team Admins of the approval team can approve or deny channel-creation requests in addition to System Admins. Team Admins of the team a channel is requested in can always act on that request. Channel Admin requests are always reviewed by System Admins and the Team Admins of the channel's own team, whatever this is set to. Nobody but a System Admin can approve their own request."
-            },
-            {
-                "key": "AllowApprovalTeamAdminsForTeamRequests",
-                "display_name": "Approval team's Team Admins can approve team and Team Admin requests",
-                "type": "bool",
-                "default": false,
-                "help_text": "When enabled, Team Admins of the approval team can approve or deny team creation and Team Admin requests in addition to System Admins, and are added to the Mattermost: Team Requests channel. Warning: they can then make anyone a Team Admin on any team, including teams they don't belong to. That is close to System Admin trust, so turn this on only where System Admins are scarce and you trust those Team Admins fully. Nobody but a System Admin can approve their own request."
-            },
-            {
-                "key": "ChannelNamePrefixes",
-                "display_name": "Channel domain prefixes",
-                "type": "custom",
-                "help_text": "Structured editor: define allowed channel prefixes (team-, project-, etc.) with descriptions and suffix rules. Requesters pick from a dropdown; the resulting channel URL is prefix+suffix."
-            },
-            {
-                "key": "ChannelPrefixDefaults",
-                "display_name": "Channel defaults per prefix",
-                "type": "custom",
-                "help_text": "Optional settings for every channel requested with a prefix: always public or always private, a purpose used when the requester leaves it blank, a channel header, and default members added on approval if they are on the channel's team."
-            },
-            {
-                "key": "EnableMCP",
-                "display_name": "Offer tools to Agents",
-                "type": "bool",
-                "default": false,
-                "help_text": "When true, the Mattermost Agents plugin can list prefixes, file requests of every type on a user's behalf and look up pending ones, under the same rules and per-type settings as the request forms. Every request goes to the approvers, including System Admins' requests. Agents can never approve or deny. Takes effect on save; per-tool access is managed in Agents' System Console."
-            },
-            {
-                "key": "MaxPendingRequestsPerUser",
-                "display_name": "Pending requests per user",
-                "type": "text",
-                "default": "5",
-                "help_text": "How many requests of each type one user can have waiting for review, up to 1000. Each type is counted separately. 0 means no limit."
-            },
-            {
-                "key": "RequestExpiryDays",
-                "display_name": "Request expiry (days)",
-                "type": "text",
-                "default": "30",
-                "help_text": "Pending requests older than this can no longer be approved, and stop counting toward the per-user limit. At most 3650. 0 means requests never expire. Applies to existing requests too."
-            },
-            {
-                "key": "BotTokenLifetimeMonths",
-                "display_name": "Bot token lifetime",
-                "type": "dropdown",
-                "default": "12",
-                "help_text": "How long an access token issued with an approved bot request stays valid. From a month before it expires, the requester gets a weekly reminder, and daily in the last week; System Admins get them if the requester's account is gone. Only affects tokens issued after the change; this is not the request expiry above. Needs Mattermost 11.9 or later: on older servers tokens never expire and no reminders are sent.",
-                "options": [
+                "key": "ApprovalRouting",
+                "title": "Approval routing",
+                "header": "Pick the team that hosts the approval channels, and who besides System Admins can approve.",
+                "settings": [
                     {
-                        "display_name": "1 month",
-                        "value": "1"
+                        "key": "ApprovalTeam",
+                        "display_name": "Approval team",
+                        "type": "custom"
                     },
                     {
-                        "display_name": "2 months",
-                        "value": "2"
+                        "key": "PerTeamApprovalChannels",
+                        "display_name": "Per-team approval channels",
+                        "type": "bool",
+                        "default": true,
+                        "help_text": "When enabled (default), the plugin auto-creates a dedicated approval channel (mattermost-channel-requests) in each team that has at least one Team Admin or System Admin member. Channel and Channel Admin requests from that team route there instead of the primary approval team's root channel. All ticket channels (including Mattermost: Team Requests) are kept in a managed sidebar category named Mattermost: Request Hub."
                     },
                     {
-                        "display_name": "3 months",
-                        "value": "3"
+                        "key": "AllowTeamAdminApprovers",
+                        "display_name": "Team Admins can approve requests",
+                        "type": "bool",
+                        "help_text": "When enabled, Team Admins of the approval team can approve or deny channel-creation requests in addition to System Admins. Team Admins of the team a channel is requested in can always act on that request. Channel Admin requests are always reviewed by System Admins and the Team Admins of the channel's own team, whatever this is set to. Nobody but a System Admin can approve their own request."
                     },
                     {
-                        "display_name": "4 months",
-                        "value": "4"
-                    },
-                    {
-                        "display_name": "5 months",
-                        "value": "5"
-                    },
-                    {
-                        "display_name": "6 months",
-                        "value": "6"
-                    },
-                    {
-                        "display_name": "7 months",
-                        "value": "7"
-                    },
-                    {
-                        "display_name": "8 months",
-                        "value": "8"
-                    },
-                    {
-                        "display_name": "9 months",
-                        "value": "9"
-                    },
-                    {
-                        "display_name": "10 months",
-                        "value": "10"
-                    },
-                    {
-                        "display_name": "11 months",
-                        "value": "11"
-                    },
-                    {
-                        "display_name": "12 months",
-                        "value": "12"
+                        "key": "AllowApprovalTeamAdminsForTeamRequests",
+                        "display_name": "Approval team's Team Admins can approve team and Team Admin requests",
+                        "type": "bool",
+                        "default": false,
+                        "help_text": "When enabled, Team Admins of the approval team can approve or deny team creation and Team Admin requests in addition to System Admins, and are added to the Mattermost: Team Requests channel. Warning: they can then make anyone a Team Admin on any team, including teams they don't belong to. That is close to System Admin trust, so turn this on only where System Admins are scarce and you trust those Team Admins fully. Nobody but a System Admin can approve their own request."
                     }
                 ]
             },
             {
-                "key": "AuditChannelDetail",
-                "display_name": "Audit channel detail",
-                "type": "dropdown",
-                "default": "lifecycle",
-                "help_text": "How much the plugin posts to the Mattermost: Audit Requests channel. This only changes the channel: every event on every request is always kept in the request history (see /mattermost-request-hub audit and the audit export) and sent to the server audit log, whatever is chosen here.",
-                "options": [
+                "key": "AllowedRequests",
+                "title": "Allowed request types",
+                "header": "Turn each request type on or off. Off hides its entry points and rejects new submissions.",
+                "settings": [
                     {
-                        "display_name": "Decisions only (approved, denied, expired)",
-                        "value": "decisions"
+                        "key": "AllowChannelRequests",
+                        "display_name": "Channel creation",
+                        "type": "bool",
+                        "default": true,
+                        "help_text": "When enabled, users can request the creation of new channels. Turn this off to hide channel-request entry points and reject submissions."
                     },
                     {
-                        "display_name": "Every lifecycle event (submissions, approval steps, failures)",
-                        "value": "lifecycle"
+                        "key": "AllowChannelAdminRequests",
+                        "display_name": "Channel Admin promotion",
+                        "type": "bool",
+                        "default": true,
+                        "help_text": "When enabled, members can request Channel Admin promotion on an existing channel."
                     },
                     {
-                        "display_name": "Everything, including refusals and every relayed message",
-                        "value": "all"
+                        "key": "AllowTeamRequests",
+                        "display_name": "Team creation",
+                        "type": "bool",
+                        "default": true,
+                        "help_text": "When enabled, users can request the creation of new teams for admin approval. Also shows a + on the team rail for non-System Admins when native Create Team is hidden."
+                    },
+                    {
+                        "key": "AllowTeamAdminRequests",
+                        "display_name": "Team Admin promotion",
+                        "type": "bool",
+                        "default": true,
+                        "help_text": "When enabled, users can request Team Admin promotion on a team they belong to."
+                    },
+                    {
+                        "key": "AllowTeamMemberRequests",
+                        "display_name": "Team membership",
+                        "type": "bool",
+                        "default": true,
+                        "help_text": "When enabled, users can request that existing Mattermost users be added to a team. Routed to mattermost-team-requests for System Admin approval."
+                    },
+                    {
+                        "key": "AllowTeamGuestRequests",
+                        "display_name": "Guest invites",
+                        "type": "bool",
+                        "default": false,
+                        "help_text": "When enabled, users can request a guest invite to a team. Email is required. On approval, Mattermost emails a channel-scoped guest invitation (InviteGuestsToTeam), not a regular team signup link. Requires Guest Accounts enabled. Routed to mattermost-team-requests."
+                    },
+                    {
+                        "key": "AllowBotTokenRequests",
+                        "display_name": "Bot accounts",
+                        "type": "bool",
+                        "default": true,
+                        "help_text": "When enabled, users can request a bot account (optional token and webhooks). Bot requests require two-step approval (security + system)."
+                    },
+                    {
+                        "key": "AllowWebhookRequests",
+                        "display_name": "Webhooks",
+                        "type": "bool",
+                        "default": true,
+                        "help_text": "When enabled, users can request incoming or outgoing webhooks. Webhook requests require two-step approval (security + system)."
+                    },
+                    {
+                        "key": "AllowBugReportRequests",
+                        "display_name": "Bug and feedback reports",
+                        "type": "bool",
+                        "default": true,
+                        "help_text": "When enabled, any user can file a bug or feedback report about Request Hub. Reports post to Mattermost: Bug Reports (System Admins only) for acknowledge (not approve/deny). Thread replies relay both ways after acknowledge."
+                    },
+                    {
+                        "key": "AllowBotTransferRequests",
+                        "display_name": "Bot transfer / retire",
+                        "type": "bool",
+                        "default": true,
+                        "help_text": "When enabled, the owner of an RH-managed bot (or anyone eligible under the transfer policy) can request to transfer it to a new owner or retire it. Requires two-step approval (security + system). Mattermost core already notifies System Admins when a bot owner is deactivated; use this Request Hub flow for the governed handoff."
+                    },
+                    {
+                        "key": "AllowWebhookTransferRequests",
+                        "display_name": "Webhook transfer / retire",
+                        "type": "bool",
+                        "default": true,
+                        "help_text": "When enabled, the owner of an RH-managed standalone webhook (or anyone eligible under the transfer policy) can request to reassign or retire it. Requires two-step approval (security + system)."
                     }
                 ]
             },
             {
-                "key": "AllowDirectAuditExport",
-                "display_name": "Allow direct audit export",
-                "type": "bool",
-                "default": false,
-                "help_text": "When true, System Admins can download the audit history straight from Audit history in the Request Hub, the audit slash command and the export API. When false (the default), every export is a request: anyone allowed to ask (a security approver, or a System Admin) submits one with a reason, another System Admin approves it, and the file is posted in the requester's request thread. Each export is recorded either way."
+                "key": "BotTerms",
+                "title": "Bot Terms",
+                "settings": [
+                    {
+                        "key": "BotComplianceEnabled",
+                        "display_name": "Require bot Terms acceptance",
+                        "type": "bool",
+                        "default": false,
+                        "help_text": "Opt in: when enabled, a bot requester must accept the Terms document before the request is submitted. Choose built-in defaults or your own sections below. Acceptance time and exact text are kept with the request and in audit history. Agents (MCP) can't submit bot requests while this is on."
+                    },
+                    {
+                        "key": "BotComplianceSections",
+                        "display_name": "Bot Terms",
+                        "type": "custom",
+                        "default": "",
+                        "help_text": "Shown when Require bot Terms acceptance is on. Use the built-in pack, or switch to Custom and edit title/body sections. Requesters see one scrollable Terms page (not one page per section). Leave Custom empty only while using built-in. Changing Terms does not rewrite what earlier requesters accepted."
+                    }
+                ]
             },
             {
-                "key": "EnableExercise",
-                "display_name": "Enable exercise mode",
-                "type": "bool",
-                "default": false,
-                "help_text": "Do not enable in production. When true, System Admins can run /mattermost-request-hub exercise populate, teardown and status to seed marked EXERCISE data into a team: persona accounts nobody can sign in as, a channel, and pending requests of every type on the approval cards. Needs channel requests allowed, a channel prefix, and each type the scenario seeds turned on. Approving a seeded request does the real thing (a channel, team, bot or webhook marked EXERCISE, a Team Admin or member change for a persona, or a guest invite to an address that receives no mail). Teardown closes the requests, deletes the webhooks and bots, archives the teams and channels, undoes the personas' team changes and deactivates them. Guest invites can't be withdrawn and expire on their own."
+                "key": "BotQuestionnaire",
+                "title": "Bot questionnaire",
+                "settings": [
+                    {
+                        "key": "BotQuestionnaireRequired",
+                        "display_name": "Require bot questionnaire",
+                        "type": "bool",
+                        "default": false,
+                        "help_text": "When enabled, a bot request must attach the completed bot questionnaire (a fillable PDF the bot form prefills). Its answers are read from the PDF, shown on the approval card and in the approval thread, and kept with the request. The slash command and Agents (MCP) can't submit bot requests while this is on. When disabled, attaching it is optional."
+                    },
+                    {
+                        "key": "BotQuestionnaireRenewalDays",
+                        "display_name": "Bot questionnaire renewal (days)",
+                        "type": "text",
+                        "default": "30",
+                        "help_text": "While the bot questionnaire is required, every bot Request Hub created must answer the current template. When the template changes (or a bot has no questionnaire on file), its owner and backup owner are asked to renew it from Request Hub, and reminded daily. A renewal is approved like a new bot request. A bot not renewed within this many days is deactivated, and approving its renewal reactivates it. At most 3650. 0 means bots are never deactivated: owners are only reminded."
+                    },
+                    {
+                        "key": "BotQuestionnaireTemplate",
+                        "display_name": "Bot questionnaire template",
+                        "type": "custom",
+                        "default": "",
+                        "help_text": "The fillable PDF bot requesters download and attach. Upload your own to ask your own questions: each field's tooltip is the question, and its Required checkbox says whether it must be answered. See the admin guide for the field names that are prefilled from the bot form."
+                    },
+                    {
+                        "key": "BotQuestionnaireCardFields",
+                        "display_name": "Bot questionnaire card fields",
+                        "type": "text",
+                        "default": "data",
+                        "help_text": "Field names from the questionnaire template whose answers are shown on the approval card and in the security spreadsheet export, separated by commas (at most 6). Default is data. Every answer is always posted in the approval thread."
+                    }
+                ]
             },
             {
-                "key": "ExerciseScenarioJSON",
-                "display_name": "Exercise scenario (JSON)",
-                "type": "longtext",
-                "default": "",
-                "help_text": "Leave blank to use the built-in fictional scenario. Paste a scenario here to seed your own personas, channels and requests instead. It is stored only in this server's configuration. The format is described in the plugin documentation."
+                "key": "TwoStepApproval",
+                "title": "Two-step approval (bots and webhooks)",
+                "header": "When Two-step review is on, bot and webhook requests need two different people: a security approver, then a System Admin. Choose the security pool here.",
+                "settings": [
+                    {
+                        "key": "TwoStepApproverMode",
+                        "display_name": "Two-step review",
+                        "type": "custom",
+                        "default": "usergroup",
+                        "help_text": "Keep two-step review on so a security approver signs off before a System Admin. The security pool is a Mattermost user group (default) or a User Attribute (CPA). Pick one and name it below. Turn two-step review off only as a setup backup: one System Admin then completes both steps. Not recommended in production."
+                    },
+                    {
+                        "key": "SecurityApproverGroup",
+                        "display_name": "Security approver user group",
+                        "type": "custom",
+                        "default": "security-approvers",
+                        "help_text": "Shown when the pool is User Groups. Type a group name or pick an existing Mattermost user group. Members of that group complete the security review (LDAP/plugin-synced, or a custom group when Allow custom approver groups is on). For custom groups you can add or remove members here. Required: System Admins do not cover this step. Default is security-approvers; with custom groups allowed, the plugin creates it if it does not exist yet."
+                    },
+                    {
+                        "key": "SecurityApproverAttribute",
+                        "display_name": "Security approver attribute",
+                        "type": "custom",
+                        "default": "security_approver",
+                        "help_text": "Shown when the pool is User Attributes. CPA / User Attribute name for the security review. Required: System Admins do not cover this step. Default is security_approver even if that attribute is not created yet."
+                    },
+                    {
+                        "key": "AllowCustomApproverGroups",
+                        "display_name": "Allow custom approver groups",
+                        "type": "bool",
+                        "default": false,
+                        "help_text": "Used when the pool is User Groups. Default off. When on, a Mattermost custom group can be the security pool, and the plugin creates the named group if it is missing. Anyone who can manage that group's members can make themselves a security approver, so lock down Custom Groups permissions (System Console > User Management > Permissions) before turning this on. Leave off to accept only LDAP and plugin-synced groups."
+                    }
+                ]
+            },
+            {
+                "key": "ChannelPrefixes",
+                "title": "Channel domain prefixes",
+                "custom": true,
+                "fallback": true,
+                "settings": [
+                    {
+                        "key": "ChannelNamePrefixes",
+                        "display_name": "Channel domain prefixes",
+                        "type": "custom",
+                        "help_text": "Structured editor: define allowed channel prefixes (team-, project-, etc.) with descriptions and suffix rules. Requesters pick from a dropdown; the resulting channel URL is prefix+suffix."
+                    },
+                    {
+                        "key": "ChannelPrefixDefaults",
+                        "display_name": "Channel defaults per prefix",
+                        "type": "custom",
+                        "help_text": "Optional settings for every channel requested with a prefix: always public or always private, a purpose used when the requester leaves it blank, a channel header, and default members added on approval if they are on the channel's team."
+                    }
+                ]
+            },
+            {
+                "key": "RequestLimits",
+                "title": "Limits and expiry",
+                "settings": [
+                    {
+                        "key": "MaxPendingRequestsPerUser",
+                        "display_name": "Pending requests per user",
+                        "type": "text",
+                        "default": "10",
+                        "help_text": "How many requests of each type one user can have waiting for review, up to 1000. Each type is counted separately. 0 means no limit."
+                    },
+                    {
+                        "key": "RequestExpiryDays",
+                        "display_name": "Request expiry (days)",
+                        "type": "text",
+                        "default": "30",
+                        "help_text": "Pending requests older than this can no longer be approved, and stop counting toward the per-user limit. At most 3650. 0 means requests never expire. Applies to existing requests too."
+                    },
+                    {
+                        "key": "BotTokenLifetimeMonths",
+                        "display_name": "Bot token lifetime",
+                        "type": "dropdown",
+                        "default": "12",
+                        "help_text": "How long an access token issued with an approved bot request stays valid. From a month before it expires, the requester gets a weekly reminder, and daily in the last week; System Admins get them if the requester's account is gone. Only affects tokens issued after the change; this is not the request expiry above. Needs Mattermost 11.9 or later: on older servers tokens never expire and no reminders are sent.",
+                        "options": [
+                            {
+                                "display_name": "1 month",
+                                "value": "1"
+                            },
+                            {
+                                "display_name": "2 months",
+                                "value": "2"
+                            },
+                            {
+                                "display_name": "3 months",
+                                "value": "3"
+                            },
+                            {
+                                "display_name": "4 months",
+                                "value": "4"
+                            },
+                            {
+                                "display_name": "5 months",
+                                "value": "5"
+                            },
+                            {
+                                "display_name": "6 months",
+                                "value": "6"
+                            },
+                            {
+                                "display_name": "7 months",
+                                "value": "7"
+                            },
+                            {
+                                "display_name": "8 months",
+                                "value": "8"
+                            },
+                            {
+                                "display_name": "9 months",
+                                "value": "9"
+                            },
+                            {
+                                "display_name": "10 months",
+                                "value": "10"
+                            },
+                            {
+                                "display_name": "11 months",
+                                "value": "11"
+                            },
+                            {
+                                "display_name": "12 months",
+                                "value": "12"
+                            }
+                        ]
+                    }
+                ]
+            },
+            {
+                "key": "AuditLog",
+                "title": "Audit log",
+                "settings": [
+                    {
+                        "key": "AuditChannelDetail",
+                        "display_name": "Audit channel detail",
+                        "type": "dropdown",
+                        "default": "all",
+                        "help_text": "How much the plugin posts to the Mattermost: Audit Requests channel. This only changes the channel: every event on every request is always kept in the request history (see /mattermost-request-hub audit and the audit export) and sent to the server audit log, whatever is chosen here.",
+                        "options": [
+                            {
+                                "display_name": "Decisions only (approved, denied, expired)",
+                                "value": "decisions"
+                            },
+                            {
+                                "display_name": "Every lifecycle event (submissions, approval steps, failures)",
+                                "value": "lifecycle"
+                            },
+                            {
+                                "display_name": "Everything, including refusals and every relayed message",
+                                "value": "all"
+                            }
+                        ]
+                    },
+                    {
+                        "key": "AllowDirectAuditExport",
+                        "display_name": "Let System Admins export audit history without approval",
+                        "type": "bool",
+                        "default": false,
+                        "help_text": "When on, a System Admin can download the full audit history directly (from Audit history in the Request Hub, the /mattermost-request-hub audit command, and the export API) with no second approval. When off (default), every export is itself a request: whoever may ask (a security approver, or a System Admin) submits one with a reason, a different System Admin approves it, and the file is posted back in the requester's thread. Either way the export is recorded."
+                    }
+                ]
+            },
+            {
+                "key": "ExerciseMode",
+                "title": "Exercise mode",
+                "header": "Testing only. Do not enable in production.",
+                "settings": [
+                    {
+                        "key": "EnableExercise",
+                        "display_name": "Enable exercise mode",
+                        "type": "bool",
+                        "default": false,
+                        "help_text": "Do not enable in production. When true, System Admins can run /mattermost-request-hub exercise populate, teardown and status to seed marked EXERCISE data into a team: persona accounts nobody can sign in as, a channel, and pending requests of every type on the approval cards. Needs channel requests allowed, a channel prefix, and each type the scenario seeds turned on. Approving a seeded request does the real thing (a channel, team, bot or webhook marked EXERCISE, a Team Admin or member change for a persona, or a guest invite to an address that receives no mail). Teardown closes the requests, deletes the webhooks and bots, archives the teams and channels, undoes the personas' team changes and deactivates them. Guest invites can't be withdrawn and expire on their own."
+                    },
+                    {
+                        "key": "ExerciseScenarioJSON",
+                        "display_name": "Exercise scenario (JSON)",
+                        "type": "longtext",
+                        "default": "",
+                        "help_text": "Shown when exercise mode is on. Leave blank to use the built-in fictional scenario. Paste a scenario here to seed your own personas, channels and requests instead. It is stored only in this server's configuration. The format is described in the plugin documentation."
+                    }
+                ]
+            },
+            {
+                "key": "AgentTools",
+                "title": "Agent (MCP) access",
+                "settings": [
+                    {
+                        "key": "EnableMCP",
+                        "display_name": "Offer tools to Agents",
+                        "type": "bool",
+                        "default": false,
+                        "help_text": "When true, the Mattermost Agents plugin can list prefixes, file requests for each enabled type that has a tool (not bug reports or transfer/retire), and look up pending ones, under the same rules and per-type settings as the request forms. Every request goes to the approvers, including System Admins' requests. Agents can never approve or deny. Takes effect on save; per-tool access is managed in Agents' System Console."
+                    }
+                ]
             }
         ]
     }

@@ -289,6 +289,9 @@ func TestOnConfigurationChange_MigratesLegacySuffixMax(t *testing.T) {
 	api.On("KVSet", kvPrefixMaxLenV48, []byte("1")).Return(nil)
 	api.On("KVGet", kvBotComplianceStatementMigrated).Return([]byte("1"), nil).Maybe()
 	api.On("KVGet", kvBotComplianceEnabledPreserveV1).Return([]byte("1"), nil).Maybe()
+	api.On("KVGet", kvNewInstallDefaultsV1).Return([]byte(newInstallDefaultsDone), nil).Maybe()
+	api.On("KVSetWithOptions", kvSectionDefaultsPersistLockV1, mock.Anything, mock.Anything).Return(true, nil).Maybe()
+	api.On("KVDelete", kvSectionDefaultsPersistLockV1).Return(nil).Maybe()
 	api.On("SavePluginConfig", mock.MatchedBy(func(m map[string]any) bool {
 		return m["channelnameprefixes"] == "ops-|Ops|48"
 	})).Return(nil)
@@ -303,20 +306,43 @@ func TestOnConfigurationChange_MigratesLegacySuffixMax(t *testing.T) {
 
 func TestOnConfigurationChange_SuffixMigrationSaveFailureRetriesLater(t *testing.T) {
 	api := &plugintest.API{}
-	stubLogLevels(api)
 	defer api.AssertExpectations(t)
 	p := &Plugin{}
 	p.SetAPI(api)
 	api.On("LoadPluginConfiguration", mock.Anything).Run(func(args mock.Arguments) {
 		args.Get(0).(*configuration).ChannelNamePrefixes = "ops-|Ops|24"
 	}).Return(nil)
-	api.On("GetPluginConfig").Return(map[string]any{}).Maybe()
+	// Persist section-default keys so applyMissingSectionSchemaDefaults does
+	// not also SavePluginConfig alongside the failing prefix migration.
+	api.On("GetPluginConfig").Return(map[string]any{
+		"channelnameprefixes":          "ops-|Ops|24",
+		"perteamapprovalchannels":      true,
+		"allowchannelrequests":         true,
+		"allowchanneladminrequests":    true,
+		"allowteamrequests":            true,
+		"allowteamadminrequests":       true,
+		"allowteammemberrequests":      true,
+		"allowbottokenrequests":        true,
+		"allowwebhookrequests":         true,
+		"allowbugreportrequests":       true,
+		"allowbottransferrequests":     true,
+		"allowwebhooktransferrequests": true,
+		"securityapprovergroup":        defaultSecurityApproverGroup,
+		"securityapproverattribute":    defaultSecurityApproverAttribute,
+		"botquestionnairecardfields":   "data",
+		"allowcustomapprovergroups":    false,
+		"twostepapprovermode":          twoStepModeUserGroup,
+		"maxpendingrequestsperuser":    "10",
+		"auditchanneldetail":           "all",
+	}).Maybe()
 	api.On("KVGet", kvPrefixMaxLenV48).Return(nil, nil)
 	api.On("KVSet", kvPrefixMaxLenV48, []byte("1")).Return(nil)
 	api.On("KVGet", kvBotComplianceStatementMigrated).Return([]byte("1"), nil).Maybe()
 	api.On("KVGet", kvBotComplianceEnabledPreserveV1).Return([]byte("1"), nil).Maybe()
+	api.On("KVGet", kvNewInstallDefaultsV1).Return([]byte(newInstallDefaultsDone), nil).Maybe()
 	api.On("SavePluginConfig", mock.Anything).Return(testAppErr("save failed"))
 	api.On("KVDelete", kvPrefixMaxLenV48).Return(nil)
+	stubLogLevels(api)
 
 	require.NoError(t, p.OnConfigurationChange())
 	require.Equal(t, "ops-|Ops|48", p.getConfiguration().ChannelNamePrefixes)
@@ -324,18 +350,44 @@ func TestOnConfigurationChange_SuffixMigrationSaveFailureRetriesLater(t *testing
 
 func TestOnConfigurationChange_NoLegacySuffixMaxJustMarksDone(t *testing.T) {
 	api := &plugintest.API{}
-	stubLogLevels(api)
 	defer api.AssertExpectations(t)
 	p := &Plugin{}
 	p.SetAPI(api)
 	api.On("LoadPluginConfiguration", mock.Anything).Run(func(args mock.Arguments) {
 		args.Get(0).(*configuration).ChannelNamePrefixes = "ops-|Ops|32"
 	}).Return(nil)
-	api.On("GetPluginConfig").Return(map[string]any{}).Maybe()
+	// Persist every key applyMissingSectionSchemaDefaults would fill so this
+	// test only asserts the prefix-max one-shot (no SavePluginConfig).
+	// Registered before stubLogLevels so this GetPluginConfig wins.
+	// Include fresh-install-only pins: with kvNewInstallDefaultsV1 set,
+	// priorInstall is false and those four would otherwise dirty a save.
+	api.On("GetPluginConfig").Return(map[string]any{
+		"channelnameprefixes":          "ops-|Ops|32",
+		"perteamapprovalchannels":      true,
+		"allowchannelrequests":         true,
+		"allowchanneladminrequests":    true,
+		"allowteamrequests":            true,
+		"allowteamadminrequests":       true,
+		"allowteammemberrequests":      true,
+		"allowbottokenrequests":        true,
+		"allowwebhookrequests":         true,
+		"allowbugreportrequests":       true,
+		"allowbottransferrequests":     true,
+		"allowwebhooktransferrequests": true,
+		"securityapprovergroup":        defaultSecurityApproverGroup,
+		"securityapproverattribute":    defaultSecurityApproverAttribute,
+		"botquestionnairecardfields":   "data",
+		"allowcustomapprovergroups":    false,
+		"twostepapprovermode":          twoStepModeUserGroup,
+		"maxpendingrequestsperuser":    "10",
+		"auditchanneldetail":           "all",
+	}).Maybe()
 	api.On("KVGet", kvPrefixMaxLenV48).Return(nil, nil)
 	api.On("KVSet", kvPrefixMaxLenV48, []byte("1")).Return(nil)
 	api.On("KVGet", kvBotComplianceStatementMigrated).Return([]byte("1"), nil).Maybe()
 	api.On("KVGet", kvBotComplianceEnabledPreserveV1).Return([]byte("1"), nil).Maybe()
+	api.On("KVGet", kvNewInstallDefaultsV1).Return([]byte(newInstallDefaultsDone), nil).Maybe()
+	stubLogLevels(api)
 
 	require.NoError(t, p.OnConfigurationChange())
 
@@ -345,12 +397,14 @@ func TestOnConfigurationChange_NoLegacySuffixMaxJustMarksDone(t *testing.T) {
 
 func TestOnConfigurationChange_EnablingPerTeamChannelsStartsSweep(t *testing.T) {
 	api := &plugintest.API{}
+	done := make(chan struct{})
+	// Register before stubLogLevels / stubLoadConfiguration so this Once is
+	// matched first if any catch-all GetTeams is added later.
+	api.On("GetTeams").Run(func(mock.Arguments) { close(done) }).Return(nil, testAppErr("down")).Once()
 	// Keep the log stubs: the background sweep still logs after the wait.
 	stubLogLevels(api)
 	p := newTestPlugin(api)
 	stubLoadConfiguration(api, configuration{PerTeamApprovalChannels: true})
-	done := make(chan struct{})
-	api.On("GetTeams").Run(func(mock.Arguments) { close(done) }).Return(nil, testAppErr("down")).Once()
 
 	require.NoError(t, p.OnConfigurationChange())
 
@@ -416,14 +470,16 @@ func TestOnConfigurationChange_TwoStepPoolChangeReseedsChannels(t *testing.T) {
 	// Registered before the catch-all log stubs so it is matched first.
 	api.On("LogInfo", "two-step channel access: reseeding approvers into bot/webhook channels", "count", 0).
 		Run(func(mock.Arguments) { close(done) }).Once()
-	// Keep the log stubs: the background reseed still logs after the wait.
-	stubLogLevels(api)
 	p := newTestPlugin(api)
 	// newTestPlugin defaults to system_admin; switching to usergroup changes the fingerprint.
+	// Load stubs before stubLogLevels so GetPluginConfig mirrors the loaded
+	// settings and applyMissingSectionSchemaDefaults does not flip AllowCustom.
 	stubLoadConfiguration(api, configuration{
-		TwoStepApproverMode:   twoStepModeUserGroup,
-		SecurityApproverGroup: "security-approvers",
+		TwoStepApproverMode:       twoStepModeUserGroup,
+		SecurityApproverGroup:     "security-approvers",
+		AllowCustomApproverGroups: false,
 	})
+	stubLogLevels(api)
 	api.On("GetTeamByName", mock.Anything).Return(nil, testAppErr("no approval team")).Maybe()
 	api.On("GetGroupByName", mock.Anything).Return(nil, testAppErr("missing")).Maybe()
 	api.On("GetGroups", mock.Anything, mock.Anything, mock.Anything, mock.Anything).Return([]*model.Group{}, nil).Maybe()

@@ -71,6 +71,7 @@ test.describe('plugin entry point', () => {
             'Bot requests',
         ]);
         expect(r.adminSettings).toEqual([
+            'DocsBanner',
             'TwoStepApproverMode',
             'SecurityApproverAttribute',
             'SecurityApproverGroup',
@@ -79,7 +80,20 @@ test.describe('plugin entry point', () => {
             'ChannelNamePrefixes',
             'ChannelPrefixDefaults',
             'BotQuestionnaireTemplate',
+            'AllowChannelRequests',
+            'AllowChannelAdminRequests',
+            'AllowTeamRequests',
+            'AllowTeamAdminRequests',
+            'AllowTeamMemberRequests',
+            'AllowTeamGuestRequests',
+            'AllowBotTokenRequests',
+            'AllowWebhookRequests',
+            'AllowBugReportRequests',
+            'AllowBotTransferRequests',
+            'AllowWebhookTransferRequests',
+            'ExerciseScenarioJSON',
         ]);
+        expect(r.called).toContain('registerAdminConsoleCustomSection');
         expect(r.errors).toEqual([]);
     });
 
@@ -145,7 +159,7 @@ test.describe('plugin entry point', () => {
         const r = await recorded(page);
         expect(r.errors).toEqual(['[channel-requests] channel-header button failed to initialize']);
         expect(r.menus).toHaveLength(9);
-        expect(r.adminSettings).toHaveLength(8);
+        expect(r.adminSettings).toHaveLength(21);
     });
 
     test('skips the admin console settings on servers without them', async ({mount, page}) => {

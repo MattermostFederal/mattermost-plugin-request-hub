@@ -4,17 +4,21 @@ import type {Store} from 'redux';
 
 import type {PluginRegistry} from 'types/mattermost-webapp';
 
+import AllowRequestTypeRow from './AllowRequestTypeRow';
 import {TeamPicker} from './ApprovalChannelPicker';
 import {AuditHistoryModal} from './AuditHistoryModal';
 import BotQuestionnaireTemplateSetting from './BotQuestionnaireTemplateSetting';
 import {installChannelCreationOverride} from './channelCreationOverride';
 import {fetchEnabledRequestTypes} from './client';
 import {ComplianceSectionsEditor} from './ComplianceSectionsEditor';
+import {DocsBanner} from './DocsBanner';
+import ExerciseScenarioSetting from './ExerciseScenarioSetting';
 import {HeaderIcon} from './HeaderIcon';
 import {installIntegrationsPageOverride} from './integrationsPageOverride';
 import {installMembersPanelButton} from './membersPanelButton';
 import {PrefixDefaultsEditor} from './PrefixDefaultsEditor';
 import {PrefixEditor} from './PrefixEditor';
+import PrefixesSection from './PrefixesSection';
 import {RenewBotQuestionnaireModal} from './RenewBotQuestionnaireModal';
 import {RequestAuditExportModal} from './RequestAuditExportModal';
 import {RequestBotModal} from './RequestBotModal';
@@ -294,6 +298,13 @@ export default class Plugin {
         // with structured pickers. Each maps to a settings_schema key
         // in plugin.json (whose type is "custom").
         if (registry.registerAdminConsoleCustomSetting) {
+            // First in plugin.json so the banner sits above every other setting.
+            // The redesigned System Console hides settings_schema.header.
+            registry.registerAdminConsoleCustomSetting(
+                'DocsBanner',
+                DocsBanner,
+                {showTitle: false},
+            );
             registry.registerAdminConsoleCustomSetting(
                 'TwoStepApproverMode',
                 TwoStepApproverModeSetting,
@@ -317,7 +328,7 @@ export default class Plugin {
             registry.registerAdminConsoleCustomSetting(
                 'BotComplianceSections',
                 ComplianceSectionsEditor,
-                {showTitle: true},
+                {showTitle: false},
             );
             registry.registerAdminConsoleCustomSetting(
                 'ChannelNamePrefixes',
@@ -334,6 +345,38 @@ export default class Plugin {
                 BotQuestionnaireTemplateSetting,
                 {showTitle: true},
             );
+
+            // Each Allow* request type renders as a row in the Allowed request
+            // types table. Order matches plugin.json; the first key draws the
+            // column header. Keys stay type "bool" so a disabled plugin still
+            // falls back to a plain toggle.
+            const allowRequestKeys = [
+                'AllowChannelRequests',
+                'AllowChannelAdminRequests',
+                'AllowTeamRequests',
+                'AllowTeamAdminRequests',
+                'AllowTeamMemberRequests',
+                'AllowTeamGuestRequests',
+                'AllowBotTokenRequests',
+                'AllowWebhookRequests',
+                'AllowBugReportRequests',
+                'AllowBotTransferRequests',
+                'AllowWebhookTransferRequests',
+            ];
+            for (const key of allowRequestKeys) {
+                registry.registerAdminConsoleCustomSetting(key, AllowRequestTypeRow, {showTitle: false});
+            }
+
+            registry.registerAdminConsoleCustomSetting(
+                'ExerciseScenarioJSON',
+                ExerciseScenarioSetting,
+                {showTitle: false},
+            );
+        }
+
+        // Collapsible wrapper for the channel domain prefix editors.
+        if (registry.registerAdminConsoleCustomSection) {
+            registry.registerAdminConsoleCustomSection('ChannelPrefixes', PrefixesSection);
         }
     }
 

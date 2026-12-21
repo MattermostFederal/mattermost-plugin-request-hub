@@ -218,10 +218,10 @@ func TestBotRequestDialog_HasTheDeclarationAndHome(t *testing.T) {
 	for _, el := range d.Elements {
 		byName[el.Name] = el
 	}
-	for _, name := range []string{fieldBotPurpose, fieldBotBackupOwner} {
-		require.Contains(t, byName, name)
-		require.False(t, byName[name].Optional, name)
-	}
+	require.Contains(t, byName, fieldBotPurpose)
+	require.False(t, byName[fieldBotPurpose].Optional)
+	require.Contains(t, byName, fieldBotBackupOwner)
+	require.True(t, byName[fieldBotBackupOwner].Optional)
 	require.Equal(t, "users", byName[fieldBotBackupOwner].DataSource)
 	for _, gone := range []string{"bot_architecture_url", "bot_integration_endpoint", "bot_hosting_env"} {
 		require.NotContains(t, byName, gone, "the questionnaire asks these now")

@@ -827,11 +827,11 @@ func (p *Plugin) checkBotOwner(requesterID, ownerID string) error {
 	return nil
 }
 
-// checkBotBackupOwner requires a backup owner: an active user other than the
-// bot's owner (the requester when no owner was picked).
+// checkBotBackupOwner accepts an empty backup owner. When set, it must be an
+// active user other than the bot's owner (the requester when no owner was picked).
 func (p *Plugin) checkBotBackupOwner(requesterID, ownerID, backupID string) error {
 	if backupID == "" {
-		return errors.New("Pick a backup owner: someone who can look after the bot when its owner can't.")
+		return nil
 	}
 	if ownerID == "" {
 		ownerID = requesterID
@@ -850,9 +850,12 @@ func (p *Plugin) checkBotBackupOwner(requesterID, ownerID, backupID string) erro
 }
 
 // checkBackupOwnerOnTeam requires the backup owner to be a member of the
-// bot's home team, as the form's picker offers. Run after checkBotBackupOwner
-// and requireBotHome.
+// bot's home team, as the form's picker offers. Empty backup skips the check.
+// Run after checkBotBackupOwner and requireBotHome.
 func (p *Plugin) checkBackupOwnerOnTeam(backupID, teamID string) error {
+	if backupID == "" {
+		return nil
+	}
 	if !p.isActiveTeamMember(teamID, backupID) {
 		return errors.New("The backup owner must be a member of the bot's home team.")
 	}
@@ -979,7 +982,8 @@ func (p *Plugin) botRequestDialog(homeRef string) model.Dialog {
 				Name:        fieldBotBackupOwner,
 				Type:        "select",
 				DataSource:  "users",
-				HelpText:    "Someone other than the owner who can look after the bot when the owner can't.",
+				Optional:    true,
+				HelpText:    "Optional. Someone other than the owner who can look after the bot when the owner can't.",
 			},
 		},
 	}

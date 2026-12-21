@@ -34,7 +34,7 @@ Same **Request a Bot Account** form from every entry point.
 - **Dropdown:** channel More actions → **Request a Bot**
 - **Hub:** right App Bar **plug** → Requests → **Request a Bot**
 - **Slash:** `/mattermost-request-hub bot` (or skip the form with
-  `/mattermost-request-hub bot <username> <Display name> --purpose <text> --backup-owner @user [--owner @user] [--accept-compliance]`,
+  `/mattermost-request-hub bot <username> <Display name> --purpose <text> [--backup-owner @user] [--owner @user] [--accept-compliance]`,
   run in the channel that will be the bot's home; access tokens and webhooks
   for the bot are only in the form)
 - **Agent:** when **Offer tools to Agents** is on, ask an agent from the
@@ -61,7 +61,12 @@ Same **Request a Bot Account** form from every entry point.
 | **Display name** | Friendly name shown in messages. Example: `Deploy Notifier`. |
 | **Purpose** | Why the bot is needed and what it will do. Up to 500 characters. It also becomes the bot's profile description. |
 | **Home team** / **Home channel** | Picked from the teams and channels you belong to. The form starts on the team and channel you're in. |
-| **Backup owner** | Someone on the home team, other than the bot's owner, who can look after the bot when the owner can't. Pick them from the list; bots can't be backup owners. |
+
+#### Optional fields
+
+| Field | What it does |
+|-------|--------------|
+| **Backup owner** | Optional. Someone on the home team, other than the bot's owner, who can look after the bot when the owner can't. Leave blank if you do not need one. Pick from the list; bots can't be backup owners. |
 
 The bot is always a regular Mattermost user, never a Team Admin or System
 Admin, with member permissions in the channels it is added to. The form shows
@@ -143,11 +148,12 @@ are your organization's: the built-in questionnaire covers what the bot does,
 where it runs, its endpoint, its data, connections and upkeep, and a System
 Admin may have replaced it with your organization's own form.
 
-1. Fill in the bot username, purpose, home team and channel, and backup owner,
-   then click **Download questionnaire**. The PDF comes with what the form
-   already knows (the username, display name, purpose, you as requester and
-   owner, the backup owner, the home team and channel, the bot's role, the
-   token and webhooks you asked for, and today's date) filled in and locked.
+1. Fill in the bot username, purpose, home team and channel (and backup owner
+   if you use one), then click **Download questionnaire**. The PDF comes with
+   what the form already knows (the username, display name, purpose, you as
+   requester and owner, the backup owner when set, the home team and channel,
+   the bot's role, the token and webhooks you asked for, and today's date)
+   filled in and locked.
 2. Answer the remaining questions in a PDF reader and save the file.
 3. Attach the saved PDF under **Completed questionnaire (PDF)**. The form reads
    it straight away and names any required question still unanswered.
@@ -207,6 +213,7 @@ Open the **Thread** RHS from the card (Reply / reply count), not a new root post
 - **Approver:** ask in the approval Thread (e.g. *What systems will this bot call?*)
 - **Requester:** see `Message from @admin:` in your DM Thread with the bot
 - **Reply:** answer in that DM Thread; the approval Thread shows `Reply from @you:`
+- **Edit:** edits sync for messages relayed after this feature; older mirrored messages without a mapping need a new reply to correct
 
 <p>
 <img src="images/shared/mattermost-thread-approver-ask.png" alt="Approval Thread" width="300">
@@ -281,7 +288,7 @@ one other System Admin when the approver mode is System Admins only).
 |---------|---------|
 | **Approval team** | Owns `mattermost-bot-requests`. Required. |
 | **Allow bot account requests** | Enables bot entry points. Default **on**. |
-| **Bot/webhook two-step approver mode** | Who does the security step: holders of a User Attribute (default), members of a user group, or System Admins. The system step is always a System Admin. |
+| **Bot/webhook two-step approver mode** | Who does the security step: members of a user group (default on new installs) or holders of a User Attribute (what upgrades keep). The system step is always a System Admin. Turning two-step review off makes one System Admin complete both steps. |
 | **Security approver attribute** / **Security approver user group** | The security pool for the chosen mode (defaults `security_approver` and `security-approvers`). System Admins do **not** cover the security step. |
 | **Allow custom approver groups** | Off by default. Lets a custom group be the security approver group. |
 
