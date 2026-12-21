@@ -19,17 +19,18 @@
             <a href="open.html">How to open requests</a>
             <a href="messaging.html">Messaging threads</a>
             <span class="nav-section">Request types</span>
-            <a href="channel.html">Channels</a>
-            <a href="channel-admin.html">Channel Admin</a>
-            <a href="team.html">Teams</a>
-            <a href="team-member.html">Team members</a>
-            <a href="team-guest.html">Guest invites</a>
-            <a href="bot.html">Bots</a>
-            <a href="webhook.html">Webhooks</a>
+            <a href="channel.html" data-nav="channel">Channels</a>
+            <a href="channel-admin.html" data-nav="channel_admin">Channel Admin</a>
+            <a href="team.html" data-nav="team">Teams</a>
+            <a href="team-member.html" data-nav="team_member">Team members</a>
+            <a href="team-guest.html" data-nav="team_guest">Guest invites</a>
+            <a href="bot.html" data-nav="bot">Bots</a>
+            <a href="webhook.html" data-nav="webhook">Webhooks</a>
             <span class="nav-section">Also</span>
+            <a href="admin.html" data-nav="configure">Configure</a>
             <a href="approving.html" class="active">Approving</a>
             <a href="slash.html">Slash commands</a>
-            <a href="agents.html">AI agents</a>
+            <a href="agents.html" data-nav="agents">AI agents</a>
             <a href="troubleshooting.html">Troubleshooting</a>
         </nav>
     </aside>
@@ -56,7 +57,7 @@
             approve team creation and Team Admin cards too.
             Only a System Admin can approve a request they made themselves.
             A request an AI agent filed for someone arrives the same way and names that person as the requester;
-            agents can't approve or deny (see <a href="agents.html">AI agents</a>).
+            agents can't approve or deny <span data-nav-agents-ref>(see <a href="agents.html" data-nav="agents">AI agents</a>)</span>.
             Bot and webhook cards are <strong>two-step</strong> (security + system).
         </p>
 
@@ -180,7 +181,7 @@
         </p>
 
         <h3>Mode: User Attributes (ABAC / CPA)</h3>
-        <p>Default. Uses Mattermost User Attributes (custom profile attributes).</p>
+        <p>Uses Mattermost User Attributes (custom profile attributes). Upgrades from before 0.8 that never stored the mode keep this one.</p>
         <ol>
             <li>System Console &rarr; User Management &rarr; Attributes: create an attribute (admin-managed or LDAP/SAML-synced).</li>
             <li>Set <strong>Security approver attribute</strong> to its name (default <code>security_approver</code>; blank uses the default).</li>
@@ -188,12 +189,12 @@
         </ol>
 
         <h3>Mode: User Groups</h3>
-        <p>Use when ABAC is not available. LDAP and plugin-synced groups always work. A custom group works only when <em>Allow custom approver groups</em> is on; anyone who can manage a custom group's members can make themselves a security approver, so restrict who manages custom groups before you turn it on.</p>
+        <p>Default on new installs. LDAP and plugin-synced groups always work. A custom group works only when <em>Allow custom approver groups</em> is on; anyone who can manage a custom group's members can make themselves a security approver, so restrict who manages custom groups before you turn it on.</p>
         <ol>
             <li>Create the group (System Console &rarr; User Management &rarr; Groups). The default name is
                 <code>security-approvers</code>. Create it, or set the plugin field to yours.</li>
             <li>Set mode to <strong>User Groups</strong>.</li>
-            <li>Confirm <strong>Security approver user group</strong> matches the group <em>name/handle</em> or its display name.</li>
+            <li>Confirm <strong>Security approver user group</strong> matches the group <em>name/handle</em>. LDAP and synced groups also match by display name; custom groups match by name only.</li>
         </ol>
 
         <h3>Mode: System Admins only (no ABAC)</h3>
@@ -205,5 +206,6 @@
 
     </main>
 </div>
+    <script src="nav-visibility.js"></script>
 </body>
 </html>

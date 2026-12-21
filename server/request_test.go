@@ -248,6 +248,8 @@ func stubLogLevels(api *plugintest.API) {
 		}
 	}
 	api.On("LogAuditRec", mock.Anything).Maybe()
+	// Claimed defaults one-shot marks complete after preserve.
+	api.On("KVSet", kvNewInstallDefaultsV1, []byte(newInstallDefaultsDone)).Return(nil).Maybe()
 	// Transfer paths ask the server version to decide whether Reassign can
 	// move a webhook's creator. Tests that care register their own first.
 	api.On("GetServerVersion").Return("9.11.0").Maybe()
@@ -269,11 +271,40 @@ func stubLogLevels(api *plugintest.API) {
 	// One-shot BotComplianceStatement→sections migration: not yet run,
 	// no legacy statement present → marks done without SavePluginConfig.
 	api.On("KVGet", kvBotComplianceStatementMigrated).Return(nil, nil).Maybe()
-	api.On("GetPluginConfig").Return(map[string]any{}).Maybe()
+	// Persist section-schema default keys so applyMissingSectionSchemaDefaults
+	// does not false→true flip PerTeamApprovalChannels (and sibling Allow*
+	// toggles) and start ensureAllTeamApprovalChannels against an unstubbed
+	// GetTeams. Tests that need a truly empty store register GetPluginConfig
+	// before stubLogLevels.
+	api.On("GetPluginConfig").Return(map[string]any{
+		"perteamapprovalchannels":      true,
+		"allowchannelrequests":         true,
+		"allowchanneladminrequests":    true,
+		"allowteamrequests":            true,
+		"allowteamadminrequests":       true,
+		"allowteammemberrequests":      true,
+		"allowbottokenrequests":        true,
+		"allowwebhookrequests":         true,
+		"allowbugreportrequests":       true,
+		"allowbottransferrequests":     true,
+		"allowwebhooktransferrequests": true,
+		"securityapprovergroup":        defaultSecurityApproverGroup,
+		"securityapproverattribute":    defaultSecurityApproverAttribute,
+	}).Maybe()
 	api.On("KVSet", kvBotComplianceStatementMigrated, []byte("1")).Return(nil).Maybe()
 	// BotComplianceEnabled preserve already applied in most tests.
 	api.On("KVGet", kvBotComplianceEnabledPreserveV1).Return([]byte("1"), nil).Maybe()
 	api.On("KVSet", kvBotComplianceEnabledPreserveV1, mock.Anything).Return(nil).Maybe()
+	// Pre-0.8 default preservation already applied in most tests.
+	api.On("KVGet", kvNewInstallDefaultsV1).Return([]byte(newInstallDefaultsDone), nil).Maybe()
+	api.On("KVSet", kvNewInstallDefaultsV1, mock.Anything).Return(nil).Maybe()
+	api.On("KVSetWithOptions", kvNewInstallDefaultsV1, mock.Anything, mock.Anything).Return(false, nil).Maybe()
+	api.On("KVSetWithOptions", kvSectionDefaultsPersistLockV1, mock.Anything, mock.Anything).Return(true, nil).Maybe()
+	api.On("KVDelete", kvSectionDefaultsPersistLockV1).Return(nil).Maybe()
+	// Fresh installs may persist settings_schema.sections defaults when the
+	// server never wrote them (MM-68276 gap on 11.3). Tests that assert a
+	// specific SavePluginConfig must register it before this stub.
+	api.On("SavePluginConfig", mock.Anything).Return(nil).Maybe()
 }
 
 // stubApprovalTeamRecord lets approvalTeam read and write its record of the

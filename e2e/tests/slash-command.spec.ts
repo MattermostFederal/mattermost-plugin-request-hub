@@ -590,7 +590,11 @@ test.describe('approve and deny by ID', () => {
             expect(await hub.slash('tadmin', `deny ${id}`)).toBe("You don't have permission to deny this request.");
             expect(await snapshot(hub, key, card)).toEqual(before);
             expect(listedIds(await hub.slash('carol', 'list approvals'))).not.toContain(id);
-            expect(listedIds(await hub.slash(ADMIN, 'list approvals'))).toContain(id);
+            // Shared-worker leftovers can fill the 50-row approvals cap; rewind
+            // a few days (under the default 30-day expiry) so this ticket is
+            // among the oldest and still listed.
+            await hub.rewindRequest('bot', requester.id, id, 7);
+            await expect.poll(async () => listedIds(await hub.slash(ADMIN, 'list approvals'))).toContain(id);
 
             // In system_admin mode one System Admin fills both steps.
             expect(await hub.slash(ADMIN, `approve ${id}`)).toBe(`✅ Fully approved (security + system) for @${requester.username}. Bot **@${botName}** created.`);
