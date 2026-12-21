@@ -650,15 +650,31 @@ func (p *Plugin) postAuditCard(kind auditOutcome, body, threadPostID, requestID 
 
 	if requestID != "" {
 		key := kvAuditCardPrefix + requestID
-		if raw, appErr := p.API.KVGet(key); appErr == nil && len(raw) > 0 {
+		raw, appErr := p.API.KVGet(key)
+		if appErr != nil {
+			p.API.LogError("audit card lookup failed", "request_id", requestID, "error", appErr.Error())
+			return
+		}
+		if len(raw) > 0 {
 			existingID := string(raw)
-			if existing, getErr := p.API.GetPost(existingID); getErr == nil && existing != nil && existing.ChannelId == ch.Id {
+			existing, getErr := p.API.GetPost(existingID)
+			switch {
+			case getErr == nil && existing != nil && existing.ChannelId == ch.Id:
+				// A delayed submission must not replace a later lifecycle card
+				// (Approved stays Approved even if submit finishes afterward).
+				if auditCardRank(kind) < auditCardRankFromPost(existing) {
+					return
+				}
 				post.Id = existingID
 				if _, updErr := p.API.UpdatePost(post); updErr != nil {
 					p.API.LogError("audit post update failed", "channel_id", ch.Id, "post_id", existingID, "error", updErr.Error())
 				}
 				return
+			case getErr != nil && !isNotFound(getErr):
+				p.API.LogError("audit card get failed", "request_id", requestID, "post_id", existingID, "error", getErr.Error())
+				return
 			}
+			// Confirmed missing (or moved out of the audit channel): replace below.
 		}
 		created, createErr := p.API.CreatePost(post)
 		if createErr != nil {
@@ -667,7 +683,12 @@ func (p *Plugin) postAuditCard(kind auditOutcome, body, threadPostID, requestID 
 		}
 		if created != nil && created.Id != "" {
 			if setErr := p.API.KVSet(key, []byte(created.Id)); setErr != nil {
-				p.API.LogWarn("failed to store audit card lookup", "request_id", requestID, "post_id", created.Id, "error", setErr.Error())
+				p.API.LogError("failed to store audit card lookup", "request_id", requestID, "post_id", created.Id, "error", setErr.Error())
+				// Roll back so the next lifecycle event can create a clean card
+				// instead of leaving an untracked duplicate.
+				if delErr := p.API.DeletePost(created.Id); delErr != nil {
+					p.API.LogError("failed to roll back audit card after lookup store failure", "post_id", created.Id, "error", delErr.Error())
+				}
 			}
 		}
 		return
@@ -704,6 +725,42 @@ func auditCardStyle(kind auditOutcome) (color, title string) {
 		return colorExpired, "💬 Message"
 	default:
 		return colorPending, "• Audit"
+	}
+}
+
+// auditCardRank orders lifecycle card updates. A lower-rank event must not
+// overwrite a higher-rank card (e.g. delayed Submitted after Approved).
+func auditCardRank(kind auditOutcome) int {
+	switch kind {
+	case auditSubmitted:
+		return 10
+	case auditStepApproved:
+		return 20
+	case auditPartial, auditFailed, auditRefused, auditMessage, auditNote:
+		return 25
+	case auditApproved, auditDenied, auditWithdrawn, auditAcknowledged, auditExpired:
+		return 30
+	default:
+		return 15
+	}
+}
+
+func auditCardRankFromPost(post *model.Post) int {
+	att := extractFirstAttachment(post)
+	if att == nil {
+		return 0
+	}
+	switch att.Title {
+	case "📨 Submitted":
+		return 10
+	case "☑️ Step approved":
+		return 20
+	case "⚠️ Approved with problems", "⚠️ Failed", "🚫 Refused", "💬 Message", "• Audit":
+		return 25
+	case "✅ Approved", "❌ Denied", "↩️ Withdrawn", "✅ Acknowledged", "⌛ Expired":
+		return 30
+	default:
+		return 0
 	}
 }
 

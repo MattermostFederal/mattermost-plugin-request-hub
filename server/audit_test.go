@@ -213,7 +213,7 @@ func TestRecordEvent_RefusalStartsNoHistory(t *testing.T) {
 }
 
 func TestRecordEvent_AuditChannelDetailLevels(t *testing.T) {
-	events := []string{eventSubmitted, eventStepApproved, eventApproved, eventDecisionRefused, eventMessageRelayed, eventMigrated}
+	events := []string{eventSubmitted, eventStepApproved, eventApproved, eventDecisionRefused, eventMessageRelayed, eventMessageDropped, eventMigrated}
 	for level, want := range map[string][]string{
 		"decisions": {"✅ Approved"},
 		"lifecycle": {"📨 Submitted", "☑️ Step approved", "✅ Approved"},
@@ -280,6 +280,61 @@ func TestPostAuditCard_UpdatesExistingCardForSameRequest(t *testing.T) {
 	require.Equal(t, 1, created)
 	require.Equal(t, 1, updated)
 	require.Equal(t, "card-1", string(store[kvAuditCardPrefix+"req-upsert"]))
+}
+
+func TestPostAuditCard_DoesNotDowngradeFinalCard(t *testing.T) {
+	api := &plugintest.API{}
+	stubLogLines(api)
+	p := newTestPlugin(api)
+	p.setConfiguration(&configuration{ApprovalTeam: "appteam"})
+	store := fakeKV(api)
+	store[kvAuditCardPrefix+"req-final"] = []byte("card-1")
+	api.On("GetTeamByName", "appteam").Return(&model.Team{Id: "appteam-id", Name: "appteam"}, nil)
+	api.On("GetChannelByName", "appteam-id", "mattermost-audit-requests", true).Return(pluginChannel("audit1", "mattermost-audit-requests"), nil)
+	api.On("GetConfig").Return(&model.Config{}).Maybe()
+	approved := &model.Post{Id: "card-1", ChannelId: "audit1", UserId: "bot-user-id"}
+	model.ParseMessageAttachment(approved, []*model.MessageAttachment{{Title: "✅ Approved", Text: "done"}})
+	api.On("GetPost", "card-1").Return(approved, nil)
+	api.On("UpdatePost", mock.Anything).Return(&model.Post{}, nil).Maybe()
+	api.On("CreatePost", mock.Anything).Return(&model.Post{}, nil).Maybe()
+
+	p.postAuditCard(auditSubmitted, "late submit", "", "req-final")
+	api.AssertNotCalled(t, "UpdatePost", mock.Anything)
+	api.AssertNotCalled(t, "CreatePost", mock.Anything)
+}
+
+func TestPostAuditCard_LookupErrorDoesNotCreateReplacement(t *testing.T) {
+	api := &plugintest.API{}
+	stubLogLines(api)
+	p := newTestPlugin(api)
+	p.setConfiguration(&configuration{ApprovalTeam: "appteam"})
+	// Before fakeKV so this expectation wins over the catch-all.
+	api.On("KVGet", kvAuditCardPrefix+"req-err").Return(nil, testAppErr("kv down"))
+	fakeKV(api)
+	api.On("GetTeamByName", "appteam").Return(&model.Team{Id: "appteam-id", Name: "appteam"}, nil)
+	api.On("GetChannelByName", "appteam-id", "mattermost-audit-requests", true).Return(pluginChannel("audit1", "mattermost-audit-requests"), nil)
+	api.On("GetConfig").Return(&model.Config{}).Maybe()
+	api.On("CreatePost", mock.Anything).Return(&model.Post{}, nil).Maybe()
+
+	p.postAuditCard(auditSubmitted, "note", "", "req-err")
+	api.AssertNotCalled(t, "CreatePost", mock.Anything)
+}
+
+func TestPostAuditCard_RollsBackWhenLookupStoreFails(t *testing.T) {
+	api := &plugintest.API{}
+	stubLogLines(api)
+	p := newTestPlugin(api)
+	p.setConfiguration(&configuration{ApprovalTeam: "appteam"})
+	api.On("KVSet", kvAuditCardPrefix+"req-roll", []byte("card-new")).Return(testAppErr("kv full"))
+	fakeKV(api)
+	api.On("GetTeamByName", "appteam").Return(&model.Team{Id: "appteam-id", Name: "appteam"}, nil)
+	api.On("GetChannelByName", "appteam-id", "mattermost-audit-requests", true).Return(pluginChannel("audit1", "mattermost-audit-requests"), nil)
+	api.On("GetConfig").Return(&model.Config{}).Maybe()
+	api.On("CreatePost", mock.Anything).Return(&model.Post{Id: "card-new", ChannelId: "audit1"}, nil)
+	api.On("DeletePost", "card-new").Return(nil).Once()
+
+	p.postAuditCard(auditSubmitted, "note", "", "req-roll")
+	api.AssertNumberOfCalls(t, "DeletePost", 1)
 }
 
 func TestAuditedDecider_RecordsWhatTheDecisionDidNotAudit(t *testing.T) {
