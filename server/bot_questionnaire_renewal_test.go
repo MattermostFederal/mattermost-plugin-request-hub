@@ -500,14 +500,17 @@ func TestSubmitBotRenewal(t *testing.T) {
 		// Answered against an earlier upload with the same questions.
 		stageID := stageRenewal(t, env, testBackupOwnerID, "same-questions-earlier-upload")
 
+		before := model.GetMillis()
 		msg, err := env.p.submitBotRenewalRequest(testBackupOwnerID, rnBotID, stageID)
+		after := model.GetMillis()
 		require.NoError(t, err)
 		require.Contains(t, msg, "questionnaire renewal for bot @svcbot has been submitted")
 
 		r := env.index(t, rnBotID).Renewal
 		require.NotNil(t, r, "submitting before the first sweep starts the renewal")
-		require.Equal(t, rnT0.Year(), time.UnixMilli(r.DueSince).Year())
-		require.NotZero(t, r.Deadline)
+		require.GreaterOrEqual(t, r.DueSince, before)
+		require.LessOrEqual(t, r.DueSince, after)
+		require.Equal(t, r.DueSince+30*24*time.Hour.Milliseconds(), r.Deadline)
 		req := storedRenewalRequest(t, env, r.PendingRequestID)
 		require.True(t, req.isRenewal())
 		require.Equal(t, rnBotID, req.RenewBotUserID)
@@ -678,6 +681,42 @@ func TestDecideBotRenewal_ApproveRecordsANewerUploadWithTheSameQuestions(t *test
 	require.Nil(t, env.index(t, rnBotID).Renewal, "not due again at once")
 }
 
+func TestDecideBotRenewal_AFailedReactivationIsRetried(t *testing.T) {
+	for _, requiredAfter := range []bool{true, false} {
+		t.Run(map[bool]string{true: "required", false: "requirement turned off"}[requiredAfter], func(t *testing.T) {
+			env := newRenewalEnv(t, true, 1)
+			env.addBot(t, rnBotID, nil)
+			env.sweep(rnT0)
+			env.sweep(rnT0.Add(48 * time.Hour))
+			require.Equal(t, []bool{false}, env.toggles)
+			renewalAwaitingFinal(t, env)
+			env.failToggle = true
+
+			res := env.p.decideBotRequest("admin1", "r1", "", true)
+
+			require.Contains(t, res.Outcome, "Fully approved with issues")
+			require.Contains(t, res.Outcome, "tries again daily")
+			e := env.index(t, rnBotID)
+			require.Equal(t, sha256Hex(defaultQuestionnairePDF), e.Questionnaire.TemplateSHA256, "the answers are stored")
+			require.NotNil(t, e.Renewal, "kept until the bot is back on")
+			require.NotZero(t, e.Renewal.DeactivatedAt)
+			require.Empty(t, e.Renewal.PendingRequestID)
+
+			if !requiredAfter {
+				cfg := *env.p.getConfiguration()
+				cfg.BotQuestionnaireRequired = false
+				env.p.setConfiguration(&cfg)
+			}
+			env.failToggle = false
+			env.sweep(rnT0.Add(72 * time.Hour))
+			require.Equal(t, []bool{false, true, true}, env.toggles)
+			require.Zero(t, env.bots[rnBotID].DeleteAt)
+			require.Nil(t, env.index(t, rnBotID).Renewal)
+			require.Equal(t, 1, countEvents(*env.events, eventQuestionnaireRenewalReactivated))
+		})
+	}
+}
+
 func TestDecideBotRenewal_ApproveRefusedForARetiredBot(t *testing.T) {
 	env := newRenewalEnv(t, true, 30)
 	env.addBot(t, rnBotID, nil)
@@ -751,6 +790,14 @@ func TestListRenewableBots(t *testing.T) {
 	admins, err := env.p.listRenewableBots(sysadmin("admin1"))
 	require.NoError(t, err)
 	require.Len(t, admins, 1)
+
+	// Ownership moved in Mattermost, outside Request Hub: the new owner
+	// sees it, even though the index row still names the old one.
+	env.bots[rnBotID].OwnerId = rnOtherUser
+	others, err = env.p.listRenewableBots(&model.User{Id: rnOtherUser, Roles: "system_user"})
+	require.NoError(t, err)
+	require.Len(t, others, 1)
+	require.Equal(t, rnBotID, others[0].BotUserID)
 }
 
 func TestInventoryQuestionnaireStatus(t *testing.T) {

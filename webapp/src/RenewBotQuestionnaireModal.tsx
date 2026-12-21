@@ -157,6 +157,7 @@ export const RenewBotQuestionnaireModal = () => {
 
     const attach = async (file: File | undefined) => {
         clearAttachment();
+        setError('');
         if (!file) {
             return;
         }
@@ -173,6 +174,7 @@ export const RenewBotQuestionnaireModal = () => {
             setInputKey((k) => k + 1);
             return;
         }
+        setError('');
         setQuestionnaireId(result.id);
         setSummary(`Attached: ${result.answered} of ${result.total} questions answered.`);
     };

@@ -124,6 +124,20 @@ test.describe('RenewBotQuestionnaireModal', () => {
         await expect(page.getByRole('alert')).toHaveText('@svcbot already has a questionnaire renewal waiting for review.');
     });
 
+    test('attaching a questionnaire clears the last submit error', async ({mount, page}) => {
+        await routeRenewals(page, [dueBot]);
+        await page.route(`${API}/bot_questionnaire`, (route) => route.fulfill({
+            contentType: 'application/json',
+            body: JSON.stringify({id: 'stage1', answered: 4, total: 4}),
+        }));
+        await mount(<StoreHarness pluginState={open}><RenewBotQuestionnaireModal/></StoreHarness>);
+        await page.getByRole('button', {name: 'Submit renewal'}).click();
+        await expect(page.getByRole('alert')).toHaveText('Attach the completed bot questionnaire.');
+        await page.getByLabel('Attach the completed questionnaire').setInputFiles(pdf);
+        await expect(page.getByText('Attached: 4 of 4 questions answered.')).toBeVisible();
+        await expect(page.getByRole('alert')).toBeHidden();
+    });
+
     test('a bot under review offers no upload', async ({mount, page}) => {
         await routeRenewals(page, [{...dueBot, pending: true}, {...dueBot, bot_user_id: 'b2', username: 'other', display_name: '', deactivated: true}]);
         await mount(<StoreHarness pluginState={open}><RenewBotQuestionnaireModal/></StoreHarness>);

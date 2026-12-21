@@ -221,9 +221,18 @@ func (p *Plugin) sweepQuestionnaireRenewalsLocked(now time.Time) {
 		return
 	}
 	if !c.QuestionnaireRequired() {
+		var activeSHA string
+		if tmpl, tmplErr := p.activeQuestionnaireTemplate(); tmplErr == nil {
+			activeSHA = tmpl.SHA256
+		}
 		for _, e := range entries {
-			if e.Renewal != nil && !keptWhileOff(e) {
+			switch {
+			case e.Renewal == nil:
+			case !keptWhileOff(e):
 				p.clearRenewalWhileOff(e.BotUserID)
+			case activeSHA != "" && !questionnaireOutOfDate(e, activeSHA):
+				// Renewed, but its reactivation hasn't gone through yet.
+				p.closeRenewal(e.BotUserID, activeSHA)
 			}
 		}
 		return
@@ -439,23 +448,45 @@ func (p *Plugin) auditRenewal(e botIndexEntry, event, note string) {
 // date or that was retired, and reactivates it if Request Hub deactivated
 // it (a renewal approved on a server whose reactivation failed, say).
 func (p *Plugin) closeRenewal(botUserID, activeSHA string) {
-	var closed botIndexEntry
-	var wasDeactivated bool
+	cur, err := p.loadBotIndex(botUserID)
+	if err != nil || cur == nil || cur.Renewal == nil || questionnaireOutOfDate(*cur, activeSHA) {
+		return
+	}
+	if cur.Renewal.DeactivatedAt != 0 && cur.RetiredAt == 0 {
+		p.settleReactivation(*cur)
+		return
+	}
 	if err := p.mutateRenewal(botUserID, func(cur *botIndexEntry) error {
-		if cur == nil || cur.Renewal == nil || questionnaireOutOfDate(*cur, activeSHA) {
+		if cur == nil || cur.Renewal == nil || cur.Renewal.DeactivatedAt != 0 || questionnaireOutOfDate(*cur, activeSHA) {
 			return errRenewalUnchanged
 		}
-		wasDeactivated = cur.Renewal.DeactivatedAt != 0 && cur.RetiredAt == 0
-		closed = *cur
 		cur.Renewal = nil
 		return nil
 	}); err != nil {
 		p.API.LogWarn("failed to clear a bot questionnaire renewal", "bot_user_id", botUserID, "error", err.Error())
-		return
 	}
-	if wasDeactivated {
-		p.reactivateRenewedBot(closed)
+}
+
+// settleReactivation turns back on a bot Request Hub deactivated, now that
+// it needs no renewal, and only then clears its renewal state. Until it
+// succeeds, the state (DeactivatedAt set on a renewed bot) is what tells
+// the next sweep to try again. It reports a problem to show, or "".
+func (p *Plugin) settleReactivation(e botIndexEntry) string {
+	stamp := e.Renewal.DeactivatedAt
+	if problem := p.reactivateRenewedBot(e); problem != "" {
+		return problem
 	}
+	if err := p.mutateRenewal(e.BotUserID, func(cur *botIndexEntry) error {
+		if cur == nil || cur.Renewal == nil || cur.Renewal.DeactivatedAt != stamp {
+			return errRenewalUnchanged
+		}
+		// A template changed since starts a fresh grace period.
+		cur.Renewal = nil
+		return nil
+	}); err != nil {
+		p.API.LogWarn("failed to clear a settled bot questionnaire renewal", "bot_user_id", e.BotUserID, "error", err.Error())
+	}
+	return ""
 }
 
 // dropRenewal clears the state of a bot that no longer exists.
@@ -508,8 +539,30 @@ func (p *Plugin) renewalApprovedMeanwhile(botUserID string, stamp int64) bool {
 		return false
 	}
 	p.API.LogInfo("a bot questionnaire renewal was approved while the bot was being deactivated; reactivating it", "bot_user_id", botUserID)
-	if problem := p.reactivateRenewedBot(*cur); problem != "" {
-		p.API.LogError("failed to reactivate a bot whose renewal was approved during deactivation", "bot_user_id", botUserID)
+	// Record that the bot must be turned back on before trying, so a
+	// failure is retried by the next sweep.
+	var owed botIndexEntry
+	if err := p.mutateRenewal(botUserID, func(cur *botIndexEntry) error {
+		if cur == nil || cur.RetiredAt != 0 {
+			return errRenewalUnchanged
+		}
+		if cur.Renewal == nil {
+			cur.Renewal = &questionnaireRenewal{DueSince: stamp}
+		} else {
+			copied := *cur.Renewal
+			cur.Renewal = &copied
+		}
+		cur.Renewal.DeactivatedAt = stamp
+		cur.Renewal.AdminReactivated = false
+		owed = *cur
+		return nil
+	}); err != nil || owed.BotUserID == "" {
+		p.API.LogError("failed to record a reactivation owed to a renewed bot", "bot_user_id", botUserID)
+		p.reactivateRenewedBot(*cur)
+		return true
+	}
+	if problem := p.settleReactivation(owed); problem != "" {
+		p.API.LogError("failed to reactivate a bot whose renewal was approved during deactivation; the next sweep tries again", "bot_user_id", botUserID)
 	}
 	return true
 }
@@ -781,7 +834,15 @@ func (p *Plugin) fulfillBotRenewal(req *botRequest, actingUser, requester *model
 		cur.QuestionnaireFileID = req.QuestionnaireFileID
 		cur.IntegrationURL, cur.ArchitectureURL = req.IntegrationURL, req.ArchitectureURL
 		cur.HostingEnv, cur.HostingOtherDetail = req.HostingEnv, req.HostingOtherDetail
-		cur.Renewal = nil
+		if wasDeactivated {
+			// Kept until the bot is back on, so a failed reactivation is
+			// retried by the next sweep.
+			kept := *cur.Renewal
+			kept.PendingRequestID = ""
+			cur.Renewal = &kept
+		} else {
+			cur.Renewal = nil
+		}
 		renewed = *cur
 		return nil
 	})
@@ -806,8 +867,8 @@ func (p *Plugin) fulfillBotRenewal(req *botRequest, actingUser, requester *model
 
 	var problems []string
 	if wasDeactivated {
-		if problem := p.reactivateRenewedBot(renewed); problem != "" {
-			problems = append(problems, problem)
+		if problem := p.settleReactivation(renewed); problem != "" {
+			problems = append(problems, problem+" (Request Hub tries again daily)")
 		}
 	}
 	who := requesterUsername(requester, req.RequesterID)
@@ -957,15 +1018,9 @@ func (p *Plugin) listRenewableBots(user *model.User) ([]botRenewalDTO, error) {
 		if !renewalOpen(e, tmpl.SHA256, required) {
 			continue
 		}
-		// A cheap first cut, so a requester's list doesn't read every bot
-		// in Mattermost; checkCanRenew then decides.
-		if !user.IsSystemAdmin() {
-			mine := user.Id == botIndexOwner(e) || user.Id == e.BackupOwnerUserID ||
-				(e.Renewal != nil && user.Id == e.Renewal.OwnerUserID)
-			if !mine {
-				continue
-			}
-		}
+		// checkCanRenew asks Mattermost who owns the bot now: an owner set
+		// outside Request Hub isn't on the index row, so the row can't be
+		// used to leave bots out first. Only out-of-date bots get this far.
 		if _, allowed, checkErr := p.checkCanRenew(user, e); checkErr != nil || !allowed {
 			continue
 		}
