@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"regexp"
@@ -10,6 +11,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/mattermost/mattermost/server/public/model"
+	"github.com/mattermost/mattermost/server/public/pluginapi/cluster"
 	"github.com/pkg/errors"
 )
 
@@ -615,6 +617,33 @@ const (
 	auditNote                             // gray: anything else
 )
 
+// auditCardLockTimeout bounds the wait for another node's card update for the
+// same request. On timeout the write still proceeds so an audit event is not
+// dropped; the rank check remains the safety net for stale overwrites.
+var auditCardLockTimeout = 5 * time.Second
+
+// withAuditCardLock serializes one request's card lookup / rank / write across
+// nodes. If the lock cannot be taken, fn still runs so the event is not lost.
+func (p *Plugin) withAuditCardLock(requestID string, fn func()) {
+	mu, err := cluster.NewMutex(p.API, "audit_card_"+requestID)
+	if err != nil {
+		p.API.LogWarn("audit card: failed to create lock; continuing without it",
+			"request_id", requestID, "error", err.Error())
+		fn()
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), auditCardLockTimeout)
+	defer cancel()
+	if err := mu.LockWithContext(ctx); err != nil {
+		p.API.LogWarn("audit card: timed out waiting for lock; continuing without it",
+			"request_id", requestID, "error", err.Error())
+		fn()
+		return
+	}
+	defer mu.Unlock()
+	fn()
+}
+
 // postAuditCard posts or updates the colored attachment card for a request in
 // the auto-created audit channel. When requestID is set, the first channel-
 // visible event CreatePost-s a card and later events UpdatePost that same
@@ -648,7 +677,14 @@ func (p *Plugin) postAuditCard(kind auditOutcome, body, threadPostID, requestID 
 		Text:  text,
 	}})
 
-	if requestID != "" {
+	if requestID == "" {
+		if _, appErr := p.API.CreatePost(post); appErr != nil {
+			p.API.LogError("audit post failed", "channel_id", ch.Id, "error", appErr.Error())
+		}
+		return
+	}
+
+	p.withAuditCardLock(requestID, func() {
 		key := kvAuditCardPrefix + requestID
 		raw, appErr := p.API.KVGet(key)
 		if appErr != nil {
@@ -660,10 +696,11 @@ func (p *Plugin) postAuditCard(kind auditOutcome, body, threadPostID, requestID 
 			existing, getErr := p.API.GetPost(existingID)
 			switch {
 			case getErr == nil && existing != nil && existing.ChannelId == ch.Id:
-				// A delayed submission must not replace a later lifecycle card
-				// (Approved / step / note stay put). Other events, including
-				// token reminders after approval, still update in place.
-				if kind == auditSubmitted && auditCardRankFromPost(existing) > auditCardRank(auditSubmitted) {
+				// Lower-rank events must not replace higher-rank cards. Notes
+				// (token reminders) may still refresh a final card. Refused
+				// sits below step progress so a later step can clear it, and a
+				// refused attempt cannot clobber an approved step.
+				if kind != auditNote && auditCardRank(kind) < auditCardRankFromPost(existing) {
 					return
 				}
 				post.Id = existingID
@@ -692,12 +729,7 @@ func (p *Plugin) postAuditCard(kind auditOutcome, body, threadPostID, requestID 
 				}
 			}
 		}
-		return
-	}
-
-	if _, appErr := p.API.CreatePost(post); appErr != nil {
-		p.API.LogError("audit post failed", "channel_id", ch.Id, "error", appErr.Error())
-	}
+	})
 }
 
 func auditCardStyle(kind auditOutcome) (color, title string) {
@@ -731,13 +763,17 @@ func auditCardStyle(kind auditOutcome) (color, title string) {
 
 // auditCardRank orders lifecycle card updates. A lower-rank event must not
 // overwrite a higher-rank card (e.g. delayed Submitted after Approved).
+// Refused sits below step so a valid step can replace a refused attempt, and a
+// refused attempt cannot replace an approved step.
 func auditCardRank(kind auditOutcome) int {
 	switch kind {
 	case auditSubmitted:
 		return 10
+	case auditRefused:
+		return 15
 	case auditStepApproved:
 		return 20
-	case auditPartial, auditFailed, auditRefused, auditMessage, auditNote:
+	case auditPartial, auditFailed, auditMessage, auditNote:
 		return 25
 	case auditApproved, auditDenied, auditWithdrawn, auditAcknowledged, auditExpired:
 		return 30
@@ -754,9 +790,11 @@ func auditCardRankFromPost(post *model.Post) int {
 	switch att.Title {
 	case "📨 Submitted":
 		return 10
+	case "🚫 Refused":
+		return 15
 	case "☑️ Step approved":
 		return 20
-	case "⚠️ Approved with problems", "⚠️ Failed", "🚫 Refused", "💬 Message", "• Audit":
+	case "⚠️ Approved with problems", "⚠️ Failed", "💬 Message", "• Audit":
 		return 25
 	case "✅ Approved", "❌ Denied", "↩️ Withdrawn", "✅ Acknowledged", "⌛ Expired":
 		return 30

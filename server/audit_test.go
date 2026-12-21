@@ -311,6 +311,36 @@ func TestPostAuditCard_DoesNotDowngradeFinalCard(t *testing.T) {
 	require.Equal(t, 1, updated)
 }
 
+func TestPostAuditCard_StepReplacesRefusedAndRefusedDoesNotClobberStep(t *testing.T) {
+	api := &plugintest.API{}
+	stubLogLines(api)
+	p := newTestPlugin(api)
+	p.setConfiguration(&configuration{ApprovalTeam: "appteam"})
+	store := fakeKV(api)
+	store[kvAuditCardPrefix+"req-refuse"] = []byte("card-1")
+	api.On("GetTeamByName", "appteam").Return(&model.Team{Id: "appteam-id", Name: "appteam"}, nil)
+	api.On("GetChannelByName", "appteam-id", "mattermost-audit-requests", true).Return(pluginChannel("audit1", "mattermost-audit-requests"), nil)
+	api.On("GetConfig").Return(&model.Config{}).Maybe()
+
+	refused := &model.Post{Id: "card-1", ChannelId: "audit1", UserId: "bot-user-id"}
+	model.ParseMessageAttachment(refused, []*model.MessageAttachment{{Title: "🚫 Refused", Text: "not yet"}})
+	step := &model.Post{Id: "card-1", ChannelId: "audit1", UserId: "bot-user-id"}
+	model.ParseMessageAttachment(step, []*model.MessageAttachment{{Title: "☑️ Step approved", Text: "ok"}})
+
+	api.On("GetPost", "card-1").Return(refused, nil).Once()
+	api.On("GetPost", "card-1").Return(step, nil).Once()
+	var titles []string
+	api.On("UpdatePost", mock.Anything).Run(func(args mock.Arguments) {
+		titles = append(titles, extractFirstAttachment(args.Get(0).(*model.Post)).Title)
+	}).Return(&model.Post{Id: "card-1", ChannelId: "audit1"}, nil)
+
+	p.postAuditCard(auditStepApproved, "step ok", "", "req-refuse")
+	require.Equal(t, []string{"☑️ Step approved"}, titles)
+
+	p.postAuditCard(auditRefused, "refused again", "", "req-refuse")
+	require.Equal(t, []string{"☑️ Step approved"}, titles, "refused must not overwrite step progress")
+}
+
 func TestPostAuditCard_LookupErrorDoesNotCreateReplacement(t *testing.T) {
 	api := &plugintest.API{}
 	stubLogLines(api)
