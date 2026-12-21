@@ -24,9 +24,10 @@ func stubTwoStepSeedChannels(api *plugintest.API, teamID, creator string) (bot, 
 	return bot, webhook, audit
 }
 
-// stubTwoStepSeedAdds stubs GetUser + ensureSeededMember ledger writes for
-// addUserToTwoStepApprovalChannels / sync paths.
+// stubTwoStepSeedAdds stubs GetUser + ensureTwoStepSeededMember ledger writes
+// for addUserToTwoStepApprovalChannels / sync paths.
 func stubTwoStepSeedAdds(api *plugintest.API, userIDs ...string) {
+	stubNoOpenRequests(api)
 	notFound := model.NewAppError("test", "not_found", nil, "", http.StatusNotFound)
 	for _, id := range userIDs {
 		api.On("GetUser", id).Return(&model.User{Id: id}, nil).Maybe()
@@ -312,6 +313,60 @@ func TestReconcileTwoStepAccessForUser_EvictsWhenDemoted(t *testing.T) {
 	api.AssertCalled(t, "DeleteChannelMember", "bot-ch", "demoted")
 	api.AssertCalled(t, "DeleteChannelMember", "wh-ch", "demoted")
 	api.AssertCalled(t, "DeleteChannelMember", "audit-ch", "demoted")
+}
+
+func TestReconcileTwoStepAccessForUser_SkipsGuests(t *testing.T) {
+	api := &plugintest.API{}
+	stubLogs(api)
+	p := newTestPlugin(api)
+	p.setConfiguration(&configuration{
+		ApprovalTeam:          "appteam",
+		TwoStepApproverMode:   twoStepModeUserGroup,
+		SecurityApproverGroup: "security-approvers",
+	})
+
+	p.reconcileTwoStepAccessForUser(&model.User{Id: "guest1", Username: "guest1", Roles: model.SystemGuestRoleId})
+
+	api.AssertNotCalled(t, "AddChannelMember", mock.Anything, mock.Anything)
+	api.AssertNotCalled(t, "DeleteChannelMember", mock.Anything, mock.Anything)
+	api.AssertNotCalled(t, "GetTeamByName", mock.Anything)
+}
+
+func TestEnsureTwoStepSeededMember_ClaimsExistingMembership(t *testing.T) {
+	api := &plugintest.API{}
+	stubLogs(api)
+	p := newTestPlugin(api)
+	api.On("GetChannelMember", "bot-ch", "pool").Return(&model.ChannelMember{UserId: "pool"}, nil)
+	api.On("KVGet", taVisibilitySeededKey("bot-ch")).Return(nil, nil)
+	api.On("KVCompareAndSet", taVisibilitySeededKey("bot-ch"), []byte(nil), []byte(`["pool"]`)).Return(true, nil)
+
+	require.True(t, p.ensureTwoStepSeededMember("bot-ch", "pool"))
+	api.AssertNotCalled(t, "AddChannelMember", mock.Anything, mock.Anything)
+}
+
+func TestReconcileTwoStepAccessForUser_TeamAdminAloneIsNotSeeded(t *testing.T) {
+	api := &plugintest.API{}
+	stubLogs(api)
+	p := newTestPlugin(api)
+	p.setConfiguration(&configuration{
+		ApprovalTeam:          "appteam",
+		TwoStepApproverMode:   twoStepModeUserGroup,
+		SecurityApproverGroup: "security-approvers",
+	})
+	team := &model.Team{Id: "tid", Name: "appteam"}
+	api.On("GetTeamByName", "appteam").Return(team, nil)
+	stubApprovalTeamRecord(api)
+	stubSyncedGroup(api, "security-approvers", "g-sec")
+	stubTwoStepSeedChannels(api, "tid", "bot-user-id")
+	api.On("GetTeamMember", "tid", "ta1").Return(&model.TeamMember{UserId: "ta1", SchemeAdmin: true, Roles: model.TeamAdminRoleId}, nil)
+	api.On("GetGroupsForUser", "ta1").Return([]*model.Group{}, nil).Maybe()
+	api.On("KVGet", mock.MatchedBy(func(key string) bool {
+		return strings.HasPrefix(key, kvTAVisibilitySeededPrefix)
+	})).Return(nil, nil).Maybe()
+
+	p.reconcileTwoStepAccessForUser(&model.User{Id: "ta1", Username: "ta1"})
+
+	api.AssertNotCalled(t, "AddChannelMember", mock.Anything, mock.Anything)
 }
 
 func TestEnsureTwoStepApproverChannelAccess_SecurityGroupMember(t *testing.T) {

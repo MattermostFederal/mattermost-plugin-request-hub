@@ -125,7 +125,9 @@ func (p *Plugin) reconcileTwoStepApproverChannels() {
 
 // twoStepApproverChannels are the private channels the security pool is seeded
 // into: bot + webhook approval, plus the audit channel so reviewers can follow
-// the trail without a System Admin seat.
+// the trail without a System Admin seat. New audit seeds are held back while
+// an open bug card is still posted there (see addUserToTwoStepApprovalChannel);
+// demotion eviction still walks this full list.
 func (p *Plugin) twoStepApproverChannels() []*model.Channel {
 	out := make([]*model.Channel, 0, 3)
 	for _, ch := range []*model.Channel{
@@ -231,9 +233,10 @@ func (p *Plugin) ensureTwoStepApproverChannelAccess(user *model.User) {
 // removes them from bot/webhook/audit channels when demoted (unless System
 // Admin or Team Admin on the approval team). Only runs in User Groups /
 // Attributes mode. Eviction uses the seed ledger so hand-added observers
-// (compliance auditors, SIEM bots) are not kicked on login.
+// (compliance auditors, SIEM bots) are not kicked on login. Guests are
+// skipped — the audit channel shows every team's trail.
 func (p *Plugin) reconcileTwoStepAccessForUser(user *model.User) {
-	if user == nil || user.Id == "" || user.Id == p.botUserID || user.IsBot || user.DeleteAt != 0 {
+	if user == nil || user.Id == "" || user.Id == p.botUserID || user.IsBot || user.IsGuest() || user.DeleteAt != 0 {
 		return
 	}
 	switch p.getConfiguration().twoStepMode() {
@@ -243,12 +246,12 @@ func (p *Plugin) reconcileTwoStepAccessForUser(user *model.User) {
 		return
 	}
 	for _, ch := range p.twoStepApproverChannels() {
-		retain, confident := p.shouldRetainTwoStepApprovalChannelAccess(user, ch.TeamId)
-		if !confident {
+		if p.userShouldSeedIntoTwoStepChannel(user, ch.TeamId) {
+			p.addUserToTwoStepApprovalChannel(ch, user.Id)
 			continue
 		}
-		if retain {
-			p.addUserToApprovalChannel(ch, user.Id)
+		retain, confident := p.shouldRetainTwoStepApprovalChannelAccess(user, ch.TeamId)
+		if !confident || retain {
 			continue
 		}
 		if !p.isTAVisibilitySeeded(ch.Id, user.Id) {
@@ -341,7 +344,9 @@ func (p *Plugin) evictStaleMembersFromTwoStepChannel(ch *model.Channel) {
 
 // shouldRetainTwoStepApprovalChannelAccess reports whether user should stay in
 // bot/webhook/audit channels. confident=false means a pool lookup failed or
-// the pool is empty/missing — caller must not evict (fail closed).
+// the pool is empty/missing — caller must not evict (fail closed). Team Admins
+// are retained (not evicted) but are not auto-seeded — see
+// userShouldSeedIntoTwoStepChannel.
 func (p *Plugin) shouldRetainTwoStepApprovalChannelAccess(user *model.User, teamID string) (retain, confident bool) {
 	if user == nil || user.Id == "" || user.Id == p.botUserID || user.IsBot {
 		return true, true
@@ -352,7 +357,32 @@ func (p *Plugin) shouldRetainTwoStepApprovalChannelAccess(user *model.User, team
 	if p.userIsTeamAdmin(teamID, user.Id) {
 		return true, true
 	}
+	return p.userInSecurityApproverPool(user)
+}
 
+// userShouldSeedIntoTwoStepChannel reports whether login / sync should add the
+// user to bot/webhook/audit. System Admins and security-pool members qualify;
+// Team Admins alone do not — TA watch-only seating is owned by primary
+// visibility toggles, and seeding them here would grant audit access when
+// those toggles are off.
+func (p *Plugin) userShouldSeedIntoTwoStepChannel(user *model.User, _ string) bool {
+	if user == nil || user.Id == "" || user.Id == p.botUserID || user.IsBot || user.IsGuest() || user.DeleteAt != 0 {
+		return false
+	}
+	if user.IsSystemAdmin() {
+		return true
+	}
+	inPool, confident := p.userInSecurityApproverPool(user)
+	return confident && inPool
+}
+
+// userInSecurityApproverPool reports whether user is in the configured
+// security group / attribute pool. confident=false means the lookup failed or
+// the pool is unset — callers must not treat that as "out of pool".
+func (p *Plugin) userInSecurityApproverPool(user *model.User) (inPool, confident bool) {
+	if user == nil {
+		return false, false
+	}
 	cfg := p.getConfiguration()
 	switch cfg.twoStepMode() {
 	case twoStepModeSystemAdmin:
@@ -369,7 +399,7 @@ func (p *Plugin) shouldRetainTwoStepApprovalChannelAccess(user *model.User, team
 			return false, false
 		}
 		return in, true
-	default:
+	case twoStepModeAttribute:
 		attr := cfg.approverAttributeName(stepSecurity)
 		if attr == "" {
 			return false, false
@@ -379,6 +409,8 @@ func (p *Plugin) shouldRetainTwoStepApprovalChannelAccess(user *model.User, team
 			return false, false
 		}
 		return ok, true
+	default:
+		return false, false
 	}
 }
 
@@ -405,7 +437,32 @@ func (p *Plugin) addUserToTwoStepApprovalChannels(userID string) {
 		return
 	}
 	for _, ch := range p.twoStepApproverChannels() {
-		p.addUserToApprovalChannel(ch, userID)
+		p.addUserToTwoStepApprovalChannel(ch, userID)
+	}
+}
+
+// addUserToTwoStepApprovalChannel seeds userID into a bot/webhook/audit
+// channel and claims an already-present membership into the seed ledger.
+// Audit seeding waits while an open bug report card is still in that channel
+// (same gate as primary TA visibility).
+func (p *Plugin) addUserToTwoStepApprovalChannel(ch *model.Channel, userID string) {
+	if ch == nil || userID == "" {
+		return
+	}
+	if ch.Name == "mattermost-audit-requests" && p.auditChannelHasOpenBugCards(ch.Id) {
+		return
+	}
+	if ch.TeamId != "" {
+		if _, appErr := p.API.CreateTeamMember(ch.TeamId, userID); appErr != nil {
+			p.API.LogDebug("two-step channel access: CreateTeamMember",
+				"team_id", ch.TeamId, "user_id", userID, "error", appErr.Error())
+		}
+	}
+	if !p.ensureTwoStepSeededMember(ch.Id, userID) {
+		return
+	}
+	if ch.TeamId != "" {
+		p.addChannelToPermissionsCategory(userID, ch.TeamId, ch.Id)
 	}
 }
 

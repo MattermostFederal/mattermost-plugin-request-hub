@@ -957,14 +957,13 @@ func TestReconcilePerTeamApprovalAccessForUser_PromotedMidEvictionIsReseeded(t *
 	api.On("KVCompareAndSet", taVisibilitySeededKey("ch-ops"), []byte(`["u1"]`), []byte(`[]`)).Return(true, nil).Once()
 	api.On("DeleteChannelMember", "ch-ops", "u1").Return(nil).Once()
 	api.On("GetUser", "u1").Return(&model.User{Id: "u1"}, nil)
-	// Post-clear recheck, then ensureSeededMember inside seedTAVisibility.
+	// Post-clear recheck, then ensureSeededMember restore (not seedTAVisibility).
 	api.On("GetChannelMember", "ch-ops", "u1").Return(nil, notFoundErr()).Twice()
 	api.On("CreateTeamMember", "team-ops", "u1").Return(&model.TeamMember{}, nil)
 	api.On("AddChannelMember", "ch-ops", "u1").Return(&model.ChannelMember{}, nil).Once()
 	api.On("GetChannelSidebarCategories", "u1", "team-ops").Return(nil, testAppErr("down"))
 	api.On("KVGet", taVisibilitySeededKey("ch-ops")).Return([]byte(`[]`), nil).Once()
 	api.On("KVCompareAndSet", taVisibilitySeededKey("ch-ops"), []byte(`[]`), []byte(`["u1"]`)).Return(true, nil).Once()
-	api.On("KVGet", taVisibilitySeededKey("ch-ops")).Return([]byte(`["u1"]`), nil).Once()
 
 	p.reconcilePerTeamApprovalAccessForUser(&model.User{Id: "u1", Username: "u1"})
 
