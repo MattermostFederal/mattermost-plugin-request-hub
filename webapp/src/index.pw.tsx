@@ -56,6 +56,7 @@ test.describe('plugin entry point', () => {
             'RequestAuditExportModal',
             'RequestBugReportModal',
             'TransferModal',
+            'RenewBotQuestionnaireModal',
         ]);
         expect(r.called.filter((c) => c === 'registerChannelHeaderButtonAction')).toHaveLength(1);
         expect(r.menus.map((m) => m.text)).toEqual([

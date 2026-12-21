@@ -69,6 +69,7 @@ func TestBuildBotInventory_LiveOwnerOverridesIndex(t *testing.T) {
 	api.On("KVList", 0, botIndexPageSize).Return([]string{kvBotIndexPrefix + "b1"}, nil).Maybe()
 	api.On("KVList", 1, botIndexPageSize).Return(nil, nil).Maybe()
 	api.On("KVGet", kvBotIndexPrefix+"b1").Return(store[kvBotIndexPrefix+"b1"], nil).Maybe()
+	api.On("KVGet", kvQuestionnaireTemplate).Return(nil, nil).Maybe()
 	api.On("GetBot", "b1", true).Return(&model.Bot{UserId: "b1", Username: "alpha", OwnerId: "u_other"}, nil)
 	api.On("GetUser", "u_req").Return(&model.User{Id: "u_req", Username: "req"}, nil).Maybe()
 	api.On("GetUser", "u_other").Return(&model.User{Id: "u_other", Username: "other"}, nil).Maybe()
@@ -100,7 +101,8 @@ func TestBuildBotInventory(t *testing.T) {
 		RequestID: "r1", RequestedAt: 50, ApprovedAt: 100,
 		ApprovedByID: "admin1", ApprovedByUsername: "admin",
 		ComplianceAccepted: true, ComplianceAcceptedAt: 5, ComplianceTextSHA256: "abc123",
-		RHManaged: true, AsOf: 999,
+		QuestionnaireStatus: inventoryQuestionnaireNone,
+		RHManaged:           true, AsOf: 999,
 	}, rows[0])
 	require.Equal(t, botStatusDeactivated, rows[1].BotStatus)
 	require.False(t, rows[1].BotActive)

@@ -19,7 +19,9 @@ import (
 func stubTokenReminderJob(api *plugintest.API) {
 	isJobKey := mock.MatchedBy(func(key string) bool {
 		return strings.HasSuffix(key, tokenReminderJobKey) ||
-			strings.HasSuffix(key, twoStepChannelReconcileJobKey)
+			strings.HasSuffix(key, twoStepChannelReconcileJobKey) ||
+			strings.HasSuffix(key, questionnaireRenewalJobKey) ||
+			strings.HasSuffix(key, questionnaireRenewalMutexKey)
 	})
 	api.On("KVSetWithOptions", isJobKey, mock.Anything, mock.Anything).Return(true, nil).Maybe()
 	api.On("KVSet", isJobKey, mock.Anything).Return(nil).Maybe()
@@ -30,6 +32,11 @@ func stubTokenReminderJob(api *plugintest.API) {
 	api.On("KVGet", kvOpenRequestIndex).Return(nil, nil).Maybe()
 	api.On("KVSet", kvOpenRequestIndex, mock.Anything).Return(nil).Maybe()
 	api.On("KVCompareAndSet", kvOpenRequestIndex, mock.Anything, mock.Anything).Return(true, nil).Maybe()
+	// The questionnaire renewal sweep finds no bots.
+	api.On("KVGet", kvBotIndexKeys).Return(nil, nil).Maybe()
+	api.On("KVSet", kvBotIndexKeys, mock.Anything).Return(nil).Maybe()
+	api.On("KVCompareAndSet", kvBotIndexKeys, mock.Anything, mock.Anything).Return(true, nil).Maybe()
+	api.On("KVDelete", mock.MatchedBy(func(key string) bool { return strings.HasSuffix(key, questionnaireRenewalMutexKey) })).Return(nil).Maybe()
 }
 
 func TestTrackBotTokenExpiry_StoresDetailsButNotTheToken(t *testing.T) {

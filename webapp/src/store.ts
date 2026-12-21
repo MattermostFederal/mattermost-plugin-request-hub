@@ -31,6 +31,8 @@ export const OPEN_BOT_TRANSFER_MODAL = `${manifest.id}_open_bot_transfer_modal`;
 export const CLOSE_BOT_TRANSFER_MODAL = `${manifest.id}_close_bot_transfer_modal`;
 export const OPEN_WEBHOOK_TRANSFER_MODAL = `${manifest.id}_open_webhook_transfer_modal`;
 export const CLOSE_WEBHOOK_TRANSFER_MODAL = `${manifest.id}_close_webhook_transfer_modal`;
+export const OPEN_BOT_RENEWAL_MODAL = `${manifest.id}_open_bot_renewal_modal`;
+export const CLOSE_BOT_RENEWAL_MODAL = `${manifest.id}_close_bot_renewal_modal`;
 
 export const openRequestModal = (): Action => ({type: OPEN_REQUEST_MODAL});
 export const closeRequestModal = (): Action => ({type: CLOSE_REQUEST_MODAL});
@@ -69,6 +71,8 @@ export const openBotTransferModal = (): Action => ({type: OPEN_BOT_TRANSFER_MODA
 export const closeBotTransferModal = (): Action => ({type: CLOSE_BOT_TRANSFER_MODAL});
 export const openWebhookTransferModal = (): Action => ({type: OPEN_WEBHOOK_TRANSFER_MODAL});
 export const closeWebhookTransferModal = (): Action => ({type: CLOSE_WEBHOOK_TRANSFER_MODAL});
+export const openBotRenewalModal = (): Action => ({type: OPEN_BOT_RENEWAL_MODAL});
+export const closeBotRenewalModal = (): Action => ({type: CLOSE_BOT_RENEWAL_MODAL});
 
 export type PluginState = {
     modalOpen: boolean;
@@ -93,6 +97,7 @@ export type PluginState = {
     bugReportModalOpen: boolean;
     botTransferModalOpen: boolean;
     webhookTransferModalOpen: boolean;
+    botRenewalModalOpen: boolean;
 };
 
 // GlobalState is a minimal shape of the parts of the Redux store this plugin reads. Plugin state is
@@ -211,6 +216,11 @@ export const isBotTransferModalOpen = (state: GlobalState): boolean => {
 export const isWebhookTransferModalOpen = (state: GlobalState): boolean => {
     const pluginState = state[`plugins-${manifest.id}`] as PluginState | undefined;
     return Boolean(pluginState?.webhookTransferModalOpen);
+};
+
+export const isBotRenewalModalOpen = (state: GlobalState): boolean => {
+    const pluginState = state[`plugins-${manifest.id}`] as PluginState | undefined;
+    return Boolean(pluginState?.botRenewalModalOpen);
 };
 
 // isCurrentUserSystemAdmin is true when the logged-in user holds system_admin.
@@ -362,6 +372,7 @@ const initialState: PluginState = {
     bugReportModalOpen: false,
     botTransferModalOpen: false,
     webhookTransferModalOpen: false,
+    botRenewalModalOpen: false,
 };
 
 export default function reducer(state: PluginState = initialState, action: Action): PluginState {
@@ -426,6 +437,10 @@ export default function reducer(state: PluginState = initialState, action: Actio
         return {...state, webhookTransferModalOpen: true};
     case CLOSE_WEBHOOK_TRANSFER_MODAL:
         return {...state, webhookTransferModalOpen: false};
+    case OPEN_BOT_RENEWAL_MODAL:
+        return {...state, botRenewalModalOpen: true};
+    case CLOSE_BOT_RENEWAL_MODAL:
+        return {...state, botRenewalModalOpen: false};
     default:
         return state;
     }

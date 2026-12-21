@@ -15,6 +15,7 @@ import {installIntegrationsPageOverride} from './integrationsPageOverride';
 import {installMembersPanelButton} from './membersPanelButton';
 import {PrefixDefaultsEditor} from './PrefixDefaultsEditor';
 import {PrefixEditor} from './PrefixEditor';
+import {RenewBotQuestionnaireModal} from './RenewBotQuestionnaireModal';
 import {RequestAuditExportModal} from './RequestAuditExportModal';
 import {RequestBotModal} from './RequestBotModal';
 import {RequestBugReportModal} from './RequestBugReportModal';
@@ -73,6 +74,7 @@ export default class Plugin {
         registry.registerRootComponent(RequestAuditExportModal);
         registry.registerRootComponent(RequestBugReportModal);
         registry.registerRootComponent(TransferModal);
+        registry.registerRootComponent(RenewBotQuestionnaireModal);
 
         // Each feature is installed independently and defensively: a throw in
         // one (e.g. a DOM hack that trips over unexpected markup) must not abort

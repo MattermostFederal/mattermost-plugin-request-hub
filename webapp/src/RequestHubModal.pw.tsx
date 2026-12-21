@@ -98,6 +98,30 @@ test.describe('RequestHubModal', () => {
         expect(await tiles(page)).toEqual([]);
     });
 
+    test('offers a questionnaire renewal only when a bot needs one', async ({mount, page}) => {
+        await routeConfig(page, ALL_OFF);
+        await page.route(`${API}/bot_renewals`, (route) => route.fulfill({
+            contentType: 'application/json',
+            body: JSON.stringify({bots: [
+                {bot_user_id: 'b1', username: 'svcbot', display_name: '', reason: 'x'},
+                {bot_user_id: 'b2', username: 'other', display_name: '', reason: 'x', pending: true},
+            ]}),
+        }));
+        await mount(<StoreHarness pluginState={open}><RequestHubModal/></StoreHarness>);
+        const tile = page.getByRole('button', {name: /Renew Bot Questionnaire/});
+        await expect(tile).toContainText('One of your bots must answer the current bot questionnaire');
+        await tile.click();
+        await expect(page.getByText(TITLE)).toBeHidden();
+    });
+
+    test('no renewal tile when no bot needs one', async ({mount, page}) => {
+        await routeConfig(page, ALL_OFF);
+        await page.route(`${API}/bot_renewals`, (route) => route.fulfill({contentType: 'application/json', body: JSON.stringify({bots: []})}));
+        await mount(<StoreHarness pluginState={open}><RequestHubModal/></StoreHarness>);
+        await expect(page.getByText('No request types are currently enabled.', {exact: false})).toBeVisible();
+        await expect(page.getByRole('button', {name: /Renew Bot Questionnaire/})).toBeHidden();
+    });
+
     test('falls back to the defaults when the config cannot load', async ({mount, page}) => {
         // Open once with the bot type off, so the defaults are a visible change.
         await routeConfig(page, {bot: false});

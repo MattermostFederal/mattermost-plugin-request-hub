@@ -71,7 +71,9 @@ const (
 	routeConfig                      = "/api/v1/config"
 	routeBotForm                     = "/api/v1/bot_form"                       // the bot form's compliance statement
 	routeBotQuestionnaire            = "/api/v1/bot_questionnaire"              // POST a completed bot questionnaire PDF; staged for submit
-	routeBotQuestionnairePDF         = "/api/v1/bot_questionnaire.pdf"          // GET the bot questionnaire, prefilled from the bot form
+	routeBotQuestionnairePDF         = "/api/v1/bot_questionnaire.pdf"          // GET the bot questionnaire, prefilled from the bot form (or ?renew_bot_id= for a renewal)
+	routeBotRenewals                 = "/api/v1/bot_renewals"                   // GET the caller's bots whose questionnaire must be renewed
+	routeSubmitBotRenewal            = "/api/v1/submit_bot_renewal"             // POST a bot questionnaire renewal for approval
 	routeQuestionnaireTemplate       = "/api/v1/bot_questionnaire_template"     // GET, POST (a PDF) or DELETE the questionnaire template, System Admins only
 	routeQuestionnaireTemplatePDF    = "/api/v1/bot_questionnaire_template.pdf" // GET the blank template, System Admins only
 	routeAuditExport                 = "/api/v1/audit/export"                   // every request history as CSV or JSON, System Admins only
@@ -331,6 +333,10 @@ func (p *Plugin) ServeHTTP(_ *plugin.Context, w http.ResponseWriter, r *http.Req
 		p.handleBotQuestionnaireUpload(w, r)
 	case routeBotQuestionnairePDF:
 		p.handleBotQuestionnairePDF(w, r)
+	case routeBotRenewals:
+		p.handleBotRenewals(w, r)
+	case routeSubmitBotRenewal:
+		p.handleSubmitBotRenewal(w, r)
 	case routeQuestionnaireTemplate:
 		p.handleQuestionnaireTemplate(w, r)
 	case routeQuestionnaireTemplatePDF:

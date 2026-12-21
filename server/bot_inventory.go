@@ -51,6 +51,7 @@ var (
 		"Hosting env",
 		"Data transit security",
 		"Activity logs",
+		"Questionnaire status",
 	}
 	securityVerboseColumns = []string{
 		"Requester name",
@@ -121,8 +122,11 @@ type inventoryRow struct {
 	Questionnaire        *questionnaireAnswers `json:"questionnaire,omitempty"`
 	QuestionnaireFileID  string                `json:"questionnaire_file_id,omitempty"`
 	QuestionnaireSummary string                `json:"-"`
-	RHManaged            bool                  `json:"rh_managed"`
-	AsOf                 int64                 `json:"as_of"`
+	// QuestionnaireStatus says whether the bot's questionnaire answers the
+	// active template, and where its renewal stands when it doesn't.
+	QuestionnaireStatus string `json:"questionnaire_status"`
+	RHManaged           bool   `json:"rh_managed"`
+	AsOf                int64  `json:"as_of"`
 }
 
 // inventoryLookups caches the users, teams and channels the inventory
@@ -195,6 +199,12 @@ func (p *Plugin) buildBotInventory(f auditExportFilter, asOf int64) ([]inventory
 	}
 	sort.Slice(entries, func(i, j int) bool { return entries[i].CreatedAt < entries[j].CreatedAt })
 	cardFields := p.getConfiguration().QuestionnaireCardFields()
+	activeSHA := ""
+	if tmpl, tmplErr := p.activeQuestionnaireTemplate(); tmplErr == nil {
+		activeSHA = tmpl.SHA256
+	} else {
+		p.API.LogWarn("failed to load the bot questionnaire template for the inventory", "error", tmplErr.Error())
+	}
 	look := &inventoryLookups{p: p, users: map[string]string{}, teams: map[string]string{}, channels: map[string]channelLookup{}}
 	rows := make([]inventoryRow, 0, len(entries))
 	for _, e := range entries {
@@ -226,6 +236,7 @@ func (p *Plugin) buildBotInventory(f auditExportFilter, asOf int64) ([]inventory
 		}
 		row.Questionnaire, row.QuestionnaireFileID = inventoryQuestionnaire(e.Questionnaire), e.QuestionnaireFileID
 		row.QuestionnaireSummary = inventoryQuestionnaireSummary(row.Questionnaire, cardFields)
+		row.QuestionnaireStatus = p.inventoryQuestionnaireStatus(e, activeSHA, asOf)
 		if c := e.Compliance; c != nil {
 			row.ComplianceAccepted, row.ComplianceAcceptedAt, row.ComplianceTextSHA256 = true, c.AcceptedAt, c.TextSHA256
 		}
@@ -489,6 +500,8 @@ func securityCell(r inventoryRow, col string) string {
 		return inventoryTransitSecurity(r.IntegrationURL)
 	case "Activity logs":
 		return strconv.FormatBool(r.RHManaged)
+	case "Questionnaire status":
+		return r.QuestionnaireStatus
 	case "Requester name":
 		return r.RequesterUsername
 	case "Requester ID":
@@ -757,4 +770,50 @@ func plural(n int, one, many string) string {
 		return one
 	}
 	return many
+}
+
+// Questionnaire statuses in the inventory.
+const (
+	inventoryQuestionnaireCurrent = "current"
+	inventoryQuestionnaireNone    = "no questionnaire"
+	inventoryQuestionnaireOlder   = "older template"
+	inventoryQuestionnaireRetired = "retired"
+	inventoryQuestionnaireUnknown = "unknown (template could not be read)"
+	inventoryRenewalDue           = "renewal due"
+	inventoryRenewalUnderReview   = "renewal under review"
+	inventoryRenewalDeactivated   = "deactivated: renewal overdue"
+	inventoryRenewalAdminOverrode = "renewal overdue (reactivated by an admin)"
+)
+
+// inventoryQuestionnaireStatus is e's questionnaire status as of now,
+// read against the active template rather than only the stored state, so
+// the export is right even before the daily sweep has run.
+func (p *Plugin) inventoryQuestionnaireStatus(e botIndexEntry, activeSHA string, now int64) string {
+	switch {
+	case e.RetiredAt != 0:
+		return inventoryQuestionnaireRetired
+	case activeSHA == "":
+		return inventoryQuestionnaireUnknown
+	case !questionnaireOutOfDate(e, activeSHA):
+		return inventoryQuestionnaireCurrent
+	case !p.getConfiguration().QuestionnaireRequired():
+		if e.Questionnaire == nil {
+			return inventoryQuestionnaireNone
+		}
+		return inventoryQuestionnaireOlder
+	}
+	r := e.Renewal
+	switch {
+	case r == nil:
+		return inventoryRenewalDue
+	case r.DeactivatedAt != 0 && !r.AdminReactivated:
+		return inventoryRenewalDeactivated
+	case r.AdminReactivated:
+		return inventoryRenewalAdminOverrode
+	case p.renewalRequestLive(r.PendingRequestID, now):
+		return inventoryRenewalUnderReview
+	case r.Deadline != 0:
+		return inventoryRenewalDue + " by " + time.UnixMilli(r.Deadline).UTC().Format("2006-01-02")
+	}
+	return inventoryRenewalDue
 }

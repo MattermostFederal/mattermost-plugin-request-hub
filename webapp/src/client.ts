@@ -589,6 +589,45 @@ export function botQuestionnaireURL(values: {
     return `/plugins/${manifest.id}/api/v1/bot_questionnaire.pdf${query ? `?${query}` : ''}`;
 }
 
+// BotRenewal is a bot whose questionnaire the caller must renew, because
+// the template changed or it has none on file.
+export type BotRenewal = {
+    bot_user_id: string;
+    username: string;
+    display_name: string;
+    reason: string;
+
+    // Unix millis the bot is deactivated at if not renewed; absent for never.
+    deadline?: number;
+    deactivated?: boolean;
+    pending?: boolean;
+};
+
+// fetchBotRenewals lists the bots the caller can renew. Throws on network
+// or server error so the modal can offer a retry.
+export async function fetchBotRenewals(): Promise<BotRenewal[]> {
+    const response = await fetch(`/plugins/${manifest.id}/api/v1/bot_renewals`, {
+        method: 'GET',
+        credentials: 'same-origin',
+        headers: {'X-Requested-With': 'XMLHttpRequest'},
+    });
+    if (!response.ok) {
+        throw new Error(`Failed to load bots to renew (${response.status})`);
+    }
+    const body = await response.json();
+    return Array.isArray(body?.bots) ? body.bots : [];
+}
+
+// botRenewalQuestionnaireURL downloads the current questionnaire, prefilled
+// by the server with what it knows about the bot.
+export function botRenewalQuestionnaireURL(botUserId: string): string {
+    return `/plugins/${manifest.id}/api/v1/bot_questionnaire.pdf?renew_bot_id=${encodeURIComponent(botUserId)}`;
+}
+
+export async function submitBotRenewal(payload: {bot_user_id: string; questionnaire_id: string}): Promise<ChannelRequestResult> {
+    return postJSON('/api/v1/submit_bot_renewal', payload);
+}
+
 export type QuestionnaireUploadResult = {
     id?: string;
     answered?: number;

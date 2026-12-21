@@ -237,8 +237,14 @@ func (r *botRequest) pendingFields() (string, string, *int64) {
 	return r.ID, r.RequesterID, &r.CreatedAt
 }
 
-// pendingKey identifies a bot request by username.
-func (r *botRequest) pendingKey() string { return r.Username }
+// pendingKey identifies a bot request by username, and a questionnaire
+// renewal by the bot it renews, so the two never collide.
+func (r *botRequest) pendingKey() string {
+	if r.isRenewal() {
+		return renewalPendingKeyPrefix + r.RenewBotUserID
+	}
+	return r.Username
+}
 
 func (r *webhookRequest) pendingFields() (string, string, *int64) {
 	return r.ID, r.RequesterID, &r.CreatedAt
@@ -397,11 +403,11 @@ func (p *Plugin) reservePending(kind, userID string, entry pendingEntry, config 
 				return nil, refusal
 			}
 			kept = append(kept, e)
-			if !requestExpired(e.CreatedAt, config.ExpiryDays(), now) {
+			if !requestExpired(e.CreatedAt, config.ExpiryDays(), now) && !exemptFromPendingCap(kind, e) {
 				counted = append(counted, e)
 			}
 		}
-		if limit := config.MaxPending(); limit > 0 && len(counted) >= limit {
+		if limit := config.MaxPending(); limit > 0 && len(counted) >= limit && !exemptFromPendingCap(kind, entry) {
 			// Only look up the requests when the list says the user is at
 			// the limit, so the usual submit costs no extra reads.
 			gone := map[string]bool{}

@@ -51,6 +51,9 @@ type Plugin struct {
 	// tokenReminderJob sends the bot token expiry reminders.
 	tokenReminderJob *cluster.Job
 
+	// renewalJob runs the daily bot questionnaire renewal sweep.
+	renewalJob *cluster.Job
+
 	// securityPoolCapWarned tracks pool labels we already warned about hitting
 	// securityPoolMaxMembers (sync.Map: pool string → struct{}). Cleared when
 	// a later listing for that pool is under the cap so a new overrun warns again.
@@ -187,6 +190,7 @@ func (p *Plugin) OnActivate() error {
 
 	p.startTwoStepChannelReconciler()
 	p.startTokenReminderJob()
+	p.startQuestionnaireRenewalJob()
 
 	// Delete any token DM posts whose 72-hour window lapsed while the plugin
 	// was not running, and re-arm in-process timers for the remainder.
@@ -198,6 +202,7 @@ func (p *Plugin) OnActivate() error {
 func (p *Plugin) OnDeactivate() error {
 	p.stopTwoStepChannelReconciler()
 	p.stopTokenReminderJob()
+	p.stopQuestionnaireRenewalJob()
 	p.stopMCPServer()
 	return nil
 }

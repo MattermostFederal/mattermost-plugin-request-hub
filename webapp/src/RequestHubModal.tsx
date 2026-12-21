@@ -3,7 +3,7 @@ import React, {useEffect, useState} from 'react';
 import {useDispatch, useSelector} from 'react-redux';
 import type {Action} from 'redux';
 
-import {fetchAuditAccess, fetchEnabledRequestTypes} from './client';
+import {fetchAuditAccess, fetchBotRenewals, fetchEnabledRequestTypes} from './client';
 import type {AuditAccess, EnabledRequestTypes} from './client';
 import {useDialogFocusTrap} from './dialogA11y';
 import {
@@ -19,6 +19,7 @@ import {
     openAdminRequestModal,
     openAuditExportRequestModal,
     openAuditHistoryModal,
+    openBotRenewalModal,
     openBotRequestModal,
     openBotTransferModal,
     openIncomingWebhookModal,
@@ -140,6 +141,10 @@ export const RequestHubModal = () => {
     // Hidden until the server says otherwise: System Admins get the audit
     // history, security approvers the request for a copy of it.
     const [audit, setAudit] = useState<AuditAccess>({can_view: false, can_request: false, direct_export: false});
+
+    // How many of the caller's bots must renew their questionnaire; the
+    // tile shows only when there are some.
+    const [renewals, setRenewals] = useState(0);
     const close = () => dispatch(closeHubModal());
     const {dialogRef, onKeyDown: onDialogKeyDown} = useDialogFocusTrap(close, isOpen);
 
@@ -156,6 +161,15 @@ export const RequestHubModal = () => {
         fetchAuditAccess().then((access) => {
             if (!cancelled) {
                 setAudit(access);
+            }
+        });
+        fetchBotRenewals().then((bots) => {
+            if (!cancelled) {
+                setRenewals(bots.filter((b) => !b.pending).length);
+            }
+        }).catch(() => {
+            if (!cancelled) {
+                setRenewals(0);
             }
         });
         return () => {
@@ -178,6 +192,13 @@ export const RequestHubModal = () => {
     };
 
     const items: RequestItem[] = [
+        {
+            icon: '📝',
+            title: 'Renew Bot Questionnaire',
+            description: `${renewals === 1 ? 'One' : renewals} of your bots must answer the current bot questionnaire to keep running.`,
+            action: openBotRenewalModal,
+            enabled: renewals > 0,
+        },
         {
             icon: '📢',
             title: 'Request a Channel',

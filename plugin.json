@@ -92,6 +92,13 @@
                 "help_text": "When enabled, a bot request must attach the completed bot questionnaire (a fillable PDF the bot form prefills). Its answers are read from the PDF, shown on the approval card and in the approval thread, and kept with the request. The slash command and Agents (MCP) can't submit bot requests while this is on. When disabled, attaching it is optional."
             },
             {
+                "key": "BotQuestionnaireRenewalDays",
+                "display_name": "Bot questionnaire renewal (days)",
+                "type": "text",
+                "default": "30",
+                "help_text": "While the bot questionnaire is required, every bot Request Hub created must answer the current template. When the template changes (or a bot has no questionnaire on file), its owner and backup owner are asked to renew it from Request Hub, and reminded daily. A renewal is approved like a new bot request. A bot not renewed within this many days is deactivated, and approving its renewal reactivates it. At most 3650. 0 means bots are never deactivated: owners are only reminded."
+            },
+            {
                 "key": "BotQuestionnaireTemplate",
                 "display_name": "Bot questionnaire template",
                 "type": "custom",
