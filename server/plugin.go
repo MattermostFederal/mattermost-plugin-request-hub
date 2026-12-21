@@ -68,6 +68,7 @@ type Plugin struct {
 	// Test seams for bot ownership/state REST calls (nil in production).
 	assignBotFn  func(botUserID, newOwnerID, adminUserID string) error
 	disableBotFn func(botUserID, adminUserID string) error
+	enableBotFn  func(botUserID, adminUserID string) error
 	// updateWebhookOwnerFn reassigns a standalone webhook's creator/owner via
 	// REST (nil in production).
 	updateWebhookOwnerFn func(webhookType, hookID, newOwnerID, adminUserID string) error
@@ -155,6 +156,10 @@ func (p *Plugin) OnActivate() error {
 		for _, ch := range p.primaryTicketChannels() {
 			p.addSystemAdminsToChannel(ch.Id)
 		}
+		// Create the custom security-approver group first (user-group mode with
+		// custom groups allowed and a missing pool) so there is something to
+		// seed into the bot/webhook channels below.
+		p.ensureApproverSecurityGroup()
 		// Security / system pool members (usergroup or ABAC) into bot + webhook
 		// private channels so they can see and click Approve.
 		p.syncTwoStepApproverChannels()

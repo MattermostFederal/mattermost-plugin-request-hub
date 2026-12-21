@@ -395,7 +395,7 @@ export const RequestBotModal = () => {
     };
     const questionnaireKey = JSON.stringify(questionnaireValues);
     const questionnaireOutdated = Boolean(questionnaireId) && questionnaireAttachedFor !== questionnaireKey;
-    const questionnaireReady = Boolean(username.trim() && purpose.trim() && homeTeamId && homeChannelId && backupOwner.trim());
+    const questionnaireReady = Boolean(username.trim() && purpose.trim() && homeTeamId && homeChannelId);
 
     const validateForm = (): string | null => {
         const u = username.trim().toLowerCase();
@@ -428,9 +428,6 @@ export const RequestBotModal = () => {
         }
         if (channelIds.length > MAX_BOT_JOIN_CHANNELS + 1) {
             return `Pick at most ${MAX_BOT_JOIN_CHANNELS + 1} channels (home plus ${MAX_BOT_JOIN_CHANNELS} more).`;
-        }
-        if (!backupOwner.trim()) {
-            return 'Pick a backup owner: someone who can look after the bot when you can’t.';
         }
         if (botForm.questionnaire.enabled) {
             if (questionnaireUploading) {
@@ -688,7 +685,7 @@ export const RequestBotModal = () => {
                             style={{marginBottom: 16}}
                                          >{homeLoadError}</div> : null}
                         <div style={fieldStyle}>
-                            <label htmlFor='bot-backup-owner'>{'Backup owner'}</label>
+                            <label htmlFor='bot-backup-owner'>{'Backup owner (optional)'}</label>
                             <MemberPicker
                                 inputId='bot-backup-owner'
                                 value={backupOwner}
@@ -699,7 +696,7 @@ export const RequestBotModal = () => {
                                 disabled={!homeTeamId || submitting}
                                 placeholder='Type a username'
                             />
-                            <small style={{opacity: 0.6}}>{'Someone on the home team (the first channel’s team), other than you, who can look after the bot when you can’t.'}</small>
+                            <small style={{opacity: 0.6}}>{'Optional. Someone on the home team (the first channel’s team), other than you, who can look after the bot when you can’t.'}</small>
                         </div>
                         <div
                             style={fieldStyle}
@@ -752,7 +749,7 @@ export const RequestBotModal = () => {
                                             onClick={() => setQuestionnaireFor(questionnaireKey)}
                                         >{'Download questionnaire'}</a>
                                     ) : (
-                                        <small style={{opacity: 0.6}}>{'Fill in the bot username, purpose, a team and channel, and the backup owner to download the questionnaire.'}</small>
+                                        <small style={{opacity: 0.6}}>{'Fill in the bot username, purpose, a team and channel to download the questionnaire.'}</small>
                                     )}
                                     {questionnaireOutdated ? (
                                         <div

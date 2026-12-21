@@ -666,6 +666,24 @@ func (p *Plugin) disableBot(botUserID, adminUserID string) error {
 	return nil
 }
 
+// enableBot reactivates a disabled bot via REST. Mattermost disables bots
+// when their owner is deactivated; orphaned transfer AssignBot does not
+// clear DeleteAt, so the successor would otherwise inherit a dead bot.
+func (p *Plugin) enableBot(botUserID, adminUserID string) error {
+	if p.enableBotFn != nil {
+		return p.enableBotFn(botUserID, adminUserID)
+	}
+	client, cleanup, err := p.transferClient(adminUserID)
+	if err != nil {
+		return err
+	}
+	defer cleanup()
+	if _, _, apiErr := client.EnableBot(context.Background(), botUserID); apiErr != nil {
+		return errors.Wrap(apiErr, "failed to enable bot")
+	}
+	return nil
+}
+
 // updateWebhookOwner reassigns a standalone webhook's creator/owner via REST.
 // Mattermost may ignore the creator change on some builds; callers still
 // update the RH index and note the outcome in the audit trail.

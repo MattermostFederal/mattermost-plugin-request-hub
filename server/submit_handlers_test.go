@@ -562,14 +562,21 @@ func TestHandleListSidebarCategories_SkipsEmptyEntries(t *testing.T) {
 func TestHandleConfig_ReportsEachRequestType(t *testing.T) {
 	api := &plugintest.API{}
 	p := newTestPlugin(api)
-	p.setConfiguration(&configuration{TwoStepApproverMode: twoStepModeSystemAdmin, AllowChannelRequests: true, AllowBotTokenRequests: true, AllowWebhookRequests: true})
+	p.setConfiguration(&configuration{
+		TwoStepApproverMode:   twoStepModeSystemAdmin,
+		AllowChannelRequests:  true,
+		AllowBotTokenRequests: true,
+		AllowWebhookRequests:  true,
+		EnableMCP:             true,
+	})
+	api.On("GetUser", "u1").Return(&model.User{Id: "u1", Roles: model.SystemUserRoleId}, nil)
 
 	w := serve(p, http.MethodGet, routeConfig, "u1", "")
 
 	require.Equal(t, http.StatusOK, w.Code)
-	var out map[string]bool
+	var out map[string]any
 	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &out))
-	require.Equal(t, map[string]bool{
+	require.Equal(t, map[string]any{
 		requestTypeChannel:         true,
 		requestTypeChannelAdmin:    false,
 		requestTypeTeam:            false,
@@ -581,7 +588,24 @@ func TestHandleConfig_ReportsEachRequestType(t *testing.T) {
 		requestTypeBugReport:       false,
 		requestTypeBotTransfer:     false,
 		requestTypeWebhookTransfer: false,
+		"enable_mcp":               true,
+		"is_system_admin":          false,
 	}, out)
+}
+
+func TestHandleConfig_ReportsSystemAdmin(t *testing.T) {
+	api := &plugintest.API{}
+	p := newTestPlugin(api)
+	p.setConfiguration(&configuration{TwoStepApproverMode: twoStepModeSystemAdmin})
+	api.On("GetUser", "admin1").Return(&model.User{Id: "admin1", Roles: model.SystemAdminRoleId}, nil)
+
+	w := serve(p, http.MethodGet, routeConfig, "admin1", "")
+
+	require.Equal(t, http.StatusOK, w.Code)
+	var out map[string]any
+	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &out))
+	require.Equal(t, true, out["is_system_admin"])
+	require.Equal(t, false, out["enable_mcp"])
 }
 
 func TestServeHTTP_RecoversHandlerPanic(t *testing.T) {
