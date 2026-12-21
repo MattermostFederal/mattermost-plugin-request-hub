@@ -295,12 +295,20 @@ func TestPostAuditCard_DoesNotDowngradeFinalCard(t *testing.T) {
 	approved := &model.Post{Id: "card-1", ChannelId: "audit1", UserId: "bot-user-id"}
 	model.ParseMessageAttachment(approved, []*model.MessageAttachment{{Title: "✅ Approved", Text: "done"}})
 	api.On("GetPost", "card-1").Return(approved, nil)
-	api.On("UpdatePost", mock.Anything).Return(&model.Post{}, nil).Maybe()
 	api.On("CreatePost", mock.Anything).Return(&model.Post{}, nil).Maybe()
+	var updated int
+	api.On("UpdatePost", mock.Anything).Run(func(args mock.Arguments) {
+		updated++
+		require.Equal(t, "• Audit", extractFirstAttachment(args.Get(0).(*model.Post)).Title)
+	}).Return(&model.Post{Id: "card-1", ChannelId: "audit1"}, nil)
 
 	p.postAuditCard(auditSubmitted, "late submit", "", "req-final")
-	api.AssertNotCalled(t, "UpdatePost", mock.Anything)
+	require.Zero(t, updated, "delayed Submitted must not overwrite Approved")
 	api.AssertNotCalled(t, "CreatePost", mock.Anything)
+
+	// Notes after a decision still update (token reminders, etc.).
+	p.postAuditCard(auditNote, "token reminder", "", "req-final")
+	require.Equal(t, 1, updated)
 }
 
 func TestPostAuditCard_LookupErrorDoesNotCreateReplacement(t *testing.T) {

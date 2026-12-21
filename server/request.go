@@ -661,8 +661,9 @@ func (p *Plugin) postAuditCard(kind auditOutcome, body, threadPostID, requestID 
 			switch {
 			case getErr == nil && existing != nil && existing.ChannelId == ch.Id:
 				// A delayed submission must not replace a later lifecycle card
-				// (Approved stays Approved even if submit finishes afterward).
-				if auditCardRank(kind) < auditCardRankFromPost(existing) {
+				// (Approved / step / note stay put). Other events, including
+				// token reminders after approval, still update in place.
+				if kind == auditSubmitted && auditCardRankFromPost(existing) > auditCardRank(auditSubmitted) {
 					return
 				}
 				post.Id = existingID
