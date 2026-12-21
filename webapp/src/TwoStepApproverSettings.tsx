@@ -462,6 +462,7 @@ export const SecurityApproverGroupSetting: React.FC<Props> = (props) => {
     const searchTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
     const searchSeq = useRef(0);
     const membersSeq = useRef(0);
+    const groupsSeq = useRef(0);
     const membersRef = useRef<GroupMember[]>([]);
     membersRef.current = members;
 
@@ -470,8 +471,13 @@ export const SecurityApproverGroupSetting: React.FC<Props> = (props) => {
     const selectedGroupIdRef = useRef<string | undefined>(undefined);
     const listId = `${props.id}-group-options`;
 
-    const reloadGroups = useCallback(async () => {
+    const reloadGroups = useCallback(async (seq: number) => {
         const list = await fetchGroups();
+
+        // Drop stale catalog responses when a newer reload started.
+        if (seq !== groupsSeq.current) {
+            return list;
+        }
         setGroups(list);
         return list;
     }, []);
@@ -489,9 +495,10 @@ export const SecurityApproverGroupSetting: React.FC<Props> = (props) => {
             return undefined;
         }
         let cancelled = false;
+        const seq = ++groupsSeq.current;
         setLoading(true);
-        reloadGroups().then(() => {
-            if (!cancelled) {
+        reloadGroups(seq).then(() => {
+            if (!cancelled && seq === groupsSeq.current) {
                 setLoading(false);
             }
         });
@@ -592,7 +599,10 @@ export const SecurityApproverGroupSetting: React.FC<Props> = (props) => {
         if (searchTimer.current) {
             clearTimeout(searchTimer.current);
         }
-        if (term.trim().length < 2) {
+
+        // Members list for the newly selected group is still loading; searching
+        // against the previous group's members would hide eligible users.
+        if (membersLoading || term.trim().length < 2) {
             searchSeq.current += 1;
             setUserHits([]);
             setUserSearching(false);
@@ -600,9 +610,10 @@ export const SecurityApproverGroupSetting: React.FC<Props> = (props) => {
         }
         setUserSearching(true);
         const seq = ++searchSeq.current;
+        const groupId = selectedGroupIdRef.current;
         searchTimer.current = setTimeout(() => {
             searchUsers(term).then((hits) => {
-                if (seq !== searchSeq.current) {
+                if (seq !== searchSeq.current || selectedGroupIdRef.current !== groupId) {
                     return;
                 }
                 setUserHits(hits.filter((h) => !membersRef.current.some((m) => m.id === h.id)));
@@ -811,7 +822,7 @@ export const SecurityApproverGroupSetting: React.FC<Props> = (props) => {
                             </label>
                             <input
                                 className='form-control'
-                                disabled={memberBusy}
+                                disabled={memberBusy || membersLoading}
                                 value={userQuery}
                                 onChange={(e) => onUserQueryChange(e.target.value)}
                                 placeholder='Search by username or name'

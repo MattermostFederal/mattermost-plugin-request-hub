@@ -462,6 +462,18 @@ func TestOnConfigurationChange_AppliesAllowDefaultsWhenApprovalTeamSeeded(t *tes
 	require.Equal(t, twoStepModeUserGroup, p.getConfiguration().TwoStepApproverMode)
 }
 
+func TestShouldPreserveLegacyMaxPending(t *testing.T) {
+	require.True(t, shouldPreserveLegacyMaxPending(nil))
+	require.True(t, shouldPreserveLegacyMaxPending(map[string]any{}))
+	require.True(t, shouldPreserveLegacyMaxPending(map[string]any{"maxpendingrequestsperuser": ""}))
+	require.True(t, shouldPreserveLegacyMaxPending(map[string]any{"maxpendingrequestsperuser": "+7"}))
+	require.True(t, shouldPreserveLegacyMaxPending(map[string]any{"maxpendingrequestsperuser": "abc"}))
+	require.False(t, shouldPreserveLegacyMaxPending(map[string]any{"maxpendingrequestsperuser": "0"}))
+	require.False(t, shouldPreserveLegacyMaxPending(map[string]any{"maxpendingrequestsperuser": "10"}))
+	// Above max: leave stored so runtime clamps (do not re-pin legacy 5).
+	require.False(t, shouldPreserveLegacyMaxPending(map[string]any{"maxpendingrequestsperuser": "1001"}))
+}
+
 func TestPreserveLegacySettingDefaults(t *testing.T) {
 	newDefaults := func() *configuration {
 		return &configuration{

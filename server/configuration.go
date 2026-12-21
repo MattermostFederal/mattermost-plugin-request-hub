@@ -515,9 +515,10 @@ func (p *Plugin) OnConfigurationChange() error {
 					_ = p.API.KVDelete(kvBotComplianceEnabledPreserveV1)
 				}
 				_ = p.API.KVDelete(kvNewInstallDefaultsV1)
-				// Stop remaining migration writes / completion: claim is gone
-				// and a peer may now own the one-shot.
+				// Stop remaining migration writes / completion / section-default
+				// persist: claim is gone and a peer may now own the one-shot.
 				runFullMapMigrations = false
+				sectionDefaultsDirty = false
 			}
 			if cfgMap, mapErr := configurationToMap(configuration); mapErr != nil {
 				rollbackClaimedPreserve()
@@ -1137,8 +1138,11 @@ func (p *Plugin) persistMissingSectionDefaults(c *configuration, priorInstall bo
 	defer func() { _ = p.API.KVDelete(kvSectionDefaultsPersistLockV1) }()
 
 	// Re-read under the lock so we merge against the latest peer write.
+	// Recompute priorInstall too: a peer may have finished preserve and
+	// written legacy pins (maxpending=5, etc.) since this load started.
 	freshStored = p.API.GetPluginConfig()
-	patch, patchErr = missingSectionDefaultsPatch(c, freshStored, priorInstall)
+	priorUnderLock := p.looksLikePriorPluginInstall(freshStored)
+	patch, patchErr = missingSectionDefaultsPatch(c, freshStored, priorUnderLock)
 	switch {
 	case patchErr != nil:
 		p.API.LogWarn("channel-requests: failed to rebuild section schema defaults patch under lock",
@@ -1236,7 +1240,10 @@ func preserveLegacySettingDefaults(c *configuration, stored map[string]any, prio
 }
 
 // shouldPreserveLegacyMaxPending is true when an upgrade never stored a valid
-// pending limit (missing, blank, or non-numeric / out of range).
+// pending limit (missing, blank, or rejected by the same rules as
+// parseNonNegativeInt). Values above maxPendingRequestsLimit are left alone
+// so runtime clamps to the max instead of re-pinning the legacy default of 5.
+// "0" is an explicit no-limit and is not preserved.
 func shouldPreserveLegacyMaxPending(stored map[string]any) bool {
 	raw, ok := persistedSettingString(stored, "MaxPendingRequestsPerUser")
 	if !ok {
@@ -1246,8 +1253,12 @@ func shouldPreserveLegacyMaxPending(stored map[string]any) bool {
 	if raw == "" {
 		return true
 	}
+	// Match parseNonNegativeInt: unsigned digits only (rejects "+7").
+	if !isPositiveInt(raw) {
+		return true
+	}
 	n, err := strconv.Atoi(raw)
-	if err != nil || n < 0 || n > maxPendingRequestsLimit {
+	if err != nil || n < 0 {
 		return true
 	}
 	return false

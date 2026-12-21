@@ -322,6 +322,7 @@ func TestEnsureApproverSecurityGroup_CreateFailureQuietWhenNowResolvable(t *test
 	api := &plugintest.API{}
 	stubLogs(api)
 	p := newTestPlugin(api)
+	defer api.AssertExpectations(t)
 	p.setConfiguration(&configuration{
 		TwoStepApproverMode:       twoStepModeUserGroup,
 		AllowCustomApproverGroups: true,
