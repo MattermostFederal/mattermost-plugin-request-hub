@@ -282,7 +282,7 @@ export const RenewBotQuestionnaireModal = () => {
                                         clearAttachment();
                                         setError('');
                                     }}
-                                    disabled={loading}
+                                    disabled={loading || submitting || uploading}
                                 >
                                     <option value=''>{placeholder}</option>
                                     {bots.map((b) => (

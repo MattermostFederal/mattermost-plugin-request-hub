@@ -510,7 +510,11 @@ func TestHandleBotQuestionnaireUpload(t *testing.T) {
 	w := serve(p, http.MethodPost, routeSubmitBotWebapp, "u_req", `{"username":"`+strings.Repeat("a", maxBotSubmitBodyBytes)+`"}`)
 	require.Equal(t, http.StatusBadRequest, w.Code)
 
+	// Turned off, and the user has no bot to renew.
 	p.setConfiguration(&configuration{})
+	api.On("GetUser", "u_req").Return(regularUser(), nil)
+	api.On("KVGet", kvBotIndexKeys).Return(nil, nil)
+	api.On("KVList", mock.Anything, mock.Anything).Return([]string{}, nil).Maybe()
 	out = uploadQuestionnaire(p, questionnaireFixture(t, "complete.pdf"))
 	require.Equal(t, botRequestsDisabledMsg, out["error"])
 }

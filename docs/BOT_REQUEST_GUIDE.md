@@ -251,8 +251,9 @@ A **Bot questionnaire renewal** card is for an existing bot: it shows why the
 bot must renew and whether it is active or already deactivated, with the
 questionnaire answers in the thread. Approving both steps stores the new
 answers and reactivates the bot if Request Hub deactivated it. Approve refuses
-if the bot was retired or deleted, or the requester is no longer its owner or
-backup owner (or a System Admin).
+if the bot was retired or deleted, the requester is no longer its owner or
+backup owner (or a System Admin), or the questionnaire's questions changed after
+the renewal was submitted. Deny it then; the bot's deadline doesn't move.
 
 ### DM to the requester
 

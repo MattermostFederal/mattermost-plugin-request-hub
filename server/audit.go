@@ -158,11 +158,11 @@ var auditEventSpecs = map[string]auditEventSpec{
 	eventQuestionnaireTemplateReset:   {card: auditNote, level: auditLevelLifecycle},
 	// Deactivating a bot, and an admin overriding that, are decisions;
 	// the daily reminders are posted only at the "all" level.
-	eventQuestionnaireRenewalDue:         {card: auditNote, level: auditLevelLifecycle},
-	eventQuestionnaireRenewalReminded:    {card: auditNote, level: auditLevelAll},
-	eventQuestionnaireRenewalDeactivated: {card: auditNote, level: auditLevelDecisions},
-	eventQuestionnaireRenewalOverridden:  {card: auditNote, level: auditLevelDecisions},
-	eventQuestionnaireRenewalReactivated: {card: auditNote, level: auditLevelDecisions},
+	eventQuestionnaireRenewalDue:         {card: auditNote, level: auditLevelLifecycle, existingOnly: true},
+	eventQuestionnaireRenewalReminded:    {card: auditNote, level: auditLevelAll, existingOnly: true},
+	eventQuestionnaireRenewalDeactivated: {card: auditNote, level: auditLevelDecisions, existingOnly: true},
+	eventQuestionnaireRenewalOverridden:  {card: auditNote, level: auditLevelDecisions, existingOnly: true},
+	eventQuestionnaireRenewalReactivated: {card: auditNote, level: auditLevelDecisions, existingOnly: true},
 }
 
 // auditEntry is one event as the code that saw it reports it.

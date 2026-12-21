@@ -236,7 +236,6 @@ func (p *Plugin) buildBotInventory(f auditExportFilter, asOf int64) ([]inventory
 		}
 		row.Questionnaire, row.QuestionnaireFileID = inventoryQuestionnaire(e.Questionnaire), e.QuestionnaireFileID
 		row.QuestionnaireSummary = inventoryQuestionnaireSummary(row.Questionnaire, cardFields)
-		row.QuestionnaireStatus = p.inventoryQuestionnaireStatus(e, activeSHA, asOf)
 		if c := e.Compliance; c != nil {
 			row.ComplianceAccepted, row.ComplianceAcceptedAt, row.ComplianceTextSHA256 = true, c.AcceptedAt, c.TextSHA256
 		}
@@ -261,6 +260,11 @@ func (p *Plugin) buildBotInventory(f auditExportFilter, asOf int64) ([]inventory
 			row.BotStatus = botStatusDeleted
 		default:
 			p.API.LogWarn("failed to load a bot for the inventory", "bot_user_id", e.BotUserID, "error", appErr.Error())
+		}
+		row.QuestionnaireStatus = p.inventoryQuestionnaireStatus(e, activeSHA, asOf)
+		if row.BotStatus == botStatusDeleted && e.RetiredAt == 0 && row.QuestionnaireStatus != inventoryQuestionnaireCurrent {
+			// A deleted bot has nothing left to renew.
+			row.QuestionnaireStatus = inventoryQuestionnaireDeleted
 		}
 		rows = append(rows, row)
 	}
@@ -779,6 +783,7 @@ const (
 	inventoryQuestionnaireOlder   = "older template"
 	inventoryQuestionnaireRetired = "retired"
 	inventoryQuestionnaireUnknown = "unknown (template could not be read)"
+	inventoryQuestionnaireDeleted = "bot deleted"
 	inventoryRenewalDue           = "renewal due"
 	inventoryRenewalUnderReview   = "renewal under review"
 	inventoryRenewalDeactivated   = "deactivated: renewal overdue"
@@ -796,7 +801,7 @@ func (p *Plugin) inventoryQuestionnaireStatus(e botIndexEntry, activeSHA string,
 		return inventoryQuestionnaireUnknown
 	case !questionnaireOutOfDate(e, activeSHA):
 		return inventoryQuestionnaireCurrent
-	case !p.getConfiguration().QuestionnaireRequired():
+	case !renewalOpen(e, activeSHA, p.getConfiguration().QuestionnaireRequired()):
 		if e.Questionnaire == nil {
 			return inventoryQuestionnaireNone
 		}

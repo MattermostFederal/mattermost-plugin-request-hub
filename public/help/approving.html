@@ -120,7 +120,7 @@
                 <tr><td>Guest invite</td><td>The team still exists and isn't archived; the requester's account is active and they're still on the team and in each channel (System Admins excepted); each channel still exists, isn't archived and is still in the team</td></tr>
                 <tr><td>Team</td><td>The requester's account is active</td></tr>
                 <tr><td>Bot</td><td>The requester's account is active; a chosen owner's account is active and isn't a bot; the home team and home channel still exist and aren't archived, the home channel is still in that team, and the requester is still in both (System Admins excepted); any webhook channels still exist and aren't archived, the requester is still in them (System Admins excepted), and an outgoing webhook's channel is still public</td></tr>
-                <tr><td>Bot questionnaire renewal</td><td>The requester's account is active; the bot still exists, isn't retired and is still managed by Request Hub; the requester is still its owner or backup owner (System Admins excepted)</td></tr>
+                <tr><td>Bot questionnaire renewal</td><td>The requester's account is active; the bot still exists, isn't retired and is still managed by Request Hub; the requester is still its owner or backup owner (System Admins excepted); the questionnaire's questions haven't changed since it was submitted</td></tr>
                 <tr><td>Webhook</td><td>The requester's account is active; the channel still exists and isn't archived; the requester is still in it (System Admins excepted); an outgoing webhook's channel is still public</td></tr>
             </tbody>
         </table>
@@ -142,6 +142,7 @@
             <li><em>The bot owner is no longer an active user. Deny this request instead.</em></li>
             <li><em>Bot @svcbot has been retired or is no longer managed by Request Hub. Deny this request instead.</em> (a questionnaire renewal)</li>
             <li><em>@bob is no longer the owner or backup owner of bot @svcbot. Deny this request instead.</em> (a questionnaire renewal)</li>
+            <li><em>The bot questionnaire changed after this renewal was submitted, so its answers are to questions no longer asked. Deny this request instead; the owners of @svcbot can renew it against the current questionnaire.</em></li>
             <li><em>The channel name no longer matches the configured prefixes. Deny this request and ask the requester to submit it again.</em></li>
         </ul>
         <p>

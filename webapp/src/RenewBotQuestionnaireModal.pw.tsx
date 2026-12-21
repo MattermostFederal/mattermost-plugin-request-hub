@@ -82,6 +82,31 @@ test.describe('RenewBotQuestionnaireModal', () => {
         await expect(page.getByText(TITLE)).toBeHidden();
     });
 
+    test('the bot can\'t be switched while the renewal is being sent', async ({mount, page}) => {
+        await routeRenewals(page, [dueBot, {...dueBot, bot_user_id: 'b2', username: 'otherbot', display_name: 'Other Bot'}]);
+        await page.route(`${API}/bot_questionnaire`, (route) => route.fulfill({
+            contentType: 'application/json',
+            body: JSON.stringify({id: 'stage1', answered: 4, total: 4}),
+        }));
+        let release = () => {};
+        const held = new Promise<void>((resolve) => {
+            release = resolve;
+        });
+        await page.route(`${API}/submit_bot_renewal`, async (route) => {
+            await held;
+            await route.fulfill({contentType: 'application/json', body: JSON.stringify({message: 'Renewal queued.'})});
+        });
+        await mount(<StoreHarness pluginState={open}><RenewBotQuestionnaireModal/></StoreHarness>);
+        const picker = page.getByLabel('Bot', {exact: true});
+        await picker.selectOption('b1');
+        await page.getByLabel('Attach the completed questionnaire').setInputFiles(pdf);
+        await expect(page.getByText('Attached: 4 of 4 questions answered.')).toBeVisible();
+        await page.getByRole('button', {name: 'Submit renewal'}).click();
+        await expect(picker).toBeDisabled();
+        release();
+        await expect(page.getByText('Renewal queued.')).toBeVisible();
+    });
+
     test('shows the server refusal', async ({mount, page}) => {
         await routeRenewals(page, [dueBot]);
         await page.route(`${API}/bot_questionnaire`, (route) => route.fulfill({

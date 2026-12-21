@@ -33,6 +33,8 @@ type renewalEnv struct {
 	events     *[]auditEntry
 	failToggle bool
 	toggles    []bool
+	// onToggle runs inside UpdateBotActive, before the bot changes.
+	onToggle func(active bool)
 }
 
 func newRenewalEnv(t *testing.T, required bool, graceDays int) *renewalEnv {
@@ -69,6 +71,9 @@ func newRenewalEnv(t *testing.T, required bool, graceDays int) *renewalEnv {
 	}).Maybe()
 	api.On("UpdateBotActive", mock.Anything, mock.Anything).Return(func(id string, active bool) (*model.Bot, *model.AppError) {
 		env.toggles = append(env.toggles, active)
+		if env.onToggle != nil {
+			env.onToggle(active)
+		}
 		if env.failToggle {
 			return nil, testAppErr("nope")
 		}
@@ -253,6 +258,33 @@ func TestSweepRenewals_DeactivatesPastTheDeadlineAndRespectsAnOverride(t *testin
 	env.sweep(past.Add(72 * time.Hour))
 	require.Equal(t, []bool{false}, env.toggles)
 	require.Contains(t, env.dmsTo("u_req")[len(env.dmsTo("u_req"))-1], "Reminder:", "the owners are still reminded")
+}
+
+func TestSweepRenewals_ARenewalApprovedDuringDeactivationWins(t *testing.T) {
+	env := newRenewalEnv(t, true, 1)
+	env.addBot(t, rnBotID, nil)
+	env.sweep(rnT0)
+	// The renewal is approved after the sweep claimed the deactivation but
+	// before the bot was turned off, so the approval found it active.
+	env.onToggle = func(active bool) {
+		if active {
+			return
+		}
+		require.NoError(t, env.p.mutateBotIndex(rnBotID, func(e *botIndexEntry) error {
+			e.Questionnaire = currentAnswers(t)
+			e.Renewal = nil
+			return nil
+		}))
+	}
+
+	env.sweep(rnT0.Add(48 * time.Hour))
+
+	require.Equal(t, []bool{false, true}, env.toggles, "turned back on")
+	require.Zero(t, env.bots[rnBotID].DeleteAt)
+	for _, msg := range env.dmsTo("u_req") {
+		require.NotContains(t, msg, "has been deactivated")
+	}
+	require.Zero(t, countEvents(*env.events, eventQuestionnaireRenewalDeactivated))
 }
 
 func TestSweepRenewals_UndoesAFailedDeactivation(t *testing.T) {
@@ -452,8 +484,12 @@ func TestSubmitBotRenewal(t *testing.T) {
 		require.EqualError(t, err, renewalRetiredMsg)
 
 		off := newRenewalEnv(t, false, 30)
-		_, err = off.p.submitBotRenewalRequest("u_req", rnBotID, stageID)
+		off.addBot(t, rnBotID, nil)
+		_, err = off.p.submitBotRenewalRequest("u_req", rnBotID, stageRenewal(t, off, "u_req", sha256Hex(defaultQuestionnairePDF)))
 		require.EqualError(t, err, renewalNotRequiredMsg)
+		bots, err := off.p.listRenewableBots(regularUser())
+		require.NoError(t, err)
+		require.Empty(t, bots)
 	})
 
 	t.Run("queued for two-step approval, even with bot requests off", func(t *testing.T) {
@@ -493,6 +529,31 @@ func TestSubmitBotRenewal(t *testing.T) {
 		require.NoError(t, err)
 		require.NotEqual(t, r.PendingRequestID, env.index(t, rnBotID).Renewal.PendingRequestID)
 		require.Equal(t, r.Deadline, env.index(t, rnBotID).Renewal.Deadline, "resubmitting doesn't move the deadline")
+	})
+
+	t.Run("a bot Request Hub deactivated can still be renewed after the requirement is turned off", func(t *testing.T) {
+		env := newRenewalEnv(t, true, 1)
+		stubRenewalQueue(env)
+		env.addBot(t, rnBotID, nil)
+		env.sweep(rnT0)
+		env.sweep(rnT0.Add(48 * time.Hour))
+		require.Equal(t, []bool{false}, env.toggles)
+		cfg := *env.p.getConfiguration()
+		cfg.BotQuestionnaireRequired = false
+		env.p.setConfiguration(&cfg)
+		env.sweep(rnT0.Add(72 * time.Hour))
+
+		bots, err := env.p.listRenewableBots(regularUser())
+		require.NoError(t, err)
+		require.Len(t, bots, 1)
+		require.True(t, bots[0].Deactivated)
+		require.True(t, env.p.userHasRenewal("u_req"))
+		_, err = env.p.renewalPrefill(regularUser(), rnBotID)
+		require.NoError(t, err)
+
+		msg, err := env.p.submitBotRenewalRequest("u_req", rnBotID, stageRenewal(t, env, "u_req", sha256Hex(defaultQuestionnairePDF)))
+		require.NoError(t, err)
+		require.Contains(t, msg, "The bot is reactivated once the renewal is approved.")
 	})
 
 	t.Run("not held back by the pending-request limit", func(t *testing.T) {
@@ -583,6 +644,38 @@ func TestDecideBotRenewal_FailedStoreLeavesItPending(t *testing.T) {
 	require.Nil(t, e.Questionnaire)
 	require.NotNil(t, e.Renewal)
 	require.Equal(t, []bool{false}, env.toggles, "the bot stays deactivated")
+}
+
+func TestDecideBotRenewal_ApproveRefusedWhenTheQuestionsChanged(t *testing.T) {
+	env := newRenewalEnv(t, true, 30)
+	env.addBot(t, rnBotID, nil)
+	env.sweep(rnT0)
+	req := renewalAwaitingFinal(t, env)
+	req.Questionnaire.Fingerprint = "questions-asked-before"
+	env.store[kvBotRequestPrefix+"r1"] = recordJSON(t, req)
+
+	res := env.p.decideBotRequest("admin1", "r1", "", true)
+
+	require.Contains(t, res.Reply, "The bot questionnaire changed after this renewal was submitted")
+	require.Contains(t, res.Reply, "Deny this request instead")
+	require.NotNil(t, env.store[kvBotRequestPrefix+"r1"], "left to be denied")
+	require.Nil(t, env.index(t, rnBotID).Questionnaire)
+}
+
+func TestDecideBotRenewal_ApproveRecordsANewerUploadWithTheSameQuestions(t *testing.T) {
+	env := newRenewalEnv(t, true, 30)
+	env.addBot(t, rnBotID, nil)
+	env.sweep(rnT0)
+	req := renewalAwaitingFinal(t, env)
+	req.Questionnaire.TemplateSHA256 = "the-upload-it-answered"
+	env.store[kvBotRequestPrefix+"r1"] = recordJSON(t, req)
+
+	res := env.p.decideBotRequest("admin1", "r1", "", true)
+
+	require.Contains(t, res.Outcome, "questionnaire renewed")
+	require.Equal(t, sha256Hex(defaultQuestionnairePDF), env.index(t, rnBotID).Questionnaire.TemplateSHA256)
+	env.sweep(rnT0.Add(time.Hour))
+	require.Nil(t, env.index(t, rnBotID).Renewal, "not due again at once")
 }
 
 func TestDecideBotRenewal_ApproveRefusedForARetiredBot(t *testing.T) {
@@ -685,6 +778,36 @@ func TestInventoryQuestionnaireStatus(t *testing.T) {
 	off := newRenewalEnv(t, false, 30)
 	require.Equal(t, inventoryQuestionnaireNone, off.p.inventoryQuestionnaireStatus(botIndexEntry{}, sha, 0))
 	require.Equal(t, inventoryQuestionnaireOlder, off.p.inventoryQuestionnaireStatus(botIndexEntry{Questionnaire: olderAnswers()}, sha, 0))
+	require.Equal(t, inventoryRenewalDeactivated, off.p.inventoryQuestionnaireStatus(botIndexEntry{Renewal: &questionnaireRenewal{DeactivatedAt: 1}}, sha, 0),
+		"a bot deactivated for its renewal stays shown as such")
+}
+
+func TestBuildBotInventory_DeletedBotIsNotDue(t *testing.T) {
+	env := newRenewalEnv(t, true, 30)
+	env.addBot(t, rnBotID, nil)
+	env.addBot(t, rnFreshBot, nil)
+	delete(env.bots, rnFreshBot)
+	env.api.On("GetTeam", mock.Anything).Return(nil, testAppErr("skip")).Maybe()
+	env.api.On("GetChannel", mock.Anything).Return(nil, testAppErr("skip")).Maybe()
+
+	rows, err := env.p.buildBotInventory(auditExportFilter{}, 1)
+	require.NoError(t, err)
+	status := map[string]string{}
+	for _, r := range rows {
+		status[r.BotID] = r.QuestionnaireStatus
+	}
+	require.Equal(t, inventoryRenewalDue, status[rnBotID])
+	require.Equal(t, inventoryQuestionnaireDeleted, status[rnFreshBot])
+}
+
+func TestRenewalAuditEvents_NeverStartAHistory(t *testing.T) {
+	events := []string{
+		eventQuestionnaireRenewalDue, eventQuestionnaireRenewalReminded, eventQuestionnaireRenewalDeactivated,
+		eventQuestionnaireRenewalOverridden, eventQuestionnaireRenewalReactivated,
+	}
+	for _, ev := range events {
+		require.True(t, auditEventSpecs[ev].existingOnly, ev)
+	}
 }
 
 func TestHandleBotQuestionnairePDF_Renewal(t *testing.T) {
