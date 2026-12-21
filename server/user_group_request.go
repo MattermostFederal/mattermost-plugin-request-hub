@@ -146,10 +146,10 @@ func (p *Plugin) submitUserGroupRequest(requesterID string, in userGroupInput) (
 	sa.built(req, requester)
 
 	entry := newPendingEntry(req)
-	if err := p.reservePending(pendingKindUserGroup, req.RequesterID, entry, p.getConfiguration()); err != nil {
+	if err = p.reservePending(pendingKindUserGroup, req.RequesterID, entry, p.getConfiguration()); err != nil {
 		return "", err
 	}
-	if err := p.storeUserGroupRequest(req); err != nil {
+	if err = p.storeUserGroupRequest(req); err != nil {
 		p.releasePending(pendingKindUserGroup, req.RequesterID, req.ID)
 		p.API.LogError("failed to store user group request", "error", err.Error())
 		return "", errors.New("could not save your request; try again")
@@ -388,13 +388,14 @@ func (p *Plugin) isSecurityApproverPoolGroup(group *model.Group) bool {
 // not use RestoreGroup (plugin API can refuse it without the right license).
 func (p *Plugin) createUserGroup(req *userGroupRequest) (*model.Group, []string, error) {
 	if existing, appErr := p.API.GetGroupByName(req.Name); appErr == nil && existing != nil {
-		if existing.DeleteAt != 0 && existing.Source == model.GroupSourceCustom {
+		switch {
+		case existing.DeleteAt != 0 && existing.Source == model.GroupSourceCustom:
 			if err := p.retireSoftDeletedUserGroupHandle(existing); err != nil {
 				return nil, nil, err
 			}
-		} else if existing.DeleteAt == 0 {
+		case existing.DeleteAt == 0:
 			return nil, nil, errors.Errorf("a user group with the handle %s already exists", inlineCode(req.Name))
-		} else {
+		default:
 			return nil, nil, errors.Errorf("a deleted synced group still holds the handle %s", inlineCode(req.Name))
 		}
 	}

@@ -139,4 +139,3 @@ func TestFulfillUserGroupManageRequest_AddPartial(t *testing.T) {
 	require.Equal(t, []string{"m2"}, failed)
 	require.Contains(t, summary, "ops")
 }
-

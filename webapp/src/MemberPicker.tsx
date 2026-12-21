@@ -32,6 +32,7 @@ type User = {
 };
 
 export type MemberPickerHandle = {
+
     // Commits any in-progress typed username into the pill list and returns
     // the full comma-separated value. Use on submit so the last typed name
     // is not dropped when the user clicks Submit without pressing Enter/Tab.
@@ -165,6 +166,7 @@ export const MemberPicker = forwardRef<MemberPickerHandle, Props>(({
     const containerRef = useRef<HTMLDivElement>(null);
     const selectedRef = useRef(selected);
     const queryRef = useRef(query);
+
     // Query that produced the current candidates; flush only uses a
     // highlighted match when it still matches what the user typed.
     const candidatesQueryRef = useRef('');
@@ -191,9 +193,7 @@ export const MemberPicker = forwardRef<MemberPickerHandle, Props>(({
 
             // Flip above the input when the list would sit mostly off-screen
             // (backup owner near the bottom of a tall scrollable modal).
-            const top = spaceBelow < Math.min(maxHeight, 160) && r.top > spaceBelow ?
-                Math.max(gap, r.top - maxHeight - gap) :
-                r.bottom + gap;
+            const top = spaceBelow < Math.min(maxHeight, 160) && r.top > spaceBelow ? Math.max(gap, r.top - maxHeight - gap) : r.bottom + gap;
             setDropdownRect({top, left: r.left, width: r.width});
         };
         updateRect();
@@ -376,9 +376,7 @@ export const MemberPicker = forwardRef<MemberPickerHandle, Props>(({
                 return selectedRef.current.join(', ');
             }
             const highlighted = orderedCandidatesRef.current[highlightIndexRef.current];
-            const username = (highlighted && candidatesQueryRef.current === pending)
-                ? highlighted.username
-                : pending;
+            const username = (highlighted && candidatesQueryRef.current === pending) ? highlighted.username : pending;
             if (!selectedRef.current.includes(username)) {
                 if (single) {
                     commit([username]);

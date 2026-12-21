@@ -159,7 +159,7 @@ func (p *Plugin) submitUserGroupManageRequest(requesterID string, in userGroupMa
 		p.API.LogError("failed to store user group manage request", "error", err.Error())
 		return "", errors.New("could not save your request; try again")
 	}
-	if err := p.claimUserGroupManageSlot(req.GroupID, req.ID); err != nil {
+	if err = p.claimUserGroupManageSlot(req.GroupID, req.ID); err != nil {
 		p.deletePendingRequestKV(kvUserGroupManageRequestPrefix + req.ID)
 		p.releasePending(pendingKindUserGroupManage, req.RequesterID, req.ID)
 		return "", err
@@ -317,7 +317,7 @@ func (p *Plugin) releaseUserGroupManageSlot(groupID, requestID string) {
 		return
 	}
 	key := kvUserGroupManageClaimPrefix + groupID
-	for attempt := 0; attempt < 2; attempt++ {
+	for range 2 {
 		raw, appErr := p.API.KVGet(key)
 		if appErr != nil {
 			p.API.LogWarn("failed to read user group manage claim for release", "group_id", groupID, "request_id", requestID, "error", appErr.Error())
