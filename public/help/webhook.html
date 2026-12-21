@@ -19,17 +19,18 @@
             <a href="open.html">How to open requests</a>
             <a href="messaging.html">Messaging threads</a>
             <span class="nav-section">Request types</span>
-            <a href="channel.html">Channels</a>
-            <a href="channel-admin.html">Channel Admin</a>
-            <a href="team.html">Teams</a>
-            <a href="team-member.html">Team members</a>
-            <a href="team-guest.html">Guest invites</a>
-            <a href="bot.html">Bots</a>
-            <a href="webhook.html" class="active">Webhooks</a>
+            <a href="channel.html" data-nav="channel">Channels</a>
+            <a href="channel-admin.html" data-nav="channel_admin">Channel Admin</a>
+            <a href="team.html" data-nav="team">Teams</a>
+            <a href="team-member.html" data-nav="team_member">Team members</a>
+            <a href="team-guest.html" data-nav="team_guest">Guest invites</a>
+            <a href="bot.html" data-nav="bot">Bots</a>
+            <a href="webhook.html" class="active" data-nav="webhook">Webhooks</a>
             <span class="nav-section">Also</span>
+            <a href="admin.html" data-nav="configure">Configure</a>
             <a href="approving.html">Approving</a>
             <a href="slash.html">Slash commands</a>
-            <a href="agents.html">AI agents</a>
+            <a href="agents.html" data-nav="agents">AI agents</a>
             <a href="troubleshooting.html">Troubleshooting</a>
         </nav>
     </aside>
@@ -53,7 +54,7 @@
             <li><strong>Dropdown:</strong> channel More actions → <strong>Request Incoming/Outgoing Webhook</strong></li>
             <li><strong>Hub:</strong> right App Bar <strong>plug</strong> → Requests → the webhook tile</li>
             <li><strong>Slash:</strong> <code>/mattermost-request-hub webhook-incoming</code> or <code>webhook-outgoing</code> opens the form; add arguments to skip it (see <a href="slash.html#webhook-incoming">Slash commands</a>)</li>
-            <li><strong>Agent:</strong> when <em>Offer tools to Agents</em> is on, ask an AI agent to file it for you (see <a href="agents.html">AI agents</a>)</li>
+            <li><strong>Agent:</strong> when <em>Offer tools to Agents</em> is on, ask an AI agent to file it for you <span data-nav-agents-ref>(see <a href="agents.html" data-nav="agents">AI agents</a>)</span></li>
         </ul>
         <div class="entry-shots">
             <figure>
@@ -105,5 +106,6 @@
         </div>
     </main>
 </div>
+    <script src="nav-visibility.js"></script>
 </body>
 </html>

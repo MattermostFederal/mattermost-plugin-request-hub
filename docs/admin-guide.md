@@ -7,6 +7,18 @@ This guide covers plugin configuration, the approval workflow, and how each requ
 ## Initial setup
 
 Configure the plugin in **System Console → Plugins → Mattermost Request Hub**.
+The page opens with a documentation banner (Open Documentation plus guide links).
+In-product configure steps also live at
+`/plugins/com.mattermostfederal.mattermost-plugin-request-hub/public/help/admin.html`.
+
+<img src="images/admin/mattermost-admin-docs-banner.png" alt="System Console documentation banner" width="720">
+
+### Approval team
+
+Create a dedicated team for approval channels (this guide uses **Request Hub**),
+select it under **Approval routing**, and save.
+
+<img src="images/admin/mattermost-admin-approval-routing.png" alt="Approval team set to Request Hub" width="720">
 
 ### Per-type toggles
 
@@ -26,6 +38,8 @@ Each request type can be enabled independently. Defaults after install:
 
 Disabled types are hidden from the Request Hub and slash commands, and the server rejects submissions.
 
+<img src="images/admin/mattermost-admin-allowed-requests.png" alt="Allowed request types in System Console" width="720">
+
 **Upgrade note:** older builds defaulted **Require bot Terms acceptance** to on. Fresh installs leave it off (opt-in). Upgrades that already had other Request Hub settings saved but never stored this toggle keep Terms **on** via a one-shot migration. Configs that already saved `true` or `false` keep that value.
 
 ### Required settings
@@ -38,11 +52,17 @@ Disabled types are hidden from the Request Hub and slash commands, and the serve
 
 Bot and webhook requests require **two distinct approvals**: a security step, then a system step. The system step is always a System Admin. **Bot/webhook two-step approver mode** picks who does the security step:
 
+<img src="images/admin/two-step-approval.png" alt="Two-step review and security approver pool mode" width="720">
+
 | Mode | Security step | System step |
 |------|---------------|-------------|
-| **User Attributes** (default) | Holders of the **Security approver attribute** | A System Admin other than the security approver |
-| **User Groups** | Members of the **Security approver user group** | A System Admin other than the security approver |
-| **System Admins only** | System Admins | System Admins (one System Admin can complete both steps) |
+| **User group** (default on new installs) | Members of the **Security approver user group** | A System Admin other than the security approver |
+| **User Attribute (CPA)** | Holders of the **Security approver attribute** | A System Admin other than the security approver |
+| **Two-step review off** | Backup only: one System Admin can complete both steps | Same |
+
+**First-enable note:** if Approval team or channel prefixes were seeded in config before the plugin was first enabled, the server can treat that as an upgrade and keep pre-0.8 defaults for **Two-step review** mode, **Pending requests per user**, and **Audit channel detail**. Set those three explicitly after enable so you get the intended values (usergroup / 10 / Everything on a true fresh install).
+
+<img src="images/admin/two-step-security-pool.png" alt="Security approver user group and allow custom groups" width="720">
 
 The System Console shows only the setting for the selected mode.
 
@@ -50,7 +70,7 @@ The System Console shows only the setting for the selected mode.
 |---------|---------|
 | **Security approver user group** | Used in User Groups mode. Default `security-approvers`; blank uses the default. LDAP and plugin-synced groups always count. A custom group counts only when **Allow custom approver groups** is on. System Admins do **not** cover this step. |
 | **Security approver attribute** | Used in User Attributes mode. User Attribute name (access_control group) that marks security approvers. Default `security_approver`; blank uses the default. System Admins do **not** cover this step. |
-| **Allow custom approver groups** | Off by default: only LDAP and plugin-synced groups count. Turn it on to use a custom `security-approvers` group without LDAP. Anyone who can manage that group's members can then make themselves a security approver, so restrict Custom Groups permissions (System Console > User Management > Permissions). |
+| **Allow custom approver groups** | **Off** by default. Turn on only after you restrict Custom Groups permissions (System Console > User Management > Permissions): a Mattermost custom group can then be the security pool (and the plugin can create the named group if missing). LDAP and plugin-synced groups always count. Anyone who can manage that group's members can make themselves a security approver. |
 
 Create and assign attributes in **System Console → User Management → Attributes**. If the security attribute or group doesn't exist or has no members, nobody can fill the security step and bot and webhook cards stay pending. The server log then says so (`the security approver group has no usable members` or `nobody holds the security approver attribute`) on activation and whenever the approver settings change.
 
@@ -70,23 +90,23 @@ Earlier versions had a system approver attribute and group. They are no longer r
 | **Team Admins can approve requests** | When on, Team Admins of the approval team can approve or deny channel creation requests. Channel Admin requests are always reviewed by System Admins and the Team Admins of the channel's team, whatever this is set to. |
 | **Approval team's Team Admins can approve team and Team Admin requests** | Default off. When on, Team Admins of the approval team can approve or deny team creation and Team Admin requests and are added to `mattermost-team-requests`. They can then make anyone a Team Admin on any team, which is close to System Admin trust. Turn it on only where System Admins are scarce and you trust those Team Admins fully. |
 | **Per-team approval channels** | Default **on**. Auto-creates `mattermost-channel-requests` in each team that has a Team Admin or System Admin member. Channel / Channel Admin requests from that team go there (not the primary approval team's root channel). All ticket channels (including **Mattermost: Team Requests**) are kept in a managed sidebar category **Mattermost: Request Hub**. |
-| **Offer tools to Agents** | Default **off**. Lets the Mattermost Agents plugin list prefixes, file requests of every type on a user's behalf and look up pending ones (see [Agents tools](#agents-tools)). Takes effect on save. |
-| **Pending requests per user** | Default **5**, up to 1000; 0 means no limit. How many requests of each type one user can have waiting for review; each type is counted separately. A second pending request for the same thing is refused: the same channel name in a team, the same nominees in the same channel or team (Channel Admin, Team Admin, team members), the same team URL, the same guest email in a team, the same bot username, or a webhook of the same type and name in the same channel. |
+| **Offer tools to Agents** | Default **off**. Lets the Mattermost Agents plugin list prefixes, file requests for each enabled type that has a tool (not bug reports or transfer/retire), and look up pending ones (see [Agents tools](#agents-tools)). Takes effect on save. |
+| **Pending requests per user** | Default **10** on fresh installs (up to 1000; 0 means no limit). How many requests of each type one user can have waiting for review; each type is counted separately. A second pending request for the same thing is refused: the same channel name in a team, the same nominees in the same channel or team (Channel Admin, Team Admin, team members), the same team URL, the same guest email in a team, the same bot username, or a webhook of the same type and name in the same channel. **Upgrades** that never stored this toggle keep **5** (pre-0.8 default) via one-shot preservation. |
 | **Request expiry (days)** | Default **30**, at most 3650; 0 means requests never expire. Pending requests of any type older than this can no longer be approved: clicking Approve or Deny marks the card expired and closes the requester's ticket. Bot and webhook requests count from submission, even after one approval step. Applies to requests already pending too. |
 | **Require bot Terms acceptance** | Default **off** (opt-in). When on, bot requesters must accept the configured Terms pack before submit. The form shows one scrollable Terms page with a checkbox per section; the request stores the joined pack text, its SHA-256 (`compliance_text_hash`), each section body's SHA-256 in `compliance_section_hashes` (map of section id → hash), and the acceptance time. Form and API submissions must send both the pack hash and `compliance_section_hashes` matching what was shown (sending only `compliance_text_hash` is refused). The slash command needs `--accept-compliance` (accepts the pack configured at that moment), and the Agents `request_bot` tool is refused while this is on. Refused submissions are recorded in the server audit log. Acceptance is acknowledgement only: both approval steps are still required. See the [upgrade note](#initial-setup) for upgrade vs fresh-install behavior. |
 | **Bot Terms sections** | Built-in pack (authorized use, responsibility, credentials, least privilege, audit, accuracy) unless you switch to **Custom Terms** and save a JSON section list (title + body per section, max 15). Custom packs take precedence over the built-in defaults. Invalid custom JSON is logged as an error and **blocks** new bot submissions that require Terms until fixed: it does not fall back to built-in for acceptance. Changing the pack does not rewrite what earlier requesters accepted. A one-shot migration converts a legacy single **Bot compliance statement** string into a one-section custom pack on upgrade. |
 | **Require bot questionnaire** | Off by default. When on, a bot request must attach the completed bot questionnaire, a fillable PDF the bot form downloads with what the form already knows filled in and locked. The plugin reads the answers from the PDF when it is attached and refuses it when a required question is unanswered, when the PDF has no fillable fields (printed, scanned or flattened), when it is another form or a copy of an earlier version of the template, or when it was downloaded for a different bot username. The answers are kept with the request, summarized on the approval card, posted in full in the approval thread with the PDF attached, recorded in the audit history and carried into the bot inventory. The slash command, its form and the Agents `request_bot` tool can't attach a file, so they are refused while this is on. When off, the bot form still offers the questionnaire and attaching it is optional. See [Bot questionnaire](#bot-questionnaire). |
 | **Bot questionnaire template** | The fillable PDF bot requesters download. Shows the questions the plugin read from the active template, with **Upload template (PDF)**, downloads of the current and built-in templates, **Reset to built-in** and the change history. See [Bot questionnaire](#bot-questionnaire). |
 | **Bot questionnaire card fields** | Default `data`. Field names from the template whose answers are shown on the approval card and in the verbose security spreadsheet export, separated by commas, at most 6. Every answer is always posted in the approval thread. |
-| **Bot token lifetime** | **1 to 12 months**, default **12**. How long an access token issued with an approved bot request lasts. The token DM gives the expiry date, and the requester gets reminders before it (see [Token expiry reminders](#token-expiry-reminders)). Only affects tokens issued after the change. Not the same as Request expiry. Needs Mattermost 11.9 or later (see [Token expiry reminders](#token-expiry-reminders)). |
-| **Audit channel detail** | Default **Every lifecycle event**. What is posted to `mattermost-audit-requests`: **Decisions only** (approved, denied, expired), **Every lifecycle event** (also submissions, approval steps, failures, token reminders), or **Everything** (also refused approvals and every relayed message). It changes only the channel. The request history and the server audit log always get every event (see [Audit trail](#audit-trail)). |
+| **Bot token lifetime** | **1 to 12 months**, default **12**. How long an access token issued with an approved bot request lasts. The token DM gives the expiry date, and the requester gets reminders before it (see [Token expiry reminders](#token-expiry-reminders)). Only affects tokens issued after the change. Not the same as Request expiry. On Mattermost before 11.9, tokens never expire and this setting has no effect; needs 11.9 or later (see [Token expiry reminders](#token-expiry-reminders)). |
+| **Audit channel detail** | Default **Everything** (`all`) on fresh installs. What is posted to `mattermost-audit-requests`: **Decisions only** (approved, denied, expired), **Every lifecycle event** (also submissions, approval steps, failures, token reminders), or **Everything** (also refused approvals and every relayed message). It changes only the channel. The request history and the server audit log always get every event (see [Audit trail](#audit-trail)). **Upgrades** that never stored this toggle keep **Every lifecycle event** (pre-0.8 default) via one-shot preservation. |
 | **Allow direct audit export** | Default off. Off: every audit export is a request with a reason that a System Admin approves (see [Audit export requests](#audit-export-requests)), and the export API refuses downloads. On: System Admins can also download exports directly from Audit history, `audit export` and the export API. |
 | **Enable exercise mode** | Default **off**. **Do not enable in production.** Lets System Admins run `/mattermost-request-hub exercise populate`, `teardown` and `status` to seed and remove marked exercise data in a team: persona accounts nobody can sign in as, channels, and pending requests of every type on real approval cards. Populate needs **Allow channel requests**, at least one prefix, and the setting for each other type the scenario seeds (the built-in scenario seeds all eight). Approving a seeded request does the real thing, marked EXERCISE: a channel, team, bot or webhook, a Team Admin or team member change for a persona, or a guest invite. Teardown deletes the webhooks and bots, archives the teams and channels, and undoes the personas' team changes. Personas and guest invites use `exercise.invalid` email addresses, so a server or team that restricts email domains, or a guest domain list, must allow that domain, and guest access must be on for a scenario with guest invites. A guest invite can't be withdrawn; it reaches nobody and expires on its own. |
 | **Exercise scenario (JSON)** | Optional. Blank uses the built-in fictional scenario. Paste a scenario to seed your own; it is stored only in this server's configuration. The format is on the plugin's built-in `slash.html#exercise-scenario` page. |
 
 ### Agents tools
 
-**Offer tools to Agents** needs the Mattermost Agents plugin and Mattermost 11.3 or later. Once it's on, its tools appear in the Agents plugin's own settings, where you choose which of them agents may use. Each tool acts as the user the agent is talking to, with the same checks as the form for its type, and follows that type's toggle. Every request goes to the approvers, System Admins' included. There are no approve or deny tools.
+**Offer tools to Agents** needs the Mattermost Agents plugin and Mattermost 11.3 or later. Once it's on, its tools appear in the Agents plugin's own settings, where you choose which of them agents may use. Agents only cover the request types that have tools below (not bug reports or bot/webhook transfer/retire). Each tool acts as the user the agent is talking to, with the same checks as the form for its type, and follows that type's toggle. Every request goes to the approvers, System Admins' included. There are no approve or deny tools.
 
 | Tool | Does |
 |------|------|
@@ -390,6 +410,7 @@ When a request is submitted, the bot sends the requester a DM with a thread for 
 
 - A reply in the **approval thread** is relayed to the requester's **DM thread** as `Message from @reviewer: …`.
 - A reply in the requester's **DM thread** is relayed to the **approval thread** as `Reply from @requester: …`.
+- **Editing** a relayed reply (for example fixing a misspelling) updates the mirrored copy on the other side for messages relayed after this feature. Older mirrored messages without a mapping need a new reply to correct. Deletes are not synced.
 
 This lets reviewers ask clarifying questions (for example, *Why do you need this new team?*) and get responses without leaving the approval channel, and without the requester needing access to the approval channel. Conversation happens in Mattermost's **Thread** right-hand sidebar (Reply on the card), not as new top-level posts. Threads remain linked after approve/deny for follow-up. Root-level DMs to the bot (outside a ticket thread) get a nudge to reply inside the specific request.
 

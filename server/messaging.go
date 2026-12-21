@@ -18,6 +18,19 @@ const (
 	// to a threadAnchor JSON blob. Stored as approval_post_{postID} → JSON.
 	kvApprovalPostPrefix = "approval_post_"
 
+	// kvRelayMirrorPrefix maps a human ticket-thread post ID to the bot mirror
+	// post created on the other side. Stored as relay_mirror_{sourcePostID} →
+	// mirrorPostID. Used by MessageHasBeenUpdated so edits (typo fixes, etc.)
+	// update the already-relayed copy. Posts relayed before this key existed
+	// have no mapping and cannot sync edits. Keys expire after
+	// relayMirrorTTLSeconds so abandoned mirrors do not grow KV forever.
+	kvRelayMirrorPrefix = "relay_mirror_"
+
+	// relayMirrorTTLSeconds is how long a source→mirror mapping is kept.
+	// Longer than the default request expiry so follow-up edits still sync
+	// after approval; 90 days balances that against unbounded KV growth.
+	relayMirrorTTLSeconds = 90 * 24 * 60 * 60
+
 	// colorPending is the sidebar color for the initial "ticket submitted" DM card.
 	// colorApproved and colorDenied are used when the root DM card is updated on outcome.
 	// colorExpired marks requests closed unreviewed after the expiry period.
@@ -114,6 +127,40 @@ func (p *Plugin) MessageHasBeenPosted(_ *plugin.Context, post *model.Post) {
 	}
 }
 
+// MessageHasBeenUpdated syncs edits of previously relayed ticket-thread
+// replies onto their bot mirror. Only human posts with a stored relay_mirror_
+// mapping are updated; bot posts (including our own mirror UpdatePost) are
+// ignored to avoid loops. Posts relayed before the mapping existed are a no-op.
+func (p *Plugin) MessageHasBeenUpdated(_ *plugin.Context, post, oldPost *model.Post) {
+	if post == nil || post.UserId == p.botUserID || post.Id == "" || post.RootId == "" {
+		return
+	}
+	if oldPost != nil && oldPost.Message == post.Message {
+		return
+	}
+
+	mirrorID := p.relayMirrorID(post.Id)
+	if mirrorID == "" {
+		return
+	}
+
+	rawApproval, appErr := p.API.KVGet(kvApprovalPostPrefix + post.RootId)
+	if appErr == nil && rawApproval != nil {
+		p.syncEditedApprovalReplyToDM(post, rawApproval, mirrorID)
+		return
+	}
+
+	channel, chErr := p.API.GetChannel(post.ChannelId)
+	if chErr != nil || channel == nil || channel.Type != model.ChannelTypeDirect {
+		return
+	}
+	rawDM, dmErr := p.API.KVGet(kvDMRootPrefix + post.RootId)
+	if dmErr != nil || rawDM == nil {
+		return
+	}
+	p.syncEditedDMReplyToApproval(post, rawDM, mirrorID)
+}
+
 // handleIncomingDMPost handles a post that arrived in a DM channel.
 //   - Ignores DMs that don't involve the bot.
 //   - Root-level DMs (not a reply to any ticket thread) → help nudge.
@@ -159,19 +206,48 @@ func (p *Plugin) forwardDMReplyToTicketThread(post *model.Post, rawAnchor []byte
 		return
 	}
 
-	_, relayErr := p.API.CreatePost(&model.Post{
+	created, relayErr := p.API.CreatePost(&model.Post{
 		UserId:    p.botUserID,
 		ChannelId: anchor.ApprovalChannelID,
 		RootId:    anchor.ApprovalPostID,
-		Message:   fmt.Sprintf("**Reply from @%s:**\n%s", poster.Username, quotedText(post.Message)),
+		Message:   requesterRelayMessage(poster.Username, post.Message),
 	})
-	p.auditRelay(anchor, post, poster, "requester_to_approvers", relayErr, "")
+	if relayErr == nil && created != nil {
+		p.storeRelayMirror(post.Id, created.Id)
+	}
+	p.auditRelay(anchor, post, poster, "requester_to_approvers", relayErr, "", false)
+}
+
+// syncEditedDMReplyToApproval updates the approval-thread mirror when the
+// requester edits their DM reply.
+func (p *Plugin) syncEditedDMReplyToApproval(post *model.Post, rawAnchor []byte, mirrorID string) {
+	var anchor threadAnchor
+	if err := json.Unmarshal(rawAnchor, &anchor); err != nil || anchor.ApprovalPostID == "" {
+		return
+	}
+	if anchor.DMChannelID != "" && post.ChannelId != anchor.DMChannelID {
+		return
+	}
+
+	poster, appErr := p.API.GetUser(post.UserId)
+	if appErr != nil {
+		return
+	}
+	p.updateRelayMirror(mirrorID, requesterRelayMessage(poster.Username, post.Message), anchor, post, poster, "requester_to_approvers")
 }
 
 // quotedText renders a requester's message as typed, as a blockquote, so it
 // reads as their words and not as the plugin's own status lines.
 func quotedText(msg string) string {
 	return "> " + strings.ReplaceAll(escapeMarkdown(msg), "\n", "\n> ")
+}
+
+func requesterRelayMessage(username, message string) string {
+	return fmt.Sprintf("**Reply from @%s:**\n%s", username, quotedText(message))
+}
+
+func approverRelayMessage(username, message string) string {
+	return fmt.Sprintf("**Message from @%s:** %s", username, message)
 }
 
 // forwardThreadReplyToRequesterDM posts the reviewer's approval thread reply
@@ -192,22 +268,98 @@ func (p *Plugin) forwardThreadReplyToRequesterDM(post *model.Post, rawAnchor []b
 		return
 	}
 	if !p.canRelayApprovalThreadReply(poster, anchor) {
-		p.auditRelay(anchor, post, poster, "approvers_to_requester", nil, "the poster isn't an approver of this request, so it stayed in the approval thread")
+		p.auditRelay(anchor, post, poster, "approvers_to_requester", nil, "the poster isn't an approver of this request, so it stayed in the approval thread", false)
 		return
 	}
 
-	_, relayErr := p.API.CreatePost(&model.Post{
+	created, relayErr := p.API.CreatePost(&model.Post{
 		UserId:    p.botUserID,
 		ChannelId: anchor.DMChannelID,
 		RootId:    anchor.DMRootPostID,
-		Message:   fmt.Sprintf("**Message from @%s:** %s", poster.Username, post.Message),
+		Message:   approverRelayMessage(poster.Username, post.Message),
 	})
-	p.auditRelay(anchor, post, poster, "approvers_to_requester", relayErr, "")
+	if relayErr == nil && created != nil {
+		p.storeRelayMirror(post.Id, created.Id)
+	}
+	p.auditRelay(anchor, post, poster, "approvers_to_requester", relayErr, "", false)
+}
+
+// syncEditedApprovalReplyToDM updates the requester DM mirror when a reviewer
+// edits their approval-thread reply. Re-checks relay authz so a demoted
+// reviewer cannot keep pushing edits into the DM.
+func (p *Plugin) syncEditedApprovalReplyToDM(post *model.Post, rawAnchor []byte, mirrorID string) {
+	var anchor threadAnchor
+	if err := json.Unmarshal(rawAnchor, &anchor); err != nil || anchor.DMRootPostID == "" {
+		return
+	}
+	if anchor.ApprovalChannelID != "" && post.ChannelId != anchor.ApprovalChannelID {
+		return
+	}
+
+	poster, appErr := p.API.GetUser(post.UserId)
+	if appErr != nil {
+		return
+	}
+	if !p.canRelayApprovalThreadReply(poster, anchor) {
+		p.auditRelay(anchor, post, poster, "approvers_to_requester", nil, "the poster isn't an approver of this request, so the edit stayed in the approval thread", true)
+		return
+	}
+	p.updateRelayMirror(mirrorID, approverRelayMessage(poster.Username, post.Message), anchor, post, poster, "approvers_to_requester")
+}
+
+// storeRelayMirror records sourcePostID → mirrorPostID so later edits of the
+// human post can UpdatePost the bot copy. Best-effort.
+func (p *Plugin) storeRelayMirror(sourcePostID, mirrorPostID string) {
+	if sourcePostID == "" || mirrorPostID == "" {
+		return
+	}
+	opts := model.PluginKVSetOptions{ExpireInSeconds: relayMirrorTTLSeconds}
+	if _, appErr := p.API.KVSetWithOptions(kvRelayMirrorPrefix+sourcePostID, []byte(mirrorPostID), opts); appErr != nil {
+		p.API.LogWarn("failed to store relay mirror lookup", "post_id", sourcePostID, "mirror_post_id", mirrorPostID, "error", appErr.Error())
+	}
+}
+
+func (p *Plugin) relayMirrorID(sourcePostID string) string {
+	if sourcePostID == "" {
+		return ""
+	}
+	raw, appErr := p.API.KVGet(kvRelayMirrorPrefix + sourcePostID)
+	if appErr != nil || len(raw) == 0 {
+		return ""
+	}
+	return string(raw)
+}
+
+// updateRelayMirror fetches the bot mirror and rewrites its message. Audits
+// success or failure the same way as a fresh relay.
+func (p *Plugin) updateRelayMirror(mirrorID, message string, anchor threadAnchor, post *model.Post, poster *model.User, direction string) {
+	mirror, appErr := p.API.GetPost(mirrorID)
+	if appErr != nil || mirror == nil {
+		reason := "the mirrored post could not be loaded"
+		if appErr != nil {
+			reason = "the mirrored post could not be loaded: " + appErr.Error()
+		}
+		p.auditRelay(anchor, post, poster, direction, nil, reason, true)
+		return
+	}
+	// Defense in depth: only rewrite posts the plugin bot authored. A stale or
+	// tampered mirror mapping must not UpdatePost another user's message.
+	if mirror.UserId != p.botUserID {
+		p.API.LogWarn("channel-requests: refusing to update relay mirror owned by another user",
+			"mirror_id", mirrorID, "mirror_user_id", mirror.UserId, "bot_user_id", p.botUserID,
+			"direction", direction)
+		p.auditRelay(anchor, post, poster, direction, nil, "the mirrored post is not owned by the plugin bot", true)
+		return
+	}
+	mirror.Message = message
+	_, updateErr := p.API.UpdatePost(mirror)
+	p.auditRelay(anchor, post, poster, direction, updateErr, "", true)
 }
 
 // auditRelay records a ticket thread message with its full text: relayed
 // in direction, or dropped because relayErr is set or for dropped's reason.
-func (p *Plugin) auditRelay(anchor threadAnchor, post *model.Post, poster *model.User, direction string, relayErr *model.AppError, dropped string) {
+// edited is true when this is syncing an UpdatePost of an existing mirror.
+func (p *Plugin) auditRelay(anchor threadAnchor, post *model.Post, poster *model.User, direction string, relayErr *model.AppError, dropped string, edited bool) {
 	kind := anchor.Kind
 	if kind == requestTypeChannelAdmin {
 		kind = pendingKindAdmin
@@ -231,10 +383,18 @@ func (p *Plugin) auditRelay(anchor threadAnchor, post *model.Post, poster *model
 		// The text is kept once, in Detail; the card quotes it.
 		Note: fmt.Sprintf("@%s wrote in %s ticket thread", poster.Username, aKind(kind)),
 	}
+	if edited {
+		e.Detail["edited"] = true
+		e.Note = fmt.Sprintf("@%s edited a message in %s ticket thread", poster.Username, aKind(kind))
+	}
 	if dropped != "" {
 		e.Event = eventMessageDropped
 		e.Detail["reason"] = dropped
-		e.Note = fmt.Sprintf("A message from @%s in %s ticket thread was not relayed (%s)", poster.Username, aKind(kind), dropped)
+		if edited {
+			e.Note = fmt.Sprintf("An edit from @%s in %s ticket thread was not relayed (%s)", poster.Username, aKind(kind), dropped)
+		} else {
+			e.Note = fmt.Sprintf("A message from @%s in %s ticket thread was not relayed (%s)", poster.Username, aKind(kind), dropped)
+		}
 	}
 	e.CardText = e.Note + ":\n" + quotedText(post.Message)
 	p.recordEvent(e)
