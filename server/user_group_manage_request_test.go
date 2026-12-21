@@ -71,7 +71,7 @@ func TestSubmitUserGroupManageRequest_ModifyNeedsAChange(t *testing.T) {
 
 	_, err := p.submitUserGroupManageRequest("u_req", userGroupManageInput{GroupID: groupID, Action: userGroupManageActionModify})
 	require.Error(t, err)
-	require.Contains(t, err.Error(), "display name and/or description")
+	require.Contains(t, err.Error(), "pick an action: add or remove")
 }
 
 func TestUserGroupManageActionLabel(t *testing.T) {

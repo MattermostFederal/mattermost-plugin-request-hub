@@ -281,7 +281,10 @@ export const RequestUserGroupModal = () => {
                         id='rug-display-name'
                         className='form-control'
                         value={displayName}
-                        onChange={(e) => setDisplayName(e.target.value)}
+                        onChange={(e) => {
+                            setDisplayName(e.target.value);
+                            setError('');
+                        }}
                         disabled={submitting}
                         placeholder='Development Team'
                     />
@@ -295,7 +298,10 @@ export const RequestUserGroupModal = () => {
                         id='rug-handle'
                         className='form-control'
                         value={handle}
-                        onChange={(e) => setHandle(e.target.value)}
+                        onChange={(e) => {
+                            setHandle(e.target.value);
+                            setError('');
+                        }}
                         disabled={submitting}
                         placeholder='dev-team'
                     />
@@ -309,7 +315,10 @@ export const RequestUserGroupModal = () => {
                         ref={membersPickerRef}
                         value={membersText}
                         teamId={teamId}
-                        onChange={setMembersText}
+                        onChange={(v) => {
+                            setMembersText(v);
+                            setError('');
+                        }}
                         disabled={submitting}
                         placeholder='Type a username — Tab / Enter to add'
                     />
@@ -354,7 +363,10 @@ export const RequestUserGroupModal = () => {
                             id='rug-group'
                             className='form-control'
                             value={groupId}
-                            onChange={(e) => setGroupId(e.target.value)}
+                            onChange={(e) => {
+                                setGroupId(e.target.value);
+                                setError('');
+                            }}
                             disabled={submitting}
                         >
                             <option value=''>{'Select a group…'}</option>
@@ -397,7 +409,10 @@ export const RequestUserGroupModal = () => {
                             ref={membersPickerRef}
                             value={membersText}
                             teamId={teamId}
-                            onChange={setMembersText}
+                            onChange={(v) => {
+                                setMembersText(v);
+                                setError('');
+                            }}
                             disabled={submitting}
                             placeholder='Type a username — Tab / Enter to add'
                         />

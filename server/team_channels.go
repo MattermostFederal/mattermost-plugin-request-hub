@@ -343,6 +343,14 @@ func (p *Plugin) ensureNamedApprovalChannel(name, displayName, purpose string) *
 		return nil
 	}
 
+	approverLine := "• %s tickets for System Admin (and security-pool) review\n\n" +
+		"**How to act**\n" +
+		"• Use **Approve** / **Deny** on each card (two-step types need security then system)\n"
+	if name == userGroupApprovalChannelName {
+		approverLine = "• %s tickets for System Admin review (and approval-team Team Admins when that setting is on)\n\n" +
+			"**How to act**\n" +
+			"• Use **Approve** / **Deny** on each card\n"
+	}
 	_, _ = p.API.CreatePost(&model.Post{
 		UserId:    p.botUserID,
 		ChannelId: ch.Id,
@@ -350,9 +358,7 @@ func (p *Plugin) ensureNamedApprovalChannel(name, displayName, purpose string) *
 			"### %s\n\n"+
 				"This private channel was created by the **Mattermost Request Hub** plugin.\n\n"+
 				"**What lands here**\n"+
-				"• %s tickets for System Admin (and security-pool) review\n\n"+
-				"**How to act**\n"+
-				"• Use **Approve** / **Deny** on each card (two-step types need security then system)\n"+
+				approverLine+
 				"• Reply in the request thread to ask the requester for more detail\n"+
 				"• Placement and nominated people stay visible on the card without opening Show more\n\n"+
 				"Open the channel bookmark for guides. Configure pools and toggles in "+

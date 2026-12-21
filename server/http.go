@@ -1360,9 +1360,10 @@ func (p *Plugin) handleSubmitUserGroupManageWebapp(w http.ResponseWriter, r *htt
 }
 
 // handleManageableUserGroups lists active custom user groups for the manage
-// picker. Any logged-in user may list them; the request still needs approval.
+// picker. Empty when the feature is off or the caller is a guest.
 func (p *Plugin) handleManageableUserGroups(w http.ResponseWriter, r *http.Request) {
-	if _, ok := requireUserID(w, r); !ok {
+	userID, ok := requireUserID(w, r)
+	if !ok {
 		return
 	}
 	type groupDTO struct {
@@ -1371,11 +1372,24 @@ func (p *Plugin) handleManageableUserGroups(w http.ResponseWriter, r *http.Reque
 		DisplayName string `json:"display_name"`
 	}
 	out := []groupDTO{}
+	if !p.getConfiguration().RequestEnabled(requestTypeUserGroupManage) {
+		writeJSON(w, out)
+		return
+	}
+	user, appErr := p.API.GetUser(userID)
+	if appErr != nil || user == nil || user.IsGuest() {
+		writeJSON(w, out)
+		return
+	}
 	source := model.GroupSourceCustom
+	var pool *model.Group
+	if name := strings.TrimSpace(p.getConfiguration().approverGroupName(stepSecurity)); name != "" {
+		pool, _ = p.resolveApproverGroup(name)
+	}
 	for page := 0; ; page++ {
-		groups, appErr := p.API.GetGroups(page, userGroupListPageSize, model.GroupSearchOpts{Source: source}, nil)
-		if appErr != nil {
-			p.API.LogWarn("failed to list user groups", "error", appErr.Error())
+		groups, listErr := p.API.GetGroups(page, userGroupListPageSize, model.GroupSearchOpts{Source: source}, nil)
+		if listErr != nil {
+			p.API.LogWarn("failed to list user groups", "error", listErr.Error())
 			http.Error(w, "failed to list user groups", http.StatusInternalServerError)
 			return
 		}
@@ -1384,6 +1398,9 @@ func (p *Plugin) handleManageableUserGroups(w http.ResponseWriter, r *http.Reque
 				continue
 			}
 			// Security pool membership is managed in System Console only.
+			if pool != nil && g.Id == pool.Id {
+				continue
+			}
 			if p.isSecurityApproverPoolGroup(g) {
 				continue
 			}
