@@ -1304,6 +1304,7 @@ func (p *Plugin) handleSubmitUserGroupWebapp(w http.ResponseWriter, r *http.Requ
 	msg, err := p.submitUserGroupRequest(userID, userGroupInput{
 		DisplayName: payload.DisplayName,
 		Name:        payload.Name,
+		Description: payload.Description,
 		MemberIDs:   memberIDs,
 		Reason:      payload.Reason,
 	})

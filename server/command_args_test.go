@@ -513,7 +513,9 @@ func TestResolveChannelRefs(t *testing.T) {
 func TestCommandHelpText_HidesTurnedOffTypes(t *testing.T) {
 	all := commandHelpText(newTestPlugin(&plugintest.API{}).getConfiguration())
 	for _, row := range helpRows {
-		require.Contains(t, all, "`/"+commandTrigger+" "+row.usage+"`", row.usage)
+		// Pipes in usage are escaped for the Markdown table.
+		usage := strings.ReplaceAll(row.usage, "|", "\\|")
+		require.Contains(t, all, "`/"+commandTrigger+" "+usage+"`", row.usage)
 	}
 	require.Contains(t, all, "Separate users or channels with spaces or commas.")
 
@@ -522,7 +524,8 @@ func TestCommandHelpText_HidesTurnedOffTypes(t *testing.T) {
 	require.Contains(t, none, "`/"+commandTrigger+" help`")
 	for _, row := range helpRows {
 		if row.requestType != "" {
-			require.NotContains(t, none, "`/"+commandTrigger+" "+row.usage+"`", row.usage)
+			usage := strings.ReplaceAll(row.usage, "|", "\\|")
+			require.NotContains(t, none, "`/"+commandTrigger+" "+usage+"`", row.usage)
 		}
 	}
 

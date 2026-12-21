@@ -277,7 +277,7 @@ export const RequestHubModal = () => {
         {
             icon: '👤',
             title: 'User group requests',
-            description: 'Request a new custom @mention group, or update members and details.',
+            description: 'Request a new custom @mention group, or update members on an existing one.',
             action: openUserGroupRequestModal,
 
             // One tile covers create + manage (same AllowUserGroupRequests toggle).

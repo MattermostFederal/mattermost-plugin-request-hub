@@ -553,7 +553,8 @@ func commandHelpText(config *configuration) string {
 		if row.requestType != "" && !config.RequestEnabled(row.requestType) {
 			continue
 		}
-		fmt.Fprintf(&b, "\n| `/%s %s` | %s |", commandTrigger, row.usage, row.what)
+		usage := strings.ReplaceAll(row.usage, "|", "\\|")
+		fmt.Fprintf(&b, "\n| `/%s %s` | %s |", commandTrigger, usage, row.what)
 	}
 	b.WriteString("\n\nSeparate users or channels with spaces or commas. Put quotes around text that starts with `--`, or with an em or en dash, which autocorrect may type for `--`.")
 	return b.String()

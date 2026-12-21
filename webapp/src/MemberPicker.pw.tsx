@@ -535,19 +535,32 @@ test.describe('MemberPicker', () => {
     test.describe('flush', () => {
         test('flush commits a typed name that was never confirmed with Enter', async ({mount, page}) => {
             const changes: string[] = [];
-            let handle: {flush: () => string} | null = null;
-            await mount(<MemberPicker
-                ref={(r) => {
-                    handle = r;
-                }}
-                value='alice'
-                teamId='t1'
-                onChange={(v) => changes.push(v)}
-                        />);
+            // Call flush inside the browser; the Node-side ref crossing
+            // Playwright's mount boundary does not keep a callable flush.
+            const FlushHarness = () => {
+                const ref = React.useRef<{flush: () => string} | null>(null);
+                const [flushed, setFlushed] = React.useState('');
+                return (
+                    <>
+                        <MemberPicker
+                            ref={ref}
+                            value='alice'
+                            teamId='t1'
+                            onChange={(v) => changes.push(v)}
+                        />
+                        <button
+                            type='button'
+                            onClick={() => setFlushed(ref.current?.flush() ?? '')}
+                        >{'Flush'}</button>
+                        <div data-testid='flush-out'>{flushed}</div>
+                    </>
+                );
+            };
+            await mount(<FlushHarness/>);
             await expect(pill(page, 'alice')).toBeVisible();
             await input(page).fill('bob');
-            expect(handle).not.toBeNull();
-            expect(handle!.flush()).toBe('alice, bob');
+            await page.getByRole('button', {name: 'Flush'}).click();
+            await expect(page.getByTestId('flush-out')).toHaveText('alice, bob');
             await expect(pill(page, 'bob')).toBeVisible();
             expect(changes.at(-1)).toBe('alice, bob');
         });

@@ -165,6 +165,9 @@ export const MemberPicker = forwardRef<MemberPickerHandle, Props>(({
     const containerRef = useRef<HTMLDivElement>(null);
     const selectedRef = useRef(selected);
     const queryRef = useRef(query);
+    // Query that produced the current candidates; flush only uses a
+    // highlighted match when it still matches what the user typed.
+    const candidatesQueryRef = useRef('');
     selectedRef.current = selected;
     queryRef.current = query;
 
@@ -219,16 +222,19 @@ export const MemberPicker = forwardRef<MemberPickerHandle, Props>(({
         const q = query.trim().replace(/^@+/, '').trim();
         if (!botsOnly && !q) {
             setCandidates([]);
+            candidatesQueryRef.current = '';
             return undefined;
         }
         if (botsOnly && !q && !showDropdown) {
             setCandidates([]);
+            candidatesQueryRef.current = '';
             return undefined;
         }
 
         if (!botsOnly && ((teamId && notInTeamId) || (!teamId && !notInTeamId))) {
             debug('missing or conflicting scope', {teamId, notInTeamId});
             setCandidates([]);
+            candidatesQueryRef.current = '';
             return undefined;
         }
 
@@ -267,6 +273,7 @@ export const MemberPicker = forwardRef<MemberPickerHandle, Props>(({
                 if (!response.ok) {
                     debug('response not ok', {status: response.status});
                     setCandidates([]);
+                    candidatesQueryRef.current = '';
                     return;
                 }
                 const users: User[] = await response.json();
@@ -282,12 +289,14 @@ export const MemberPicker = forwardRef<MemberPickerHandle, Props>(({
                 const excluded = new Set(selected);
                 const filtered = users.filter((u) => !excluded.has(u.username));
                 debug('after exclude', {kept: filtered.length});
+                candidatesQueryRef.current = q;
                 setCandidates(filtered);
                 setHighlightIndex(0);
             } catch (err) {
                 if (!cancelled) {
                     debug('fetch threw', {err: String(err)});
                     setCandidates([]);
+                    candidatesQueryRef.current = '';
                 }
             }
         }, 200);
@@ -357,9 +366,9 @@ export const MemberPicker = forwardRef<MemberPickerHandle, Props>(({
     highlightIndexRef.current = highlightIndex;
 
     // flush commits a typed-but-unconfirmed name so Submit does not drop it.
-    // Prefers the highlighted autocomplete match when suggestions were open;
-    // otherwise commits the literal typed name. Refs keep this synchronous
-    // across the blur→click race on the submit button.
+    // Prefers the highlighted autocomplete match when suggestions were open
+    // for the current query; otherwise commits the literal typed name.
+    // Refs keep this synchronous across the blur→click race on Submit.
     useImperativeHandle(ref, () => ({
         flush: () => {
             const pending = queryRef.current.trim().replace(/^@+/, '').trim();
@@ -367,7 +376,9 @@ export const MemberPicker = forwardRef<MemberPickerHandle, Props>(({
                 return selectedRef.current.join(', ');
             }
             const highlighted = orderedCandidatesRef.current[highlightIndexRef.current];
-            const username = highlighted?.username || pending;
+            const username = (highlighted && candidatesQueryRef.current === pending)
+                ? highlighted.username
+                : pending;
             if (!selectedRef.current.includes(username)) {
                 if (single) {
                     commit([username]);
@@ -379,6 +390,7 @@ export const MemberPicker = forwardRef<MemberPickerHandle, Props>(({
             setQuery('');
             setCandidates([]);
             setShowDropdown(false);
+            candidatesQueryRef.current = '';
             return selectedRef.current.join(', ');
         },
     }), [onChange, single]);

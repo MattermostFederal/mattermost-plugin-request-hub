@@ -260,7 +260,45 @@ func (p *Plugin) claimUserGroupManageSlot(groupID, requestID string) error {
 	if groupID == "" || requestID == "" {
 		return errors.New("missing group or request id for manage claim")
 	}
-	ok, appErr := p.API.KVSetWithOptions(kvUserGroupManageClaimPrefix+groupID, []byte(requestID), model.PluginKVSetOptions{
+	key := kvUserGroupManageClaimPrefix + groupID
+	ok, appErr := p.API.KVSetWithOptions(key, []byte(requestID), model.PluginKVSetOptions{
+		Atomic:   true,
+		OldValue: nil,
+	})
+	if appErr != nil {
+		return errors.Wrap(appErr, "failed to claim user group for update")
+	}
+	if ok {
+		return nil
+	}
+	// A leftover claim whose request is gone (failed release) would block
+	// this group forever. Clear it and take the slot.
+	raw, getErr := p.API.KVGet(key)
+	if getErr != nil {
+		return errors.Wrap(getErr, "failed to inspect user group manage claim")
+	}
+	if len(raw) == 0 {
+		return errors.New("there's already a pending update ticket for this user group")
+	}
+	holder := string(raw)
+	exists, existsErr := p.pendingRequestExists(pendingKindUserGroupManage, holder)
+	if existsErr != nil {
+		return errors.Wrap(existsErr, "failed to check user group manage claim holder")
+	}
+	if exists {
+		return errors.New("there's already a pending update ticket for this user group")
+	}
+	cleared, clearErr := p.API.KVSetWithOptions(key, nil, model.PluginKVSetOptions{
+		Atomic:   true,
+		OldValue: raw,
+	})
+	if clearErr != nil {
+		return errors.Wrap(clearErr, "failed to clear a stale user group manage claim")
+	}
+	if !cleared {
+		return errors.New("there's already a pending update ticket for this user group")
+	}
+	ok, appErr = p.API.KVSetWithOptions(key, []byte(requestID), model.PluginKVSetOptions{
 		Atomic:   true,
 		OldValue: nil,
 	})
@@ -279,14 +317,29 @@ func (p *Plugin) releaseUserGroupManageSlot(groupID, requestID string) {
 		return
 	}
 	key := kvUserGroupManageClaimPrefix + groupID
-	raw, appErr := p.API.KVGet(key)
-	if appErr != nil || raw == nil || string(raw) != requestID {
-		return
+	for attempt := 0; attempt < 2; attempt++ {
+		raw, appErr := p.API.KVGet(key)
+		if appErr != nil {
+			p.API.LogWarn("failed to read user group manage claim for release", "group_id", groupID, "request_id", requestID, "error", appErr.Error())
+			continue
+		}
+		if raw == nil || string(raw) != requestID {
+			return
+		}
+		ok, setErr := p.API.KVSetWithOptions(key, nil, model.PluginKVSetOptions{
+			Atomic:   true,
+			OldValue: raw,
+		})
+		if setErr != nil {
+			p.API.LogWarn("failed to clear user group manage claim", "group_id", groupID, "request_id", requestID, "error", setErr.Error())
+			continue
+		}
+		if ok {
+			return
+		}
+		// Lost the race: re-read and retry once if we still own it.
 	}
-	_, _ = p.API.KVSetWithOptions(key, nil, model.PluginKVSetOptions{
-		Atomic:   true,
-		OldValue: raw,
-	})
+	p.API.LogError("could not release user group manage claim; later updates for this group may be blocked until the claim is cleared", "group_id", groupID, "request_id", requestID)
 }
 
 func (p *Plugin) storeUserGroupManageRequest(req *userGroupManageRequest) error {
@@ -440,13 +493,22 @@ func (p *Plugin) fulfillUserGroupManageRequest(req *userGroupManageRequest) (str
 		return fmt.Sprintf("Added %s to **@%s**", p.mentionList(added), req.GroupName), failed, nil
 	case userGroupManageActionRemove:
 		var failed []string
+		var removed []string
 		for _, userID := range req.NomineeIDs {
+			if userID == "" {
+				continue
+			}
 			if _, appErr := p.API.DeleteGroupMember(req.GroupID, userID); appErr != nil {
 				p.API.LogWarn("failed to remove group member", "group_id", req.GroupID, "user_id", userID, "error", appErr.Error())
 				failed = append(failed, userID)
+				continue
 			}
+			removed = append(removed, userID)
 		}
-		return fmt.Sprintf("Removed %s from **@%s**", p.mentionList(exceptIDs(req.NomineeIDs, failed)), req.GroupName), failed, nil
+		if len(removed) == 0 && len(failed) > 0 {
+			return "", failed, errors.New("failed to remove any of the requested members")
+		}
+		return fmt.Sprintf("Removed %s from **@%s**", p.mentionList(removed), req.GroupName), failed, nil
 	case userGroupManageActionModify:
 		group, err := p.loadManageableCustomGroup(req.GroupID)
 		if err != nil {
@@ -558,7 +620,11 @@ func (p *Plugin) decideUserGroupManageRequest(actingUserID, requestID, clickedPo
 			audit: fmt.Sprintf("@%s closed the user group update request for @%s from %s, which was not reviewed within %d days",
 				actingUser.Username, req.GroupName, requesterUsername(requester, req.RequesterID), days),
 		})
-		p.releaseUserGroupManageSlot(req.GroupID, req.ID)
+		// Only release when we won the expire claim; a lost race means another
+		// approver still owns the manage slot for fulfillment.
+		if res.Reply == expiredText {
+			p.releaseUserGroupManageSlot(req.GroupID, req.ID)
+		}
 		return res
 	}
 
