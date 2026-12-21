@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"maps"
 	"net/http"
 	"strings"
 	"testing"
@@ -275,6 +276,7 @@ func TestOnConfigurationChange_MigratesLegacyBotComplianceStatement(t *testing.T
 	api.On("LoadPluginConfiguration", mock.Anything).Run(func(args mock.Arguments) {
 		args.Get(0).(*configuration).ChannelNamePrefixes = "ops-|Ops|32"
 	}).Return(nil)
+	api.On("KVGet", kvNewInstallDefaultsV1).Return([]byte("1"), nil).Maybe()
 	api.On("KVGet", kvPrefixMaxLenV48).Return([]byte("1"), nil)
 	api.On("KVGet", kvBotComplianceStatementMigrated).Return(nil, nil).Once()
 	api.On("GetPluginConfig").Return(map[string]any{
@@ -308,16 +310,27 @@ func TestOnConfigurationChange_PreservesBotComplianceEnabledOnUpgrade(t *testing
 		cfg.ApprovalTeam = "appteam"
 		cfg.BotComplianceEnabled = false // schema default after upgrade
 	}).Return(nil)
+	// Upgrade window: migration KV counts as prior only while
+	// kvNewInstallDefaultsV1 is still unset.
+	api.On("KVGet", kvNewInstallDefaultsV1).Return(nil, nil).Maybe()
 	api.On("KVGet", kvPrefixMaxLenV48).Return([]byte("1"), nil)
 	api.On("KVGet", kvBotComplianceStatementMigrated).Return([]byte("1"), nil)
 	api.On("KVGet", kvBotComplianceEnabledPreserveV1).Return(nil, nil).Once()
 	// Lowercase keys so key-case normalize is a no-op before the preserve path.
+	// Persist the four legacy-default keys so preserveLegacySettingDefaults
+	// is a no-op and only BotComplianceEnabled preserve SavePluginConfig runs.
 	api.On("GetPluginConfig").Return(map[string]any{
-		"approvalteam":         "appteam",
-		"channelnameprefixes":  "ops-|Ops|32",
-		"allowchannelrequests": true,
+		"approvalteam":              "appteam",
+		"channelnameprefixes":       "ops-|Ops|32",
+		"allowchannelrequests":      true,
+		"twostepapprovermode":       twoStepModeAttribute,
+		"allowcustomapprovergroups": false,
+		"maxpendingrequestsperuser": legacyMaxPendingRequestsPerUser,
+		"auditchanneldetail":        legacyAuditChannelDetail,
 		// botcomplianceenabled intentionally absent
 	}).Maybe()
+	api.On("KVSetWithOptions", kvNewInstallDefaultsV1, []byte(newInstallDefaultsRunning), mock.Anything).Return(true, nil).Once()
+	api.On("KVSetWithOptions", kvNewInstallDefaultsV1, []byte(newInstallDefaultsDone), mock.Anything).Return(true, nil).Once()
 	api.On("KVSet", kvBotComplianceEnabledPreserveV1, []byte("1")).Return(nil).Once()
 	api.On("SavePluginConfig", mock.MatchedBy(func(m map[string]any) bool {
 		enabled, _ := m["botcomplianceenabled"].(bool)
@@ -327,6 +340,76 @@ func TestOnConfigurationChange_PreservesBotComplianceEnabledOnUpgrade(t *testing
 
 	require.NoError(t, p.OnConfigurationChange())
 	require.True(t, p.getConfiguration().BotComplianceEnabled)
+}
+
+// TestOnConfigurationChange_BotCompliancePreserveSaveFailureRetries covers the
+// CodeRabbit race: defaults claim can succeed with no save (legacy keys already
+// stored). If the later Terms preserve save fails, both one-shots must roll
+// back so the next load still sees priorInstall via migration KV and retries.
+func TestOnConfigurationChange_BotCompliancePreserveSaveFailureRetries(t *testing.T) {
+	upgradeConfig := map[string]any{
+		"approvalteam":              "appteam",
+		"channelnameprefixes":       "ops-|Ops|32",
+		"allowchannelrequests":      true,
+		"twostepapprovermode":       twoStepModeAttribute,
+		"allowcustomapprovergroups": false,
+		"maxpendingrequestsperuser": legacyMaxPendingRequestsPerUser,
+		"auditchanneldetail":        legacyAuditChannelDetail,
+	}
+	loadUpgrade := func(args mock.Arguments) {
+		cfg := args.Get(0).(*configuration)
+		cfg.ChannelNamePrefixes = "ops-|Ops|32"
+		cfg.ApprovalTeam = "appteam"
+		cfg.BotComplianceEnabled = false
+	}
+
+	apiFail := &plugintest.API{}
+	pFail := &Plugin{}
+	pFail.SetAPI(apiFail)
+	defer apiFail.AssertExpectations(t)
+
+	apiFail.On("LoadPluginConfiguration", mock.Anything).Run(loadUpgrade).Return(nil)
+	apiFail.On("KVGet", kvNewInstallDefaultsV1).Return(nil, nil).Maybe()
+	apiFail.On("KVGet", kvPrefixMaxLenV48).Return([]byte("1"), nil)
+	apiFail.On("KVGet", kvBotComplianceStatementMigrated).Return([]byte("1"), nil)
+	apiFail.On("KVGet", kvBotComplianceEnabledPreserveV1).Return(nil, nil).Once()
+	apiFail.On("GetPluginConfig").Return(upgradeConfig).Maybe()
+	apiFail.On("KVSetWithOptions", kvNewInstallDefaultsV1, []byte(newInstallDefaultsRunning), mock.Anything).Return(true, nil).Once()
+	// Save fails and rolls back the claim; CAS running→done should not stick.
+	apiFail.On("KVSetWithOptions", kvNewInstallDefaultsV1, []byte(newInstallDefaultsDone), mock.Anything).Return(false, nil).Maybe()
+	apiFail.On("KVSet", kvBotComplianceEnabledPreserveV1, []byte("1")).Return(nil).Once()
+	apiFail.On("SavePluginConfig", mock.MatchedBy(func(m map[string]any) bool {
+		enabled, _ := m["botcomplianceenabled"].(bool)
+		return enabled
+	})).Return(testAppErr("save failed")).Once()
+	apiFail.On("KVDelete", kvBotComplianceEnabledPreserveV1).Return(nil).Once()
+	apiFail.On("KVDelete", kvNewInstallDefaultsV1).Return(nil).Once()
+	stubLogLevels(apiFail)
+
+	require.NoError(t, pFail.OnConfigurationChange())
+
+	apiRetry := &plugintest.API{}
+	pRetry := &Plugin{}
+	pRetry.SetAPI(apiRetry)
+	defer apiRetry.AssertExpectations(t)
+
+	apiRetry.On("LoadPluginConfiguration", mock.Anything).Run(loadUpgrade).Return(nil)
+	apiRetry.On("KVGet", kvNewInstallDefaultsV1).Return(nil, nil).Maybe()
+	apiRetry.On("KVGet", kvPrefixMaxLenV48).Return([]byte("1"), nil)
+	apiRetry.On("KVGet", kvBotComplianceStatementMigrated).Return([]byte("1"), nil)
+	apiRetry.On("KVGet", kvBotComplianceEnabledPreserveV1).Return(nil, nil).Once()
+	apiRetry.On("GetPluginConfig").Return(upgradeConfig).Maybe()
+	apiRetry.On("KVSetWithOptions", kvNewInstallDefaultsV1, []byte(newInstallDefaultsRunning), mock.Anything).Return(true, nil).Once()
+	apiRetry.On("KVSetWithOptions", kvNewInstallDefaultsV1, []byte(newInstallDefaultsDone), mock.Anything).Return(true, nil).Once()
+	apiRetry.On("KVSet", kvBotComplianceEnabledPreserveV1, []byte("1")).Return(nil).Once()
+	apiRetry.On("SavePluginConfig", mock.MatchedBy(func(m map[string]any) bool {
+		enabled, _ := m["botcomplianceenabled"].(bool)
+		return enabled
+	})).Return(nil).Once()
+	stubLogLevels(apiRetry)
+
+	require.NoError(t, pRetry.OnConfigurationChange())
+	require.True(t, pRetry.getConfiguration().BotComplianceEnabled)
 }
 
 // TestOnConfigurationChange_PreserveWinsBeforeStatementMigration covers the
@@ -348,6 +431,7 @@ func TestOnConfigurationChange_PreserveWinsBeforeStatementMigration(t *testing.T
 		cfg.BotComplianceEnabled = false
 		cfg.BotComplianceSections = ""
 	}).Return(nil)
+	api.On("KVGet", kvNewInstallDefaultsV1).Return([]byte("1"), nil).Maybe()
 	api.On("KVGet", kvPrefixMaxLenV48).Return([]byte("1"), nil)
 	api.On("KVGet", kvBotComplianceEnabledPreserveV1).Return(nil, nil).Once()
 	api.On("KVGet", kvBotComplianceStatementMigrated).Return(nil, nil).Once()
@@ -387,15 +471,139 @@ func TestOnConfigurationChange_FreshInstallKeepsBotComplianceDisabled(t *testing
 	api.On("LoadPluginConfiguration", mock.Anything).Run(func(args mock.Arguments) {
 		args.Get(0).(*configuration).BotComplianceEnabled = false
 	}).Return(nil)
-	api.On("KVGet", kvPrefixMaxLenV48).Return([]byte("1"), nil)
-	api.On("KVGet", kvBotComplianceStatementMigrated).Return([]byte("1"), nil)
-	api.On("KVGet", kvBotComplianceEnabledPreserveV1).Return(nil, nil).Once()
+	// No prior-install migration KV: fresh install must not force Terms on.
+	// These are also re-read later in the one-shot blocks, so use Maybe.
+	api.On("KVGet", kvNewInstallDefaultsV1).Return(nil, nil).Maybe()
+	api.On("KVGet", kvPrefixMaxLenV48).Return(nil, nil).Maybe()
+	api.On("KVGet", kvBotComplianceStatementMigrated).Return(nil, nil).Maybe()
+	api.On("KVGet", kvBotComplianceEnabledPreserveV1).Return(nil, nil).Maybe()
 	api.On("GetPluginConfig").Return(map[string]any{}).Maybe()
+	api.On("KVSetWithOptions", kvNewInstallDefaultsV1, []byte(newInstallDefaultsRunning), mock.Anything).Return(true, nil).Once()
+	api.On("KVSetWithOptions", kvNewInstallDefaultsV1, []byte(newInstallDefaultsDone), mock.Anything).Return(true, nil).Once()
+	api.On("KVSet", kvPrefixMaxLenV48, []byte("1")).Return(nil).Maybe()
+	api.On("KVSet", kvBotComplianceStatementMigrated, []byte("1")).Return(nil).Maybe()
 	api.On("KVSet", kvBotComplianceEnabledPreserveV1, []byte("1")).Return(nil).Once()
 	stubLogLevels(api)
 
 	require.NoError(t, p.OnConfigurationChange())
 	require.False(t, p.getConfiguration().BotComplianceEnabled)
+}
+
+// TestOnConfigurationChange_TermsPreserveSurvivesSavePluginConfigReentry covers
+// Jack's round-2 race: preserveLegacy SavePluginConfig re-enters
+// OnConfigurationChange. The claim must stay "running" (not done) and Terms
+// must be folded into that first save so re-entry cannot mark Terms preserve
+// done with BotComplianceEnabled left false.
+func TestOnConfigurationChange_TermsPreserveSurvivesSavePluginConfigReentry(t *testing.T) {
+	api := &plugintest.API{}
+	p := &Plugin{}
+	p.SetAPI(api)
+	defer api.AssertExpectations(t)
+
+	// Never-saved prior install: migration KV shows prior; botcomplianceenabled absent.
+	live := map[string]any{
+		"approvalteam":                 "appteam",
+		"channelnameprefixes":          "ops-|Ops|32",
+		"allowchannelrequests":         true,
+		"allowchanneladminrequests":    true,
+		"allowteamrequests":            true,
+		"allowteamadminrequests":       true,
+		"allowteammemberrequests":      true,
+		"allowbottokenrequests":        true,
+		"allowwebhookrequests":         true,
+		"allowbugreportrequests":       true,
+		"allowbottransferrequests":     true,
+		"allowwebhooktransferrequests": true,
+		"perteamapprovalchannels":      true,
+		"securityapprovergroup":        defaultSecurityApproverGroup,
+		"securityapproverattribute":    defaultSecurityApproverAttribute,
+	}
+	kv := map[string][]byte{
+		kvPrefixMaxLenV48:                []byte("1"),
+		kvBotComplianceStatementMigrated: []byte("1"),
+	}
+	reentries := 0
+
+	loadFromLive := func(args mock.Arguments) {
+		cfg := args.Get(0).(*configuration)
+		cfg.ApprovalTeam = "appteam"
+		cfg.ChannelNamePrefixes = "ops-|Ops|32"
+		cfg.TwoStepApproverMode = twoStepModeUserGroup
+		cfg.AllowCustomApproverGroups = true
+		cfg.MaxPendingRequestsPerUser = "10"
+		cfg.AuditChannelDetail = "all"
+		cfg.BotComplianceEnabled = false
+		cfg.AllowChannelRequests = true
+		cfg.AllowChannelAdminRequests = true
+		cfg.AllowTeamRequests = true
+		cfg.AllowTeamAdminRequests = true
+		cfg.AllowTeamMemberRequests = true
+		cfg.AllowBotTokenRequests = true
+		cfg.AllowWebhookRequests = true
+		cfg.AllowBugReportRequests = true
+		cfg.AllowBotTransferRequests = true
+		cfg.AllowWebhookTransferRequests = true
+		cfg.PerTeamApprovalChannels = true
+		cfg.SecurityApproverGroup = defaultSecurityApproverGroup
+		cfg.SecurityApproverAttribute = defaultSecurityApproverAttribute
+		if v, ok := live["botcomplianceenabled"].(bool); ok {
+			cfg.BotComplianceEnabled = v
+		}
+		if v, ok := live["twostepapprovermode"].(string); ok {
+			cfg.TwoStepApproverMode = v
+		}
+		if v, ok := live["allowcustomapprovergroups"].(bool); ok {
+			cfg.AllowCustomApproverGroups = v
+		}
+		if v, ok := live["maxpendingrequestsperuser"].(string); ok {
+			cfg.MaxPendingRequestsPerUser = v
+		}
+		if v, ok := live["auditchanneldetail"].(string); ok {
+			cfg.AuditChannelDetail = v
+		}
+	}
+
+	api.On("LoadPluginConfiguration", mock.Anything).Run(loadFromLive).Return(nil)
+	api.On("GetPluginConfig").Return(func() map[string]any { return live }).Maybe()
+	api.On("KVGet", mock.Anything).Return(func(key string) ([]byte, *model.AppError) {
+		return kv[key], nil
+	}).Maybe()
+	api.On("KVSet", mock.Anything, mock.Anything).Return(func(key string, value []byte) *model.AppError {
+		kv[key] = append([]byte(nil), value...)
+		return nil
+	}).Maybe()
+	api.On("KVDelete", mock.Anything).Return(func(key string) *model.AppError {
+		delete(kv, key)
+		return nil
+	}).Maybe()
+	api.On("KVSetWithOptions", mock.Anything, mock.Anything, mock.Anything).Return(
+		func(key string, value []byte, opts model.PluginKVSetOptions) (bool, *model.AppError) {
+			if opts.Atomic {
+				cur := kv[key]
+				if string(cur) != string(opts.OldValue) {
+					return false, nil
+				}
+			}
+			kv[key] = append([]byte(nil), value...)
+			return true, nil
+		},
+	).Maybe()
+	api.On("SavePluginConfig", mock.Anything).Return(func(m map[string]any) *model.AppError {
+		maps.Copy(live, m)
+		reentries++
+		// Re-enter like Mattermost does after SavePluginConfig.
+		require.NoError(t, p.OnConfigurationChange())
+		return nil
+	}).Maybe()
+	stubLogLevels(api)
+
+	require.NoError(t, p.OnConfigurationChange())
+	require.GreaterOrEqual(t, reentries, 1, "SavePluginConfig must re-enter OnConfigurationChange")
+	require.True(t, p.getConfiguration().BotComplianceEnabled)
+	require.Equal(t, newInstallDefaultsDone, string(kv[kvNewInstallDefaultsV1]))
+	require.Equal(t, "1", string(kv[kvBotComplianceEnabledPreserveV1]))
+	enabled, _ := live["botcomplianceenabled"].(bool)
+	require.True(t, enabled)
 }
 
 func TestHasPersistedBotComplianceEnabled(t *testing.T) {
@@ -405,10 +613,47 @@ func TestHasPersistedBotComplianceEnabled(t *testing.T) {
 	require.True(t, hasPersistedBotComplianceEnabled(map[string]any{"botcomplianceenabled": true}))
 }
 
-func TestLooksLikePriorPluginInstall(t *testing.T) {
-	require.False(t, looksLikePriorPluginInstall(nil))
-	require.False(t, looksLikePriorPluginInstall(map[string]any{}))
-	require.True(t, looksLikePriorPluginInstall(map[string]any{"ApprovalTeam": "appteam"}))
-	require.True(t, looksLikePriorPluginInstall(map[string]any{"allowchannelrequests": true}))
-	require.False(t, looksLikePriorPluginInstall(map[string]any{"ApprovalTeam": ""}))
+func TestLooksLikePriorPluginInstallConfig(t *testing.T) {
+	// ApprovalTeam / Allow* alone are not prior: e2e and first-console setup
+	// seed those before enable on a fresh install.
+	require.False(t, looksLikePriorPluginInstallConfig(nil))
+	require.False(t, looksLikePriorPluginInstallConfig(map[string]any{}))
+	require.False(t, looksLikePriorPluginInstallConfig(map[string]any{"ApprovalTeam": "appteam"}))
+	require.False(t, looksLikePriorPluginInstallConfig(map[string]any{"allowchannelrequests": true}))
+	require.True(t, looksLikePriorPluginInstallConfig(map[string]any{
+		"botcompliancesections": `[{"id":"statement","title":"T","text":"x","required":true}]`,
+	}))
+	require.True(t, looksLikePriorPluginInstallConfig(map[string]any{
+		"botcompliancestatement": "legacy terms",
+	}))
+}
+
+func TestLooksLikePriorPluginInstall_MigrationKV(t *testing.T) {
+	api := &plugintest.API{}
+	p := &Plugin{}
+	p.SetAPI(api)
+	defer api.AssertExpectations(t)
+
+	// Upgrade window: v0.8 defaults one-shot not yet run, older migration KV present.
+	api.On("KVGet", kvNewInstallDefaultsV1).Return(nil, nil).Once()
+	api.On("KVGet", kvPrefixMaxLenV48).Return([]byte("1"), nil).Once()
+	require.True(t, p.looksLikePriorPluginInstall(map[string]any{}))
+
+	// While the claim is "running", migration flags still count as prior
+	// (SavePluginConfig re-entry during the claim holder's preserve pass).
+	api.On("KVGet", kvNewInstallDefaultsV1).Return([]byte(newInstallDefaultsRunning), nil).Once()
+	api.On("KVGet", kvPrefixMaxLenV48).Return([]byte("1"), nil).Once()
+	require.True(t, p.looksLikePriorPluginInstall(map[string]any{}))
+
+	// After kvNewInstallDefaultsV1 is done, same-version migration flags no
+	// longer count as prior (fresh installs write them too).
+	api.On("KVGet", kvNewInstallDefaultsV1).Return([]byte(newInstallDefaultsDone), nil).Once()
+	require.False(t, p.looksLikePriorPluginInstall(map[string]any{}))
+
+	// No migration KV and no content markers → fresh, even with ApprovalTeam.
+	api.On("KVGet", kvNewInstallDefaultsV1).Return(nil, nil).Once()
+	api.On("KVGet", kvPrefixMaxLenV48).Return(nil, nil).Once()
+	api.On("KVGet", kvBotComplianceStatementMigrated).Return(nil, nil).Once()
+	api.On("KVGet", kvBotComplianceEnabledPreserveV1).Return(nil, nil).Once()
+	require.False(t, p.looksLikePriorPluginInstall(map[string]any{"approvalteam": "seeded"}))
 }

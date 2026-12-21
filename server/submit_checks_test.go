@@ -706,7 +706,6 @@ func TestSubmitBotRequest_Refusals(t *testing.T) {
 		})},
 		{submitCase{name: "no purpose", wantErr: "purpose is required"}, with(func(in *botRequestInput) { in.Purpose = "  " })},
 		{submitCase{name: "purpose too long", wantErr: "Purpose must be"}, with(func(in *botRequestInput) { in.Purpose = strings.Repeat("p", maxBotPurposeLen+1) })},
-		{submitCase{name: "no backup owner", setup: stubRequester, wantErr: "Pick a backup owner"}, with(func(in *botRequestInput) { in.BackupOwnerUserID = " " })},
 		{submitCase{name: "backup owner not an ID", setup: stubRequester, wantErr: "backup owner must be picked"}, with(func(in *botRequestInput) { in.BackupOwnerUserID = "alice" })},
 		{submitCase{name: "backup owner is the owner", setup: stubRequester, wantErr: "someone other than the bot owner"}, with(func(in *botRequestInput) {
 			in.OwnerUserID = testBackupOwnerID

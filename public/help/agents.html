@@ -19,17 +19,18 @@
             <a href="open.html">How to open requests</a>
             <a href="messaging.html">Messaging threads</a>
             <span class="nav-section">Request types</span>
-            <a href="channel.html">Channels</a>
-            <a href="channel-admin.html">Channel Admin</a>
-            <a href="team.html">Teams</a>
-            <a href="team-member.html">Team members</a>
-            <a href="team-guest.html">Guest invites</a>
-            <a href="bot.html">Bots</a>
-            <a href="webhook.html">Webhooks</a>
+            <a href="channel.html" data-nav="channel">Channels</a>
+            <a href="channel-admin.html" data-nav="channel_admin">Channel Admin</a>
+            <a href="team.html" data-nav="team">Teams</a>
+            <a href="team-member.html" data-nav="team_member">Team members</a>
+            <a href="team-guest.html" data-nav="team_guest">Guest invites</a>
+            <a href="bot.html" data-nav="bot">Bots</a>
+            <a href="webhook.html" data-nav="webhook">Webhooks</a>
             <span class="nav-section">Also</span>
+            <a href="admin.html" data-nav="configure">Configure</a>
             <a href="approving.html">Approving</a>
             <a href="slash.html">Slash commands</a>
-            <a href="agents.html" class="active">AI agents</a>
+            <a href="agents.html" class="active" data-nav="agents">AI agents</a>
             <a href="troubleshooting.html">Troubleshooting</a>
         </nav>
     </aside>
@@ -59,14 +60,14 @@
             <thead><tr><th>Tool</th><th>What it does</th></tr></thead>
             <tbody>
                 <tr><td><code>list_prefixes</code></td><td>Lists the channel prefixes you can use, like <code>/mattermost-request-hub prefixes</code>, including whether a prefix always creates public or private channels and its default purpose.</td></tr>
-                <tr><td><code>request_channel</code></td><td>Requests a new channel, like the <a href="channel.html">form</a> or <a href="slash.html#channel-without-form"><code>/mattermost-request-hub channel &lt;prefix&gt; &lt;Channel name&gt; ...</code></a>.</td></tr>
-                <tr><td><code>request_channel_admin</code></td><td>Asks for channel members to be made Channel Admins, like the <a href="channel-admin.html">form</a> or <a href="slash.html#channel-admin-without-form"><code>/mattermost-request-hub channel-admin @user ...</code></a>.</td></tr>
+                <tr><td><code>request_channel</code></td><td>Requests a new channel, like the <a href="channel.html" data-nav="channel">form</a> or <a href="slash.html#channel-without-form"><code>/mattermost-request-hub channel &lt;prefix&gt; &lt;Channel name&gt; ...</code></a>.</td></tr>
+                <tr><td><code>request_channel_admin</code></td><td>Asks for channel members to be made Channel Admins, like the <a href="channel-admin.html" data-nav="channel_admin">form</a> or <a href="slash.html#channel-admin-without-form"><code>/mattermost-request-hub channel-admin @user ...</code></a>.</td></tr>
                 <tr><td><code>request_team</code></td><td>Requests a new team, like the <a href="team.html#new-team-open">form</a> or <a href="slash.html#team"><code>/mattermost-request-hub team &lt;Team name&gt; ...</code></a>.</td></tr>
                 <tr><td><code>request_team_admin</code></td><td>Asks for team members to be made Team Admins, like the <a href="team.html#team-admin-open">form</a> or <a href="slash.html#team-admin"><code>/mattermost-request-hub team-admin @user ...</code></a>.</td></tr>
-                <tr><td><code>request_team_member</code></td><td>Asks for people to be added to a team, like the <a href="team-member.html">form</a> or <a href="slash.html#team-member"><code>/mattermost-request-hub team-member @user ...</code></a>.</td></tr>
-                <tr><td><code>request_team_guest</code></td><td>Asks for a guest invite to channels of a team, like the <a href="team-guest.html">form</a> or <a href="slash.html#team-guest"><code>/mattermost-request-hub team-guest &lt;email&gt; ...</code></a>.</td></tr>
-                <tr><td><code>request_bot</code></td><td>Requests a bot account, like <a href="slash.html#bot"><code>/mattermost-request-hub bot &lt;username&gt; &lt;Display name&gt; ...</code></a>. Like the slash command, it covers the account only and takes the bot's purpose, its backup owner (by username) and its home team and channel; ask for an access token or webhooks for the bot in the <a href="bot.html">form</a>. Refused while bot requesters must accept the compliance statement (<em>Require bot compliance acceptance</em>, on by default): an agent can't accept it for the user, who uses the form or the slash command instead. Also refused while bot requests need the <a href="bot.html#questionnaire">bot questionnaire</a> (<em>Require bot questionnaire</em>, off by default), which only the form can attach.</td></tr>
-                <tr><td><code>request_webhook</code></td><td>Requests an incoming or outgoing webhook for a channel, like the <a href="webhook.html">forms</a> or <a href="slash.html#webhook-incoming"><code>/mattermost-request-hub webhook-incoming ...</code></a>.</td></tr>
+                <tr><td><code>request_team_member</code></td><td>Asks for people to be added to a team, like the <a href="team-member.html" data-nav="team_member">form</a> or <a href="slash.html#team-member"><code>/mattermost-request-hub team-member @user ...</code></a>.</td></tr>
+                <tr><td><code>request_team_guest</code></td><td>Asks for a guest invite to channels of a team, like the <a href="team-guest.html" data-nav="team_guest">form</a> or <a href="slash.html#team-guest"><code>/mattermost-request-hub team-guest &lt;email&gt; ...</code></a>.</td></tr>
+                <tr><td><code>request_bot</code></td><td>Requests a bot account, like <a href="slash.html#bot"><code>/mattermost-request-hub bot &lt;username&gt; &lt;Display name&gt; ...</code></a>. Like the slash command, it covers the account only and takes the bot's purpose, its backup owner (by username) and its home team and channel; ask for an access token or webhooks for the bot in the <a href="bot.html" data-nav="bot">form</a>. Refused while bot requesters must accept Terms (<em>Require bot Terms acceptance</em>, default off on a fresh install): an agent can't accept it for the user, who uses the form or the slash command instead. Also refused while bot requests need the <a href="bot.html#questionnaire">bot questionnaire</a> (<em>Require bot questionnaire</em>, off by default), which only the form can attach.</td></tr>
+                <tr><td><code>request_webhook</code></td><td>Requests an incoming or outgoing webhook for a channel, like the <a href="webhook.html" data-nav="webhook">forms</a> or <a href="slash.html#webhook-incoming"><code>/mattermost-request-hub webhook-incoming ...</code></a>.</td></tr>
                 <tr><td><code>list_my_requests</code></td><td>Lists your pending requests of every type, like <a href="slash.html#list"><code>/mattermost-request-hub list</code></a>.</td></tr>
                 <tr><td><code>list_requests_to_approve</code></td><td>Lists the pending requests you can approve now, like <a href="slash.html#list-approvals"><code>/mattermost-request-hub list approvals</code></a>. It only reads; you still approve or deny yourself.</td></tr>
                 <tr><td><code>get_request_status</code></td><td>Looks up one pending request of any type by ID. It finds your own requests, and requests you can approve; anything else reads as not found.</td></tr>
@@ -99,5 +100,6 @@
 
     </main>
 </div>
+    <script src="nav-visibility.js"></script>
 </body>
 </html>

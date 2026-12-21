@@ -44,7 +44,7 @@ async function mockUsers(page: import('@playwright/test').Page) {
 }
 
 async function pickBackupOwner(page: import('@playwright/test').Page) {
-    const field = page.getByLabel('Backup owner');
+    const field = page.getByLabel(/Backup owner/);
     await field.scrollIntoViewIfNeeded();
     await field.fill('pa');
 
@@ -137,7 +137,24 @@ test.describe('RequestBotModal', () => {
         await expect(fileInput).toBeVisible();
     });
 
-    test('requires a backup owner, searched among people on the home team', async ({mount, page}) => {
+    test('submits without a backup owner', async ({mount, page}) => {
+        let sent: Record<string, unknown> = {};
+        await page.route(`${API}/submit_bot_request`, async (route) => {
+            sent = route.request().postDataJSON();
+            await route.fulfill({contentType: 'application/json', body: '{}'});
+        });
+        await mount(<StoreHarness pluginState={open}><RequestBotModal/></StoreHarness>);
+        await expect(page.getByLabel('Backup owner (optional)')).toBeVisible();
+        await page.getByLabel('Bot username').fill('helper-bot');
+        await page.getByLabel('Display name').fill('Helper Bot');
+        await page.getByLabel('Purpose').fill('CI notifier');
+        await pickTeamAndChannel(page);
+        await page.getByRole('button', {name: 'Submit request'}).click();
+        await expect(page.getByText('Your bot account request has been submitted.')).toBeVisible();
+        expect(sent.backup_owner === '' || sent.backup_owner === undefined).toBeTruthy();
+    });
+
+    test('backup owner autocomplete is scoped to the home team', async ({mount, page}) => {
         let search = '';
         await page.unroute(`${API}/user_autocomplete**`);
         await page.route(`${API}/user_autocomplete**`, async (route) => {
@@ -145,13 +162,7 @@ test.describe('RequestBotModal', () => {
             await route.fulfill({contentType: 'application/json', body: JSON.stringify([{id: 'u-pat', username: 'pat'}])});
         });
         await mount(<StoreHarness pluginState={open}><RequestBotModal/></StoreHarness>);
-        await page.getByLabel('Bot username').fill('helper-bot');
-        await page.getByLabel('Display name').fill('Helper Bot');
-        await page.getByLabel('Purpose').fill('CI notifier');
         await pickTeamAndChannel(page);
-        await page.getByRole('button', {name: 'Submit request'}).click();
-        await expect(page.getByRole('alert')).toHaveText('Pick a backup owner: someone who can look after the bot when you can’t.');
-
         await pickBackupOwner(page);
         const params = new URL(search).searchParams;
         expect(params.get('team_id')).toBe('team1');
@@ -334,7 +345,7 @@ test.describe('RequestBotModal', () => {
 
         test('download link carries the form values and waits for the top fields', async ({mount, page}) => {
             await mount(<StoreHarness pluginState={open}><RequestBotModal/></StoreHarness>);
-            const wait = page.getByText('Fill in the bot username, purpose, a team and channel, and the backup owner to download the questionnaire.');
+            const wait = page.getByText('Fill in the bot username, purpose, a team and channel to download the questionnaire.');
             await expect(wait).toBeVisible();
             await page.getByLabel('Bot username').fill('helper-bot');
             await page.getByLabel('Purpose').fill('CI notifier for builds');

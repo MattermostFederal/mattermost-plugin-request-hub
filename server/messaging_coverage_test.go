@@ -109,10 +109,12 @@ func TestMessageHasBeenPosted_DirectMessages(t *testing.T) {
 		api.On("CreatePost", mock.MatchedBy(func(post *model.Post) bool {
 			return post.ChannelId == "appch" && post.RootId == "ap" &&
 				post.Message == "**Reply from @req:**\n> more detail"
-		})).Return(&model.Post{}, nil)
+		})).Return(&model.Post{Id: "mirror-ap"}, nil)
+		api.On("KVSetWithOptions", kvRelayMirrorPrefix+"src-dm", []byte("mirror-ap"),
+			model.PluginKVSetOptions{ExpireInSeconds: relayMirrorTTLSeconds}).Return(true, nil)
 
 		p.MessageHasBeenPosted(&plugin.Context{}, &model.Post{
-			UserId: "u1", ChannelId: "dm", RootId: "dmroot", Message: "more detail",
+			Id: "src-dm", UserId: "u1", ChannelId: "dm", RootId: "dmroot", Message: "more detail",
 		})
 	})
 
@@ -210,12 +212,111 @@ func TestMessageHasBeenPosted_ChannelPosts(t *testing.T) {
 		api.On("CreatePost", mock.MatchedBy(func(post *model.Post) bool {
 			return post.ChannelId == "dm" && post.RootId == "dmroot" && post.UserId == "bot-user-id" &&
 				post.Message == "**Message from @admin:** which team?"
-		})).Return(&model.Post{}, nil)
+		})).Return(&model.Post{Id: "mirror-dm"}, nil)
+		api.On("KVSetWithOptions", kvRelayMirrorPrefix+"src-ap", []byte("mirror-dm"),
+			model.PluginKVSetOptions{ExpireInSeconds: relayMirrorTTLSeconds}).Return(true, nil)
 
-		p.MessageHasBeenPosted(&plugin.Context{}, reply())
+		post := reply()
+		post.Id = "src-ap"
+		p.MessageHasBeenPosted(&plugin.Context{}, post)
 
 		api.AssertNotCalled(t, "GetChannel", mock.Anything)
 	})
+}
+
+// --- MessageHasBeenUpdated (edit sync) ---
+
+func TestMessageHasBeenUpdated_IgnoresBotAndUnchanged(t *testing.T) {
+	p, api := logOnlyPlugin(&configuration{})
+
+	p.MessageHasBeenUpdated(&plugin.Context{}, &model.Post{Id: "p1", UserId: "bot-user-id", RootId: "ap", Message: "x"}, nil)
+	p.MessageHasBeenUpdated(&plugin.Context{}, &model.Post{Id: "p1", UserId: "u1", RootId: "ap", Message: "same"},
+		&model.Post{Id: "p1", UserId: "u1", RootId: "ap", Message: "same"})
+
+	api.AssertNotCalled(t, "KVGet", mock.Anything)
+}
+
+func TestMessageHasBeenUpdated_NoMirrorMappingIsNoOp(t *testing.T) {
+	p, api := logOnlyPlugin(&configuration{})
+	api.On("KVGet", kvRelayMirrorPrefix+"p1").Return(nil, nil)
+
+	p.MessageHasBeenUpdated(&plugin.Context{}, &model.Post{
+		Id: "p1", UserId: "sa1", ChannelId: "appch", RootId: "ap", Message: "fixed typo",
+	}, &model.Post{Id: "p1", Message: "typo"})
+
+	api.AssertNotCalled(t, "UpdatePost", mock.Anything)
+}
+
+func TestMessageHasBeenUpdated_ApproverEditUpdatesDMMirror(t *testing.T) {
+	p, api := logOnlyPlugin(&configuration{})
+	defer api.AssertExpectations(t)
+	api.On("KVGet", kvRelayMirrorPrefix+"src-ap").Return([]byte("mirror-dm"), nil)
+	api.On("KVGet", kvApprovalPostPrefix+"ap").Return(mustMarshal(t, relayAnchor), nil)
+	api.On("GetUser", "sa1").Return(&model.User{Id: "sa1", Username: "admin", Roles: "system_user system_admin"}, nil)
+	api.On("GetPost", "mirror-dm").Return(&model.Post{
+		Id: "mirror-dm", UserId: "bot-user-id", ChannelId: "dm", RootId: "dmroot",
+		Message: "**Message from @admin:** which team?",
+	}, nil)
+	api.On("UpdatePost", mock.MatchedBy(func(post *model.Post) bool {
+		return post.Id == "mirror-dm" && post.Message == "**Message from @admin:** which team is this for?"
+	})).Return(&model.Post{Id: "mirror-dm"}, nil)
+
+	p.MessageHasBeenUpdated(&plugin.Context{}, &model.Post{
+		Id: "src-ap", UserId: "sa1", ChannelId: "appch", RootId: "ap", Message: "which team is this for?",
+	}, &model.Post{Id: "src-ap", Message: "which team?"})
+}
+
+func TestMessageHasBeenUpdated_ApproverEditFromNonReviewerStaysLocal(t *testing.T) {
+	p, api := logOnlyPlugin(&configuration{})
+	api.On("KVGet", kvRelayMirrorPrefix+"src-ap").Return([]byte("mirror-dm"), nil)
+	api.On("KVGet", kvApprovalPostPrefix+"ap").Return(mustMarshal(t, relayAnchor), nil)
+	api.On("GetUser", "u2").Return(&model.User{Id: "u2", Username: "plain", Roles: "system_user"}, nil)
+
+	p.MessageHasBeenUpdated(&plugin.Context{}, &model.Post{
+		Id: "src-ap", UserId: "u2", ChannelId: "appch", RootId: "ap", Message: "edited",
+	}, &model.Post{Id: "src-ap", Message: "old"})
+
+	api.AssertNotCalled(t, "GetPost", mock.Anything)
+	api.AssertNotCalled(t, "UpdatePost", mock.Anything)
+}
+
+func TestMessageHasBeenUpdated_RequesterEditUpdatesApprovalMirror(t *testing.T) {
+	p, api := logOnlyPlugin(&configuration{})
+	defer api.AssertExpectations(t)
+	api.On("KVGet", kvRelayMirrorPrefix+"src-dm").Return([]byte("mirror-ap"), nil)
+	api.On("KVGet", kvApprovalPostPrefix+"dmroot").Return(nil, nil)
+	api.On("GetChannel", "dm").Return(&model.Channel{Id: "dm", Type: model.ChannelTypeDirect}, nil)
+	api.On("KVGet", kvDMRootPrefix+"dmroot").Return(mustMarshal(t, relayAnchor), nil)
+	api.On("GetUser", "u1").Return(&model.User{Id: "u1", Username: "req"}, nil)
+	api.On("GetPost", "mirror-ap").Return(&model.Post{
+		Id: "mirror-ap", UserId: "bot-user-id", ChannelId: "appch", RootId: "ap",
+		Message: "**Reply from @req:**\n> more detail",
+	}, nil)
+	api.On("UpdatePost", mock.MatchedBy(func(post *model.Post) bool {
+		return post.Id == "mirror-ap" && post.Message == "**Reply from @req:**\n> more detail, fixed"
+	})).Return(&model.Post{Id: "mirror-ap"}, nil)
+
+	p.MessageHasBeenUpdated(&plugin.Context{}, &model.Post{
+		Id: "src-dm", UserId: "u1", ChannelId: "dm", RootId: "dmroot", Message: "more detail, fixed",
+	}, &model.Post{Id: "src-dm", Message: "more detail"})
+}
+
+func TestMessageHasBeenUpdated_NonBotMirrorIsDropped(t *testing.T) {
+	p, api := logOnlyPlugin(&configuration{})
+	defer api.AssertExpectations(t)
+	api.On("KVGet", kvRelayMirrorPrefix+"src-ap").Return([]byte("mirror-dm"), nil)
+	api.On("KVGet", kvApprovalPostPrefix+"ap").Return(mustMarshal(t, relayAnchor), nil)
+	api.On("GetUser", "sa1").Return(&model.User{Id: "sa1", Username: "admin", Roles: "system_user system_admin"}, nil)
+	api.On("GetPost", "mirror-dm").Return(&model.Post{
+		Id: "mirror-dm", UserId: "someone-else", ChannelId: "dm", RootId: "dmroot",
+		Message: "not a bot post",
+	}, nil)
+
+	p.MessageHasBeenUpdated(&plugin.Context{}, &model.Post{
+		Id: "src-ap", UserId: "sa1", ChannelId: "appch", RootId: "ap", Message: "fixed typo",
+	}, &model.Post{Id: "src-ap", Message: "typo"})
+
+	api.AssertNotCalled(t, "UpdatePost", mock.Anything)
 }
 
 // --- canRelayApprovalThreadReply / canRelayTwoStepApprover ---
