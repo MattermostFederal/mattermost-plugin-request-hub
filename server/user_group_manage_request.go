@@ -204,13 +204,15 @@ func (p *Plugin) loadManageableCustomGroup(groupID string) (*model.Group, error)
 
 // userGroupManagePendingElsewhere reports whether another open manage ticket
 // already covers groupID. Per-user reservePending alone cannot see another
-// requester's list.
+// requester's list. Tickets past Request expiry no longer hold the group.
 func (p *Plugin) userGroupManagePendingElsewhere(groupID, excludeID string) (bool, error) {
 	prefix := kvUserGroupManageRequestPrefix
 	keys, err := p.listRequestKeys()
 	if err != nil {
 		return false, err
 	}
+	now := model.GetMillis()
+	days := p.getConfiguration().ExpiryDays()
 	for _, key := range keys {
 		if !strings.HasPrefix(key, prefix) {
 			continue
@@ -230,9 +232,13 @@ func (p *Plugin) userGroupManagePendingElsewhere(groupID, excludeID string) (boo
 		if err := json.Unmarshal(raw, &req); err != nil {
 			continue
 		}
-		if req.GroupID == groupID {
-			return true, nil
+		if req.GroupID != groupID {
+			continue
 		}
+		if requestExpired(req.CreatedAt, days, now) {
+			continue
+		}
+		return true, nil
 	}
 	return false, nil
 }
@@ -263,15 +269,17 @@ func (p *Plugin) claimUserGroupManageSlot(groupID, requestID string) error {
 		return nil
 	}
 	if claim.requestID != "" {
-		exists, existsErr := p.pendingRequestExists(pendingKindUserGroupManage, claim.requestID)
-		if existsErr != nil {
-			return errors.Wrap(existsErr, "failed to check user group manage claim holder")
+		holder, _, holderErr := p.loadUserGroupManageRequest(claim.requestID)
+		if holderErr != nil {
+			return errors.Wrap(holderErr, "failed to check user group manage claim holder")
 		}
-		if exists {
-			return errors.New("there's already a pending update ticket for this user group")
-		}
-		// Record gone: mid-fulfill / mid-restore until the lease ages out.
-		if !claim.leaseExpired(model.GetMillis()) {
+		if holder != nil {
+			if !requestExpired(holder.CreatedAt, p.getConfiguration().ExpiryDays(), model.GetMillis()) {
+				return errors.New("there's already a pending update ticket for this user group")
+			}
+			// Expired ticket still owns the claim: take over below.
+		} else if !claim.leaseExpired(model.GetMillis()) {
+			// Record gone: mid-fulfill / mid-restore until the lease ages out.
 			return errors.New("there's already a pending update ticket for this user group")
 		}
 		held, holdErr := p.userGroupManagePendingElsewhere(groupID, requestID)

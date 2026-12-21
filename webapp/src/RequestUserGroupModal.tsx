@@ -231,17 +231,18 @@ export const RequestUserGroupModal = () => {
         </div>
     );
 
-    const footer = (onSubmit: () => void, disabled: boolean) => (
+    const footer = (disabled: boolean) => (
         <div style={{textAlign: 'right'}}>
             <button
+                type='button'
                 className='btn btn-tertiary'
                 style={{marginRight: 8}}
                 onClick={close}
                 disabled={submitting}
             >{'Cancel'}</button>
             <button
+                type='submit'
                 className='btn btn-primary'
-                onClick={onSubmit}
                 disabled={submitting || disabled}
             >
                 {submitting ? 'Submitting…' : 'Submit request'}
@@ -267,7 +268,12 @@ export const RequestUserGroupModal = () => {
         );
     } else if (mode === 'create') {
         body = (
-            <div>
+            <form
+                onSubmit={(e) => {
+                    e.preventDefault();
+                    submitCreate();
+                }}
+            >
                 <p style={{opacity: 0.8}}>
                     {'Ask for a new custom user group to be created. '}
                     {'A System Admin (or approval-team Team Admin when that setting is on) will review the request.'}
@@ -310,9 +316,13 @@ export const RequestUserGroupModal = () => {
                     </small>
                 </div>
                 <div style={fieldStyle}>
-                    <label style={labelStyle}>{'Members'}</label>
+                    <label
+                        style={labelStyle}
+                        htmlFor='rug-members'
+                    >{'Members'}</label>
                     <MemberPicker
                         ref={membersPickerRef}
+                        inputId='rug-members'
                         value={membersText}
                         teamId={teamId}
                         onChange={(v) => {
@@ -331,8 +341,8 @@ export const RequestUserGroupModal = () => {
                         style={{marginBottom: 16}}
                     >{error}</div>
                 ) : null}
-                {footer(submitCreate, false)}
-            </div>
+                {footer(false)}
+            </form>
         );
     } else {
         let manageContent: React.ReactNode;
@@ -402,11 +412,15 @@ export const RequestUserGroupModal = () => {
                         ))}
                     </div>
                     <div style={fieldStyle}>
-                        <label style={labelStyle}>
+                        <label
+                            style={labelStyle}
+                            htmlFor='rug-manage-members'
+                        >
                             {action === 'add' ? 'Members to add' : 'Members to remove'}
                         </label>
                         <MemberPicker
                             ref={membersPickerRef}
+                            inputId='rug-manage-members'
                             value={membersText}
                             teamId={teamId}
                             onChange={(v) => {
@@ -423,7 +437,12 @@ export const RequestUserGroupModal = () => {
         }
 
         body = (
-            <div>
+            <form
+                onSubmit={(e) => {
+                    e.preventDefault();
+                    submitManage();
+                }}
+            >
                 <p style={{opacity: 0.8}}>
                     {'Add or remove members on a custom user group. '}
                     {'A System Admin (or approval-team Team Admin when that setting is on) will review the request.'}
@@ -436,8 +455,8 @@ export const RequestUserGroupModal = () => {
                         style={{marginBottom: 16}}
                     >{error}</div>
                 ) : null}
-                {footer(submitManage, groupsLoading || Boolean(loadError) || groups.length === 0)}
-            </div>
+                {footer(groupsLoading || Boolean(loadError) || groups.length === 0)}
+            </form>
         );
     }
 

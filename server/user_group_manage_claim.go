@@ -27,8 +27,8 @@ const (
 )
 
 var (
-	errManageClaimLost         = errors.New("another manage ticket took over the group claim")
-	errManageFulfillInFlight   = errors.New("this manage request is already being carried out")
+	errManageClaimLost       = errors.New("another manage ticket took over the group claim")
+	errManageFulfillInFlight = errors.New("this manage request is already being carried out")
 )
 
 type manageClaim struct {
@@ -140,11 +140,14 @@ func (p *Plugin) undoManageFulfill(groupID, requestID string, created bool, clai
 		}
 		return
 	}
-	_ = p.updateManageClaim(groupID, requestID, func(c *manageClaim) error {
+	if err := p.updateManageClaim(groupID, requestID, func(c *manageClaim) error {
 		c.phase = managePhaseHeld
 		c.leaseAt = model.GetMillis()
 		return nil
-	})
+	}); err != nil {
+		p.API.LogWarn("could not return manage claim to held after undo; lease expiry will free the slot",
+			"group_id", groupID, "request_id", requestID, "error", err.Error())
+	}
 }
 
 // restoreManageAfterFulfillFailure puts the request back and holds the slot
@@ -161,10 +164,15 @@ func (p *Plugin) restoreManageAfterFulfillFailure(req *userGroupManageRequest) e
 	if storeErr := p.storeUserGroupManageRequest(req); storeErr != nil {
 		return storeErr
 	}
-	_ = p.updateManageClaim(req.GroupID, req.ID, func(c *manageClaim) error {
+	if holdErr := p.updateManageClaim(req.GroupID, req.ID, func(c *manageClaim) error {
 		c.phase = managePhaseHeld
 		c.leaseAt = model.GetMillis()
 		return nil
-	})
+	}); holdErr != nil {
+		// Request is pending again; claim stays restoring until the lease
+		// ages out so other approvals still see the in-flight refusal.
+		p.API.LogWarn("restored manage request but could not return claim to held; lease expiry will free the slot",
+			"group_id", req.GroupID, "request_id", req.ID, "error", holdErr.Error())
+	}
 	return nil
 }

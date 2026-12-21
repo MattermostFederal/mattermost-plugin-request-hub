@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/json"
 	"testing"
 	"time"
 
@@ -33,6 +34,34 @@ func TestClaimUserGroupManageSlot_BlocksLiveLeaseWithoutRecord(t *testing.T) {
 	err := p.claimUserGroupManageSlot(groupID, "req-b")
 	require.Error(t, err)
 	require.Contains(t, err.Error(), "already a pending update")
+}
+
+func TestClaimUserGroupManageSlot_TakesExpiredTicketWithRecord(t *testing.T) {
+	api := &plugintest.API{}
+	stubLogLevels(api)
+	p := newTestPlugin(api)
+	p.setConfiguration(&configuration{expiryDays: 1})
+	groupID := model.NewId()
+	key := kvUserGroupManageClaimPrefix + groupID
+	held := manageClaim{requestID: "req-a", phase: managePhaseHeld, leaseAt: model.GetMillis()}.encode()
+	expiredAt := model.GetMillis() - int64(2*24*time.Hour/time.Millisecond)
+	raw, _ := json.Marshal(userGroupManageRequest{
+		ID: "req-a", GroupID: groupID, CreatedAt: expiredAt,
+	})
+	var wrote manageClaim
+
+	api.On("KVCompareAndSet", key, []byte(nil), mock.Anything).Return(false, nil).Once()
+	api.On("KVGet", key).Return(held, nil).Once()
+	api.On("KVGet", kvUserGroupManageRequestPrefix+"req-a").Return(raw, nil).Once()
+	api.On("KVGet", kvOpenRequestIndex).Return(nil, nil).Maybe()
+	api.On("KVList", mock.Anything, mock.Anything).Return([]string{}, nil).Maybe()
+	api.On("KVCompareAndSet", key, held, mock.Anything).Run(func(args mock.Arguments) {
+		wrote = parseManageClaim(args.Get(2).([]byte))
+	}).Return(true, nil).Once()
+
+	err := p.claimUserGroupManageSlot(groupID, "req-b")
+	require.NoError(t, err)
+	require.Equal(t, "req-b", wrote.requestID)
 }
 
 func TestClaimUserGroupManageSlot_TakesExpiredLeaseWithoutRecord(t *testing.T) {

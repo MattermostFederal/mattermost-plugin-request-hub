@@ -1398,10 +1398,13 @@ func (p *Plugin) handleManageableUserGroups(w http.ResponseWriter, r *http.Reque
 				continue
 			}
 			// Security pool membership is managed in System Console only.
+			// Pool id was resolved once above; reserved-name covers a renamed
+			// custom pool without repeating lookupApproverGroup per group.
 			if pool != nil && g.Id == pool.Id {
 				continue
 			}
-			if p.isSecurityApproverPoolGroup(g) {
+			if p.reservedSecurityApproverGroupName(g.GetName()) ||
+				p.reservedSecurityApproverGroupName(g.DisplayName) {
 				continue
 			}
 			out = append(out, groupDTO{ID: g.Id, Name: g.GetName(), DisplayName: g.DisplayName})
