@@ -5,6 +5,65 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.9.0](https://github.com/MattermostFederal/mattermost-plugin-request-hub/compare/v0.8.0...v0.9.0) (2026-12-22)
+
+
+### Features
+
+* add custom user-group create and manage requests. ([391c44d](https://github.com/MattermostFederal/mattermost-plugin-request-hub/commit/391c44d6e16246719c02bf47076ec4f9a4141f9a))
+* bot questionnaire renewal when the template changes ([895df51](https://github.com/MattermostFederal/mattermost-plugin-request-hub/commit/895df517da025007ac9bb8c016229f5485862b27))
+* bot questionnaire renewal when the template changes ([dd0e652](https://github.com/MattermostFederal/mattermost-plugin-request-hub/commit/dd0e6521f1c15a9f7ac414c2959459f1745b78ac))
+* custom user-group create and manage requests ([07f7236](https://github.com/MattermostFederal/mattermost-plugin-request-hub/commit/07f723605707c2bc4785abf4bfc5a74c1698e238))
+* seed security approvers into the audit channel by default. ([3c1411a](https://github.com/MattermostFederal/mattermost-plugin-request-hub/commit/3c1411abed726af400510c35fae91cab95e2ccbc))
+
+
+### Bug Fixes
+
+* address CodeRabbit follow-ups on user-group manage flow. ([fa43473](https://github.com/MattermostFederal/mattermost-plugin-request-hub/commit/fa43473586b4e62de3103ce4978b96760f167e84))
+* address Jack [#135](https://github.com/MattermostFederal/mattermost-plugin-request-hub/issues/135) blockers on audit notes and TA eviction. ([bdbdb72](https://github.com/MattermostFederal/mattermost-plugin-request-hub/commit/bdbdb729d5979b6cc54b7985ca0f6d137fbbe133))
+* address Jack follow-ups on bot transfer re-enable gating. ([8a69aaf](https://github.com/MattermostFederal/mattermost-plugin-request-hub/commit/8a69aaf0d0a3d43941c97f097d2e856ac6ebfec2))
+* align new-install defaults claim constant after [#132](https://github.com/MattermostFederal/mattermost-plugin-request-hub/issues/132) rebase. ([9b10383](https://github.com/MattermostFederal/mattermost-plugin-request-hub/commit/9b10383519fc480e7910242c99a695fab8033c1b))
+* assert approve-failed audit via the side-note reply. ([c7f6e99](https://github.com/MattermostFederal/mattermost-plugin-request-hub/commit/c7f6e993b2252b92a3e5d20de6c4a211bdaa7dc8))
+* close [#134](https://github.com/MattermostFederal/mattermost-plugin-request-hub/issues/134) user-group review findings after rebase onto [#132](https://github.com/MattermostFederal/mattermost-plugin-request-hub/issues/132). ([73e2d76](https://github.com/MattermostFederal/mattermost-plugin-request-hub/commit/73e2d7687de4cfcbcbf7bd52b806cde2ed26a996))
+* close Jack [#135](https://github.com/MattermostFederal/mattermost-plugin-request-hub/issues/135) round-2 audit mapping and eviction gaps. ([a7437c6](https://github.com/MattermostFederal/mattermost-plugin-request-hub/commit/a7437c6ac4c93eb0e2aa5c194cfdaa44bfa1fa69))
+* close remaining [#132](https://github.com/MattermostFederal/mattermost-plugin-request-hub/issues/132) CodeRabbit findings on defaults and TwoStep UI. ([79cdc5d](https://github.com/MattermostFederal/mattermost-plugin-request-hub/commit/79cdc5d8ee9bbd799e19cf39d31f5d7507567925))
+* fail closed on prior-install KV read errors; stop migrations after preserve rollback. ([08aa2bf](https://github.com/MattermostFederal/mattermost-plugin-request-hub/commit/08aa2bfb6093a46235a7a89f1c926fcdca9c3ec3))
+* green [#134](https://github.com/MattermostFederal/mattermost-plugin-request-hub/issues/134) CI after rebase onto main. ([83d3c7a](https://github.com/MattermostFederal/mattermost-plugin-request-hub/commit/83d3c7aaf88d155deb60a0a3670506196bfc552e))
+* green user-group CI and drop whole-group remove. ([c7b3259](https://github.com/MattermostFederal/mattermost-plugin-request-hub/commit/c7b3259c275aa0c486cc7c4f3af7d1886a765b5c))
+* harden HA Terms preserve and transfer audit wording. ([0822fb9](https://github.com/MattermostFederal/mattermost-plugin-request-hub/commit/0822fb96633f6870b3d6b8b73753a30597489241))
+* harden one-card audit updates and close [#135](https://github.com/MattermostFederal/mattermost-plugin-request-hub/issues/135) review findings. ([f9708a0](https://github.com/MattermostFederal/mattermost-plugin-request-hub/commit/f9708a06296255a0909b32926b3b49df7e9c8378))
+* harden two-step audit seeding after security rescan. ([19629b2](https://github.com/MattermostFederal/mattermost-plugin-request-hub/commit/19629b20f44b7279d3bfcf0a6fa60c756dbf1653))
+* harden user-group authz and manage exclusivity. ([622cdd3](https://github.com/MattermostFederal/mattermost-plugin-request-hub/commit/622cdd3acae636404e5141df55004761a0c9e2b3))
+* lease the user-group manage slot through fulfill and restore. ([93285d9](https://github.com/MattermostFederal/mattermost-plugin-request-hub/commit/93285d9f8adbfe9fd9656395766e014fa3fdeb14))
+* match transfer audit note text in e2e. ([7c905fa](https://github.com/MattermostFederal/mattermost-plugin-request-hub/commit/7c905fa301cc6902c363f2ce875f9d5a4f3c09a6))
+* one audit-channel card per request (no reply spam) ([a8d5957](https://github.com/MattermostFederal/mattermost-plugin-request-hub/commit/a8d5957d4f7d1c192989636321af7fce54dbc1eb))
+* one audit-channel card per request, updated in place. ([3b97bde](https://github.com/MattermostFederal/mattermost-plugin-request-hub/commit/3b97bdefdbb48c38d849a5294da1939a00b27a98))
+* only block delayed Submitted from overwriting later audit cards. ([9c774c8](https://github.com/MattermostFederal/mattermost-plugin-request-hub/commit/9c774c81b1b8e01d95916c3650e1fef0040cca04))
+* only re-enable transferred bots after owner deactivation. ([76c2301](https://github.com/MattermostFederal/mattermost-plugin-request-hub/commit/76c2301217469d0b047c18dd7daca8d0a6ad72f7))
+* questionnaire renewal review findings ([17ddf57](https://github.com/MattermostFederal/mattermost-plugin-request-hub/commit/17ddf57607278b008362d6640b5a4603daaf8789))
+* questionnaire renewal review round 2 ([ed63f43](https://github.com/MattermostFederal/mattermost-plugin-request-hub/commit/ed63f43df0c35c6302f09ca5a8a9b095c91336ac))
+* questionnaire renewal review round 3 ([b6afaa8](https://github.com/MattermostFederal/mattermost-plugin-request-hub/commit/b6afaa8f593a1648678f60a601b04b0271fd5446))
+* questionnaire renewal review round 4 ([21dbfb1](https://github.com/MattermostFederal/mattermost-plugin-request-hub/commit/21dbfb1da287a2b4c749d307be17a001b5b2790b))
+* re-enable bots disabled by owner deactivation on transfer. ([d08bd58](https://github.com/MattermostFederal/mattermost-plugin-request-hub/commit/d08bd586b47f31a3331a567cc6ac340b80d1fc4b))
+* refuse expired-holder takeover over a live fulfill lease. ([6be1a0d](https://github.com/MattermostFederal/mattermost-plugin-request-hub/commit/6be1a0d5edcfef342d8850892a0c5d9291e6f88c))
+* revoke tokens before re-enabling transferred bots. ([44d00ed](https://github.com/MattermostFederal/mattermost-plugin-request-hub/commit/44d00ed0d90b2e56a46312b7ccf919115336e459))
+* reword transferActionPast comment to clear misspell lint. ([9130aee](https://github.com/MattermostFederal/mattermost-plugin-request-hub/commit/9130aeec1570a1225a01cbd48fc9fbbf59c1772d))
+* run SA-mode bot/webhook eviction through sync. ([1c314fb](https://github.com/MattermostFederal/mattermost-plugin-request-hub/commit/1c314fb26e3bf78e46297b7ba6ecb964628b12a5))
+* serialize audit cards and let step progress clear refusals. ([2b75511](https://github.com/MattermostFederal/mattermost-plugin-request-hub/commit/2b7551116efe13afd767015ba7fcf9743b6b40e1))
+* stop posting ticket-thread replies to the audit channel. ([86a1edb](https://github.com/MattermostFederal/mattermost-plugin-request-hub/commit/86a1edbc1e7a8c1557262aae60d57fd7c49c6b37))
+* Terms preserve before defaults re-entry; DocsBanner-only top settings. ([dab0c72](https://github.com/MattermostFederal/mattermost-plugin-request-hub/commit/dab0c720f910f6ade0ce03b894a94635b436bc6e))
+* use getBotsIncludeDeleted for retired-bot assert. ([eb57eef](https://github.com/MattermostFederal/mattermost-plugin-request-hub/commit/eb57eef3519db4513f6b337419a625696d6529c5))
+* user-group UX polish, create members, and console docs order. ([e5cf25a](https://github.com/MattermostFederal/mattermost-plugin-request-hub/commit/e5cf25a830dff28c11a6508e21bb442fd5aa36bd))
+
+
+### Dependencies
+
+* **actions:** bump the actions-minor-patch group with 7 updates ([7da282d](https://github.com/MattermostFederal/mattermost-plugin-request-hub/commit/7da282d1dd8b228b457278905e5c37171ab22ce9))
+* **e2e:** bump the e2e-minor-patch group in /e2e with 3 updates ([ca8485a](https://github.com/MattermostFederal/mattermost-plugin-request-hub/commit/ca8485ad104c0a612e8580bc0c5bcdddb5d3c2af))
+* **go:** bump the go-minor-patch group with 2 updates ([f9618d6](https://github.com/MattermostFederal/mattermost-plugin-request-hub/commit/f9618d66b90c2edc511916d7d5dfb6b3170a66b4))
+* **npm:** Bump sass from 1.109.0 to 2.1.0 in /webapp ([db0e0f5](https://github.com/MattermostFederal/mattermost-plugin-request-hub/commit/db0e0f546fc9190867ef4f127aa40a8ee989e160))
+* **npm:** bump the npm-minor-patch group in /webapp with 7 updates ([da31622](https://github.com/MattermostFederal/mattermost-plugin-request-hub/commit/da31622209e5174c725d08dca2acb13b2890712a))
+
 ## [0.8.0](https://github.com/MattermostFederal/mattermost-plugin-request-hub/compare/v0.7.1...v0.8.0) (2026-12-17)
 
 
