@@ -15,6 +15,6 @@
     "@testcontainers/postgresql": "12.2.3",
     "@types/node": "26.6.12",
     "testcontainers": "12.2.3",
-    "typescript": "5.9.3"
+    "typescript": "7.1.2"
   }
 }
