@@ -99,6 +99,6 @@ test.describe('PrefixDefaultsEditor', () => {
         await expect(page.getByLabel('Default members', {exact: false})).toHaveValue('');
 
         await page.getByLabel('Channel header').fill('New');
-        expect(changes.at(-1)).toEqual(['ChannelPrefixDefaults', '{"sec-":{"channel_type":"O","header":"New"}}']);
+        await expect.poll(() => changes.at(-1)).toEqual(['ChannelPrefixDefaults', '{"sec-":{"channel_type":"O","header":"New"}}']);
     });
 });

@@ -141,6 +141,7 @@ post a new top-level message.
 - **Approver:** ask in the approval Thread
 - **Requester:** see `Message from @admin:` in your DM Thread with the bot
 - **Reply:** answer in that DM Thread; the approval Thread shows `Reply from @you:`
+- **Edit:** edits sync for messages relayed after this feature; older mirrored messages without a mapping need a new reply to correct
 
 <p>
 <img src="images/shared/mattermost-thread-approver-ask.png" alt="Approval Thread" width="300">

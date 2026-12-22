@@ -366,9 +366,9 @@ func TestAuditRelay_RecordsTheMessageText(t *testing.T) {
 	anchor := threadAnchor{ApprovalPostID: "card1", Kind: requestTypeChannelAdmin, RequestID: "r1"}
 	poster := &model.User{Id: "u1", Username: "alice"}
 
-	p.auditRelay(anchor, &model.Post{Id: "p1", RootId: "dmroot", Message: "why? @channel"}, poster, "approvers_to_requester", nil, "")
-	p.auditRelay(anchor, &model.Post{Id: "p2", RootId: "card1", Message: "hi"}, poster, "approvers_to_requester", nil, "not an approver")
-	p.auditRelay(anchor, &model.Post{Id: "p3", RootId: "card1", Message: "hi"}, poster, "requester_to_approvers", testAppErr("down"), "")
+	p.auditRelay(anchor, &model.Post{Id: "p1", RootId: "dmroot", Message: "why? @channel"}, poster, "approvers_to_requester", nil, "", false)
+	p.auditRelay(anchor, &model.Post{Id: "p2", RootId: "card1", Message: "hi"}, poster, "approvers_to_requester", nil, "not an approver", false)
+	p.auditRelay(anchor, &model.Post{Id: "p3", RootId: "card1", Message: "hi"}, poster, "requester_to_approvers", testAppErr("down"), "", false)
 
 	got := *events
 	require.Equal(t, []string{eventMessageRelayed, eventMessageDropped, eventMessageDropped}, eventNames(got))
