@@ -493,6 +493,9 @@ func TestSyncPrimaryTeamAdminVisibility_SeedsAllPrimaryChannels(t *testing.T) {
 	}
 	// Bug reports is System Admin-only — looked up for eviction, never seeded for TAs.
 	api.On("GetChannelByName", "team-hq", "mattermost-bug-reports", true).Return(nil, testAppErr("missing")).Maybe()
+	// User groups: AllowUserGroupRequests is off here, so it's looked up for
+	// eviction but never seeded.
+	api.On("GetChannelByName", "team-hq", "mattermost-usergroup-requests", true).Return(nil, testAppErr("missing")).Maybe()
 
 	api.On("GetTeamMembers", "team-hq", 0, 200).Return([]*model.TeamMember{
 		{TeamId: "team-hq", UserId: "u_tadmin", SchemeAdmin: true},
@@ -552,6 +555,7 @@ func TestEvictStalePrimaryTeamAdminChannelMembers_RemovesDemoted(t *testing.T) {
 	api.On("GetChannelByName", "team-hq", "mattermost-team-requests", true).Return(teamCh, nil)
 	api.On("GetChannelByName", "team-hq", "mattermost-audit-requests", true).Return(audit, nil)
 	api.On("GetChannelByName", "team-hq", "mattermost-bug-reports", true).Return(nil, testAppErr("missing")).Maybe()
+	api.On("GetChannelByName", "team-hq", "mattermost-usergroup-requests", true).Return(nil, testAppErr("missing")).Maybe()
 	api.On("GetUsers", mock.Anything).Return([]*model.User{}, nil).Maybe()
 
 	// Only root has a demoted member; team/audit have empty ledgers.
@@ -597,6 +601,7 @@ func TestEvictStalePrimaryTeamAdminChannelMembers_ToggleOffEvictsSeededTeamAdmin
 	api.On("GetChannelByName", "team-hq", "mattermost-team-requests", true).Return(nil, testAppErr("missing"))
 	api.On("GetChannelByName", "team-hq", "mattermost-audit-requests", true).Return(nil, testAppErr("missing"))
 	api.On("GetChannelByName", "team-hq", "mattermost-bug-reports", true).Return(nil, testAppErr("missing"))
+	api.On("GetChannelByName", "team-hq", "mattermost-usergroup-requests", true).Return(nil, testAppErr("missing")).Maybe()
 
 	api.On("GetChannelMember", "ch-root", "still-admin").Return(&model.ChannelMember{UserId: "still-admin"}, nil).Once()
 	api.On("GetChannelMember", "ch-root", "still-admin").Return(nil, notFoundErr()).Maybe()
@@ -1139,20 +1144,32 @@ func TestKeepSeededTeamAdminOnChannel_PerTeamKeepsApprovalTeamTAs(t *testing.T) 
 }
 
 func TestKeepSeededTeamAdminOnChannel_TeamRequestsAndAuditBranches(t *testing.T) {
-	teamCh := &model.Channel{Id: "team", TeamId: "hq", Name: "mattermost-team-requests"}
-	audit := &model.Channel{Id: "audit", TeamId: "hq", Name: "mattermost-audit-requests"}
+	teamCh := &model.Channel{Id: "team", TeamId: "team-hq", Name: "mattermost-team-requests"}
+	ugCh := &model.Channel{Id: "ug", TeamId: "team-hq", Name: userGroupApprovalChannelName}
+	oldUg := &model.Channel{Id: "ug-old", TeamId: "team-old", Name: userGroupApprovalChannelName}
+	audit := &model.Channel{Id: "audit", TeamId: "team-hq", Name: "mattermost-audit-requests"}
 
-	p, _ := logOnlyPlugin(&configuration{})
-	require.False(t, p.keepSeededTeamAdminOnChannel(teamCh, "hq"))
-	require.False(t, p.keepSeededTeamAdminOnChannel(audit, "hq"))
+	p, api := logOnlyPlugin(&configuration{})
+	require.False(t, p.keepSeededTeamAdminOnChannel(teamCh, "team-hq"))
+	require.False(t, p.keepSeededTeamAdminOnChannel(audit, "team-hq"))
 
-	p.setConfiguration(&configuration{AllowApprovalTeamAdminsForTeamRequests: true})
-	require.True(t, p.keepSeededTeamAdminOnChannel(teamCh, "hq"))
-	require.True(t, p.keepSeededTeamAdminOnChannel(audit, "hq"))
+	p.setConfiguration(&configuration{
+		ApprovalTeam:                           "hq",
+		AllowApprovalTeamAdminsForTeamRequests: true,
+	})
+	api.On("GetTeamByName", "hq").Return(&model.Team{Id: "team-hq", Name: "hq"}, nil).Maybe()
+	stubApprovalTeamRecord(api)
+	require.True(t, p.keepSeededTeamAdminOnChannel(teamCh, "team-hq"))
+	require.True(t, p.keepSeededTeamAdminOnChannel(audit, "team-hq"))
 
-	p.setConfiguration(&configuration{AllowTeamAdminApprovers: true})
-	require.False(t, p.keepSeededTeamAdminOnChannel(teamCh, "hq"))
-	require.True(t, p.keepSeededTeamAdminOnChannel(audit, "hq"))
+	p.setConfiguration(&configuration{
+		ApprovalTeam:            "hq",
+		AllowTeamAdminApprovers: true,
+	})
+	require.False(t, p.keepSeededTeamAdminOnChannel(teamCh, "team-hq"))
+	require.True(t, p.keepSeededTeamAdminOnChannel(ugCh, "team-old"))   // current approval team
+	require.False(t, p.keepSeededTeamAdminOnChannel(oldUg, "team-old")) // previous approval team
+	require.True(t, p.keepSeededTeamAdminOnChannel(audit, "team-hq"))
 }
 
 // A required strip that already finished must not run again after restart /

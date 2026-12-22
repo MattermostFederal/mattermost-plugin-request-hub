@@ -40,6 +40,7 @@ func newTestPlugin(api *plugintest.API) *Plugin {
 		AllowBugReportRequests:       true,
 		AllowBotTransferRequests:     true,
 		AllowWebhookTransferRequests: true,
+		AllowUserGroupRequests:       true,
 		// Most handler tests act as a System Admin. system_admin mode lets
 		// that actor cover both two-step stamps; attribute/usergroup suites
 		// set their mode explicitly.
@@ -290,6 +291,7 @@ func stubLogLevels(api *plugintest.API) {
 		"allowbugreportrequests":       true,
 		"allowbottransferrequests":     true,
 		"allowwebhooktransferrequests": true,
+		"allowusergrouprequests":       true,
 		"securityapprovergroup":        defaultSecurityApproverGroup,
 		"securityapproverattribute":    defaultSecurityApproverAttribute,
 	}).Maybe()

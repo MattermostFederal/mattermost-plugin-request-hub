@@ -33,6 +33,8 @@ import reducer, {
     isTeamCreationModalOpen,
     isTeamGuestRequestModalOpen,
     isTeamMemberRequestModalOpen,
+    isUserGroupManageRequestModalOpen,
+    isUserGroupRequestModalOpen,
     openAdminRequestModal,
     openRequestModal,
     closeBotRequestModal,
@@ -54,7 +56,11 @@ import reducer, {
     openTeamCreationModal,
     openTeamGuestRequestModal,
     openTeamMemberRequestModal,
+    openUserGroupManageRequestModal,
+    openUserGroupRequestModal,
     openWebhookTransferModal,
+    closeUserGroupManageRequestModal,
+    closeUserGroupRequestModal,
 } from './store';
 import type {GlobalState} from './store';
 
@@ -216,6 +222,8 @@ test.describe('request type modals', () => {
         ['hub', 'hubModalOpen', openHubModal, closeHubModal, isHubModalOpen],
         ['bot transfer', 'botTransferModalOpen', openBotTransferModal, closeBotTransferModal, isBotTransferModalOpen],
         ['webhook transfer', 'webhookTransferModalOpen', openWebhookTransferModal, closeWebhookTransferModal, isWebhookTransferModalOpen],
+        ['user group', 'userGroupRequestModalOpen', openUserGroupRequestModal, closeUserGroupRequestModal, isUserGroupRequestModalOpen],
+        ['user group manage', 'userGroupManageRequestModalOpen', openUserGroupManageRequestModal, closeUserGroupManageRequestModal, isUserGroupManageRequestModalOpen],
     ] as const;
 
     for (const [name, key, open, close, isOpen] of modals) {

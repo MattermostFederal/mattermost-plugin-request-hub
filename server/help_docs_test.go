@@ -32,6 +32,7 @@ var helpPages = []string{
 	"team-guest.html",
 	"bot.html",
 	"webhook.html",
+	"user-group.html",
 	"admin.html",
 	"approving.html",
 	"slash.html",
@@ -203,6 +204,7 @@ func TestHelpPagesAreSelfContained(t *testing.T) {
 	requestTypeNav := []string{
 		`data-nav="channel"`, `data-nav="channel_admin"`, `data-nav="team"`,
 		`data-nav="team_member"`, `data-nav="team_guest"`, `data-nav="bot"`, `data-nav="webhook"`,
+		`data-nav="user_group"`,
 	}
 	banned := []struct {
 		pattern *regexp.Regexp
