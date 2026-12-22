@@ -3,6 +3,7 @@ package main
 import (
 	"encoding/json"
 	"errors"
+	"strings"
 	"testing"
 
 	"github.com/mattermost/mattermost/server/public/model"
@@ -396,12 +397,12 @@ func TestShouldRetainTwoStepApprovalChannelAccess_Cases(t *testing.T) {
 		require.True(t, confident)
 	})
 
-	t.Run("system admin mode drops non-admins", func(t *testing.T) {
+	t.Run("system admin mode keeps hand-added members", func(t *testing.T) {
 		api := &plugintest.API{}
 		p := newTestPlugin(api)
 		p.setConfiguration(&configuration{TwoStepApproverMode: twoStepModeSystemAdmin})
 		retain, confident := p.shouldRetainTwoStepApprovalChannelAccess(&model.User{Id: "u1"}, "")
-		require.False(t, retain)
+		require.True(t, retain)
 		require.True(t, confident)
 	})
 
@@ -477,6 +478,7 @@ func TestAddUserToApprovalChannel_FailurePaths(t *testing.T) {
 		stubLogLevels(api)
 		p := newTestPlugin(api)
 		api.On("CreateTeamMember", "tid", "u1").Return(nil, testAppErr("already"))
+		api.On("GetChannelMember", "ch", "u1").Return(nil, model.NewAppError("test", "not_found", nil, "", 404))
 		api.On("AddChannelMember", "ch", "u1").Return(nil, testAppErr("denied"))
 		p.addUserToApprovalChannel(&model.Channel{Id: "ch", TeamId: "tid"}, "u1")
 		api.AssertCalled(t, "AddChannelMember", "ch", "u1")
@@ -600,12 +602,26 @@ func TestEvictStaleMembersFromTwoStepChannel_FailurePaths(t *testing.T) {
 		require.Empty(t, api.Calls)
 	})
 
+	t.Run("empty audit ledger skips members", func(t *testing.T) {
+		api := &plugintest.API{}
+		stubLogLevels(api)
+		p := newTestPlugin(api)
+		api.On("KVGet", taVisibilitySeededKey("audit-ch")).Return(nil, nil)
+		p.evictStaleMembersFromTwoStepChannel(&model.Channel{
+			Id: "audit-ch", Name: "mattermost-audit-requests",
+		})
+		api.AssertNotCalled(t, "GetChannelMembers", mock.Anything, mock.Anything, mock.Anything)
+	})
+
 	t.Run("member list failure", func(t *testing.T) {
 		api := &plugintest.API{}
 		stubLogLevels(api)
 		p := newTestPlugin(api)
-		api.On("GetChannelMembers", "ch", 0, 100).Return(nil, testAppErr("failed"))
-		p.evictStaleMembersFromTwoStepChannel(&model.Channel{Id: "ch"})
+		api.On("KVGet", taVisibilitySeededKey("audit-ch")).Return([]byte(`["u1"]`), nil)
+		api.On("GetChannelMembers", "audit-ch", 0, 100).Return(nil, testAppErr("failed"))
+		p.evictStaleMembersFromTwoStepChannel(&model.Channel{
+			Id: "audit-ch", Name: "mattermost-audit-requests",
+		})
 		api.AssertNotCalled(t, "GetUser", mock.Anything)
 	})
 
@@ -613,24 +629,59 @@ func TestEvictStaleMembersFromTwoStepChannel_FailurePaths(t *testing.T) {
 		api := &plugintest.API{}
 		stubLogLevels(api)
 		p := newTestPlugin(api)
-		p.setConfiguration(&configuration{TwoStepApproverMode: twoStepModeSystemAdmin})
-		api.On("GetChannelMembers", "ch", 0, 100).Return(model.ChannelMembers{{UserId: "gone"}, {UserId: "u1"}}, nil)
+		p.setConfiguration(&configuration{TwoStepApproverMode: twoStepModeUserGroup, SecurityApproverGroup: "sec"})
+		api.On("KVGet", taVisibilitySeededKey("audit-ch")).Return([]byte(`["gone","u1"]`), nil)
+		api.On("GetChannelMembers", "audit-ch", 0, 100).Return(model.ChannelMembers{{UserId: "gone"}, {UserId: "u1"}}, nil)
 		api.On("GetUser", "gone").Return(nil, testAppErr("missing"))
 		api.On("GetUser", "u1").Return(&model.User{Id: "u1"}, nil)
-		api.On("DeleteChannelMember", "ch", "u1").Return(testAppErr("denied"))
-		p.evictStaleMembersFromTwoStepChannel(&model.Channel{Id: "ch"})
-		api.AssertCalled(t, "DeleteChannelMember", "ch", "u1")
-		api.AssertNotCalled(t, "DeleteChannelMember", "ch", "gone")
+		api.On("GetGroupByName", "sec").Return(nil, testAppErr("missing"))
+		api.On("GetGroups", 0, 100, mock.Anything, mock.Anything).Return(nil, nil)
+		api.On("GetGroupsBySource", model.GroupSourceLdap).Return(nil, testAppErr("ldap down"))
+		// Pool lookup fails → not confident → no eviction.
+		p.evictStaleMembersFromTwoStepChannel(&model.Channel{
+			Id: "audit-ch", Name: "mattermost-audit-requests",
+		})
+		api.AssertNotCalled(t, "DeleteChannelMember", mock.Anything, mock.Anything)
 	})
 }
 
-func TestEvictStaleTwoStepApproverChannelMembers_SystemAdminModeDoesNothing(t *testing.T) {
+func TestSyncTwoStepApproverChannels_SystemAdminModeDropsNonAdmins(t *testing.T) {
 	api := &plugintest.API{}
+	stubLogLevels(api)
 	p := newTestPlugin(api)
-	p.setConfiguration(&configuration{TwoStepApproverMode: twoStepModeSystemAdmin})
-	p.evictStaleTwoStepApproverChannelMembers()
-	p.reconcileTwoStepApproverChannels()
-	require.Empty(t, api.Calls)
+	p.botUserID = "bot"
+	p.setConfiguration(&configuration{
+		ApprovalTeam:        "appteam",
+		TwoStepApproverMode: twoStepModeSystemAdmin,
+	})
+	team := &model.Team{Id: "tid", Name: "appteam"}
+	api.On("GetTeamByName", "appteam").Return(team, nil)
+	stubApprovalTeamRecord(api)
+	stubTwoStepSeedChannels(api, "tid", "bot")
+	api.On("GetChannelMembers", "bot-ch", 0, 100).Return(model.ChannelMembers{
+		{UserId: "bot"},
+		{UserId: "ex-pool"},
+		{UserId: "teamadmin"},
+		{UserId: "sysadmin"},
+	}, nil)
+	api.On("GetChannelMembers", "wh-ch", 0, 100).Return(model.ChannelMembers{}, nil)
+	api.On("GetUser", "ex-pool").Return(&model.User{Id: "ex-pool", Username: "ex"}, nil)
+	api.On("GetUser", "teamadmin").Return(&model.User{Id: "teamadmin", Username: "tadmin"}, nil)
+	api.On("GetUser", "sysadmin").Return(&model.User{Id: "sysadmin", Username: "sys", Roles: model.SystemAdminRoleId}, nil)
+	api.On("GetTeamMember", "tid", "ex-pool").Return(&model.TeamMember{UserId: "ex-pool", Roles: model.TeamUserRoleId}, nil)
+	api.On("GetTeamMember", "tid", "teamadmin").Return(&model.TeamMember{UserId: "teamadmin", SchemeAdmin: true, Roles: model.TeamAdminRoleId}, nil)
+	api.On("DeleteChannelMember", "bot-ch", "ex-pool").Return(nil).Once()
+	api.On("KVGet", taVisibilitySeededKey("bot-ch")).Return(nil, nil).Maybe()
+
+	// Production path: activation / OnConfigurationChange → sync, not the
+	// evict helper directly (SA mode used to return before that call).
+	p.syncTwoStepApproverChannels()
+
+	api.AssertCalled(t, "DeleteChannelMember", "bot-ch", "ex-pool")
+	api.AssertNotCalled(t, "DeleteChannelMember", "bot-ch", "teamadmin")
+	api.AssertNotCalled(t, "DeleteChannelMember", "bot-ch", "sysadmin")
+	api.AssertNotCalled(t, "DeleteChannelMember", "bot-ch", "bot")
+	api.AssertNotCalled(t, "AddChannelMember", mock.Anything, mock.Anything)
 }
 
 func TestLinkTwoStepGroupsToChannel_SyncableFailuresAreLogged(t *testing.T) {
@@ -657,7 +708,7 @@ func TestLinkTwoStepGroupsToChannel_SyncableFailuresAreLogged(t *testing.T) {
 	api.AssertNumberOfCalls(t, "UpsertGroupSyncable", 2)
 }
 
-// approvalChannels resolves the bot and webhook approval channels in team
+// approvalChannels resolves the bot, webhook, and audit channels in team
 // "tid" through the Approval team "appteam".
 func approvalChannels(api *plugintest.API) {
 	api.On("GetTeamByName", "appteam").Return(&model.Team{Id: "tid", Name: "appteam"}, nil)
@@ -666,6 +717,8 @@ func approvalChannels(api *plugintest.API) {
 		&model.Channel{Type: model.ChannelTypePrivate, CreatorId: "bot-user-id", Id: "bot-ch", TeamId: "tid"}, nil)
 	api.On("GetChannelByName", "tid", "mattermost-webhook-requests", true).Return(
 		&model.Channel{Type: model.ChannelTypePrivate, CreatorId: "bot-user-id", Id: "wh-ch", TeamId: "tid"}, nil)
+	api.On("GetChannelByName", "tid", "mattermost-audit-requests", true).Return(
+		&model.Channel{Type: model.ChannelTypePrivate, CreatorId: "bot-user-id", Id: "audit-ch", TeamId: "tid"}, nil)
 }
 
 func TestTwoStepChannelAccess_BlankInputsDoNothing(t *testing.T) {
@@ -684,8 +737,9 @@ func TestAddUserToTwoStepApprovalChannels_NoApprovalTeamSkipsChannels(t *testing
 	api := &plugintest.API{}
 	p := newTestPlugin(api)
 	p.setConfiguration(&configuration{})
+	api.On("GetUser", "u1").Return(&model.User{Id: "u1"}, nil)
 	p.addUserToTwoStepApprovalChannels("u1")
-	require.Empty(t, api.Calls)
+	api.AssertNotCalled(t, "AddChannelMember", mock.Anything, mock.Anything)
 }
 
 func TestReconcileTwoStepAccessForUser_LookupFailureKeepsMembership(t *testing.T) {
@@ -703,25 +757,43 @@ func TestReconcileTwoStepAccessForUser_LookupFailureKeepsMembership(t *testing.T
 	api.AssertNotCalled(t, "AddChannelMember", mock.Anything, mock.Anything)
 }
 
-func TestReconcileTwoStepAccessForUser_EvictFailureIsLogged(t *testing.T) {
+func TestReconcileTwoStepAccessForUser_SystemAdminModeSkips(t *testing.T) {
 	api := &plugintest.API{}
 	stubLogLevels(api)
 	p := newTestPlugin(api)
 	p.setConfiguration(&configuration{ApprovalTeam: "appteam", TwoStepApproverMode: twoStepModeSystemAdmin})
 	approvalChannels(api)
+
+	p.reconcileTwoStepAccessForUser(&model.User{Id: "u1"})
+
+	api.AssertNotCalled(t, "DeleteChannelMember", mock.Anything, mock.Anything)
+	api.AssertNotCalled(t, "AddChannelMember", mock.Anything, mock.Anything)
+}
+
+func TestReconcileTwoStepAccessForUser_EvictsOnlySeededMembers(t *testing.T) {
+	api := &plugintest.API{}
+	stubLogLevels(api)
+	p := newTestPlugin(api)
+	p.setConfiguration(&configuration{
+		ApprovalTeam: "appteam", TwoStepApproverMode: twoStepModeAttribute, SecurityApproverAttribute: "sec",
+	})
+	approvalChannels(api)
 	api.On("GetTeamMember", "tid", "u1").Return(&model.TeamMember{Roles: model.TeamUserRoleId}, nil)
-	api.On("DeleteChannelMember", mock.Anything, "u1").Return(testAppErr("not a member"))
+	// Attribute present but user does not hold it → demoted pool member.
+	mockApproverAttr(api, "sec", "u1", nil)
+	for _, ch := range []string{"bot-ch", "wh-ch", "audit-ch"} {
+		api.On("KVGet", taVisibilitySeededKey(ch)).Return([]byte(`["u1"]`), nil)
+		api.On("KVCompareAndSet", taVisibilitySeededKey(ch), []byte(`["u1"]`), []byte(`[]`)).Return(true, nil)
+		api.On("DeleteChannelMember", ch, "u1").Return(nil)
+		api.On("GetChannelMember", ch, "u1").Return(nil, model.NewAppError("test", "not_found", nil, "", 404)).Maybe()
+		api.On("GetUser", "u1").Return(&model.User{Id: "u1"}, nil).Maybe()
+	}
 
 	p.reconcileTwoStepAccessForUser(&model.User{Id: "u1"})
 
 	api.AssertCalled(t, "DeleteChannelMember", "bot-ch", "u1")
 	api.AssertCalled(t, "DeleteChannelMember", "wh-ch", "u1")
-	for _, ch := range []string{"bot-ch", "wh-ch"} {
-		api.AssertCalled(t, "LogDebug", "two-step channel access: evict on login/reconcile",
-			"channel_id", ch, "user_id", "u1", "error", mock.Anything)
-	}
-	api.AssertNotCalled(t, "LogInfo", "two-step channel access: evicted demoted approver",
-		mock.Anything, mock.Anything, mock.Anything, mock.Anything, mock.Anything, mock.Anything)
+	api.AssertCalled(t, "DeleteChannelMember", "audit-ch", "u1")
 }
 
 func TestListTwoStepApproverUserIDs_DedupesAndSkipsBlank(t *testing.T) {
@@ -760,11 +832,15 @@ func TestReconcileTwoStepApproverChannels_SkipsBotUser(t *testing.T) {
 		{ID: "v1", TargetID: p.botUserID, Value: json.RawMessage(`"yes"`)},
 		{ID: "v2", TargetID: "u1", Value: json.RawMessage(`"yes"`)},
 	}, nil)
+	api.On("GetUser", "u1").Return(&model.User{Id: "u1"}, nil)
 	api.On("CreateTeamMember", mock.Anything, mock.Anything).Return(&model.TeamMember{}, nil).Maybe()
-	api.On("AddChannelMember", mock.Anything, mock.Anything).Return(&model.ChannelMember{}, nil).Maybe()
+	api.On("GetChannelMember", mock.Anything, "u1").Return(nil, model.NewAppError("test", "not_found", nil, "", 404)).Maybe()
+	api.On("AddChannelMember", mock.Anything, "u1").Return(&model.ChannelMember{}, nil).Maybe()
+	api.On("KVGet", mock.MatchedBy(func(key string) bool { return strings.HasPrefix(key, kvTAVisibilitySeededPrefix) })).Return(nil, nil).Maybe()
+	api.On("KVCompareAndSet", mock.MatchedBy(func(key string) bool { return strings.HasPrefix(key, kvTAVisibilitySeededPrefix) }), mock.Anything, mock.Anything).Return(true, nil).Maybe()
 	api.On("GetChannelSidebarCategories", mock.Anything, mock.Anything).Return(nil, testAppErr("down")).Maybe()
-	// No members to evict afterwards.
-	api.On("GetChannelMembers", mock.Anything, 0, 100).Return(model.ChannelMembers{}, nil)
+	// Empty seed ledgers → eviction is a no-op.
+	api.On("GetChannelMembers", mock.Anything, 0, 100).Return(model.ChannelMembers{}, nil).Maybe()
 
 	p.reconcileTwoStepApproverChannels()
 

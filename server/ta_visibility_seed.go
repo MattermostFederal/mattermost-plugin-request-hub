@@ -102,6 +102,29 @@ func (p *Plugin) ensureSeededMember(channelID, userID string) bool {
 	return p.recordSeededMember(channelID, userID)
 }
 
+// ensureTwoStepSeededMember is ensureSeededMember for bot/webhook/audit
+// security-pool seeding. Already-present members are claimed into the ledger:
+// those channels were plugin-seeded before the ledger existed, and leaving
+// them unrecorded makes demotion eviction a no-op after upgrade. Hand-added
+// observers never reach this path (they are not in the security pool).
+func (p *Plugin) ensureTwoStepSeededMember(channelID, userID string) bool {
+	_, memErr := p.API.GetChannelMember(channelID, userID)
+	if memErr == nil {
+		return p.markTAVisibilitySeeded(channelID, userID)
+	}
+	if !isNotFound(memErr) {
+		p.API.LogWarn("approval channel: membership lookup failed; skipping add",
+			"channel_id", channelID, "user_id", userID, "error", memErr.Error())
+		return false
+	}
+	if _, addErr := p.API.AddChannelMember(channelID, userID); addErr != nil {
+		p.API.LogWarn("approval channel: failed to add channel member",
+			"channel_id", channelID, "user_id", userID, "error", addErr.Error())
+		return false
+	}
+	return p.recordSeededMember(channelID, userID)
+}
+
 // evictSeededMember removes a plugin-seeded member, then clears the ledger
 // entry. The entry is kept until the delete succeeds, so a failed delete or a
 // crash leaves the user recorded and a later sweep retries; a failed clear
@@ -152,7 +175,20 @@ func (p *Plugin) evictSeededMember(ch *model.Channel, userID string, stillQualif
 		case sysAdmin:
 			p.ensureSeededMember(ch.Id, userID)
 		case qualifies:
-			p.seedTAVisibility(ch, userID)
+			// Restore without seedTAVisibility's TA-only post-check —
+			// stillQualifies already decided (pool member or TA).
+			if ch.TeamId != "" {
+				if _, appErr := p.API.CreateTeamMember(ch.TeamId, userID); appErr != nil {
+					p.API.LogDebug("ta visibility seed: CreateTeamMember on restore",
+						"team_id", ch.TeamId, "user_id", userID, "error", appErr.Error())
+				}
+			}
+			if !p.ensureSeededMember(ch.Id, userID) {
+				return true, nil
+			}
+			if ch.TeamId != "" {
+				p.addChannelToPermissionsCategory(userID, ch.TeamId, ch.Id)
+			}
 		}
 		return !qualifies, nil
 	default:

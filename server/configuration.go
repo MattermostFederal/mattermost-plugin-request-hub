@@ -253,8 +253,8 @@ type configuration struct {
 	// --- 8. Audit ---
 	// AuditChannelDetail picks which request events are posted to the
 	// audit channel: "decisions", "lifecycle" (pre-0.8 / upgrade default) or
-	// "all" (fresh-install default). The request history and the server audit
-	// log always get every event.
+	// "all" (fresh-install default). The server audit log always gets every
+	// event. The request history gets every event about a request.
 	AuditChannelDetail string
 	// AllowDirectAuditExport lets System Admins download the audit export
 	// directly. Off by default: every export is then a request another
