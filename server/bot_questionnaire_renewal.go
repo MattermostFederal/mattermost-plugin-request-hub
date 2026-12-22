@@ -42,6 +42,9 @@ const (
 	// one bot: a day, less an hour, so a job that drifts still reminds
 	// once a day.
 	renewalReminderGap = 23 * time.Hour
+	// renewalClaimLease is how long a renewal claim whose request isn't
+	// stored yet still counts as a submit under way.
+	renewalClaimLease = 5 * time.Minute
 
 	renewalNotRequiredMsg = "Bot questionnaire renewals are only taken while the bot questionnaire is required."
 	renewalUpToDateMsg    = "@%s already answers the current bot questionnaire, so it doesn't need a renewal."
@@ -66,18 +69,24 @@ type questionnaireRenewal struct {
 	// LastNotifiedAt is when the owners were last sent a message. It is
 	// written before the message is sent, so two servers never both send.
 	LastNotifiedAt int64 `json:"last_notified_at,omitempty"`
-	// DeactivatedAt is set only when Request Hub deactivated the bot for
-	// missing the deadline, so only those bots are reactivated.
+	// DeactivatedAt is set only once Request Hub has deactivated the bot
+	// for missing the deadline, so only those bots are reactivated.
 	DeactivatedAt int64 `json:"deactivated_at,omitempty"`
+	// DeactivatingAt is a deactivation claimed but not yet confirmed: set
+	// before the bot is turned off, and moved to DeactivatedAt once it is.
+	// A sweep that finds it set finishes the work, or retries it.
+	DeactivatingAt int64 `json:"deactivating_at,omitempty"`
 	// AdminReactivated marks a bot found active again after Request Hub
 	// deactivated it: someone reactivated it on purpose, so it isn't
 	// deactivated again until the renewal is resolved.
 	AdminReactivated bool `json:"admin_reactivated,omitempty"`
 	// PendingRequestID is the renewal waiting for review, if any.
 	PendingRequestID string `json:"pending_request_id,omitempty"`
-	// OwnerUserID is the bot's owner in Mattermost when last checked,
-	// so the renewal list finds bots whose owner changed outside Request
-	// Hub.
+	// PendingSince is when PendingRequestID was claimed. Until the request
+	// is stored, the claim stays live for renewalClaimLease.
+	PendingSince int64 `json:"pending_since,omitempty"`
+	// OwnerUserID is the bot's owner in Mattermost when last checked, who
+	// renewal messages go to.
 	OwnerUserID string `json:"owner_user_id,omitempty"`
 }
 
@@ -102,7 +111,15 @@ func questionnaireOutOfDate(e botIndexEntry, activeSHA string) bool {
 // questionnaire requirement off: Request Hub deactivated the bot, so its
 // owners must still be able to renew it to get it back.
 func keptWhileOff(e botIndexEntry) bool {
-	return e.Renewal != nil && e.Renewal.DeactivatedAt != 0
+	return owesReactivation(e.Renewal)
+}
+
+// owesReactivation reports whether Request Hub turned the bot off for its
+// renewal, or may have (a deactivation claimed but not confirmed): once the
+// questionnaire is renewed, Request Hub owes it a reactivation, and keeps
+// this state until that is done.
+func owesReactivation(r *questionnaireRenewal) bool {
+	return r != nil && (r.DeactivatedAt != 0 || r.DeactivatingAt != 0)
 }
 
 // renewalOpen reports whether e can be renewed now: while the
@@ -148,20 +165,24 @@ func (p *Plugin) mutateRenewal(botUserID string, fn func(*botIndexEntry) error) 
 	return err
 }
 
-// renewalRequestLive reports whether a renewal request still waits for
-// review: it is stored and not past the request expiry. A lookup failure
-// counts as live, so a bot is never deactivated, nor a second renewal
-// accepted, on a read that failed.
-func (p *Plugin) renewalRequestLive(requestID string, now int64) bool {
-	if requestID == "" {
+// renewalPendingLive reports whether r's renewal request still waits for
+// review: it is stored and not past the request expiry, or it was claimed
+// less than renewalClaimLease ago and its submit is still storing it. A
+// lookup failure counts as live, so a bot is never deactivated, nor a
+// second renewal accepted, on a read that failed.
+func (p *Plugin) renewalPendingLive(r *questionnaireRenewal, now int64) bool {
+	if r == nil || r.PendingRequestID == "" {
 		return false
 	}
-	req, _, err := p.loadBotRequest(requestID)
+	req, _, err := p.loadBotRequest(r.PendingRequestID)
 	if err != nil {
-		p.API.LogWarn("failed to load a bot questionnaire renewal", "request_id", requestID, "error", err.Error())
+		p.API.LogWarn("failed to load a bot questionnaire renewal", "request_id", r.PendingRequestID, "error", err.Error())
 		return true
 	}
-	return req != nil && !requestExpired(req.CreatedAt, p.getConfiguration().ExpiryDays(), now)
+	if req == nil {
+		return r.PendingSince != 0 && now-r.PendingSince < renewalClaimLease.Milliseconds()
+	}
+	return !requestExpired(req.CreatedAt, p.getConfiguration().ExpiryDays(), now)
 }
 
 // startQuestionnaireRenewalJob schedules the daily sweep. The cluster job
@@ -228,11 +249,13 @@ func (p *Plugin) sweepQuestionnaireRenewalsLocked(now time.Time) {
 		for _, e := range entries {
 			switch {
 			case e.Renewal == nil:
+			case activeSHA != "" && !questionnaireOutOfDate(e, activeSHA):
+				// Renewed: clear it, finishing a reactivation still owed.
+				p.closeRenewal(e.BotUserID, activeSHA)
+			case e.Renewal.DeactivatingAt != 0:
+				p.resolveDeactivationWhileOff(e)
 			case !keptWhileOff(e):
 				p.clearRenewalWhileOff(e.BotUserID)
-			case activeSHA != "" && !questionnaireOutOfDate(e, activeSHA):
-				// Renewed, but its reactivation hasn't gone through yet.
-				p.closeRenewal(e.BotUserID, activeSHA)
 			}
 		}
 		return
@@ -265,6 +288,49 @@ func (p *Plugin) clearRenewalWhileOff(botUserID string) {
 	}
 }
 
+// resolveDeactivationWhileOff settles a deactivation that was claimed but
+// not confirmed before the requirement was turned off: a bot that did get
+// turned off stays off (and its owners are told), one that didn't is left
+// alone and its renewal dropped, as for any bot while it isn't required.
+func (p *Plugin) resolveDeactivationWhileOff(e botIndexEntry) {
+	bot, appErr := p.API.GetBot(e.BotUserID, true)
+	if appErr != nil {
+		if !isNotFound(appErr) {
+			p.API.LogWarn("failed to load a bot for questionnaire renewal", "bot_user_id", e.BotUserID, "error", appErr.Error())
+			return
+		}
+		p.dropRenewal(e.BotUserID)
+		return
+	}
+	stamp := e.Renewal.DeactivatingAt
+	turnedOff := bot.DeleteAt != 0
+	var settled botIndexEntry
+	if err := p.mutateRenewal(e.BotUserID, func(cur *botIndexEntry) error {
+		if cur == nil || cur.Renewal == nil || cur.Renewal.DeactivatingAt != stamp {
+			return errRenewalUnchanged
+		}
+		copied := *cur.Renewal
+		copied.DeactivatingAt = 0
+		switch {
+		case turnedOff:
+			copied.DeactivatedAt = stamp
+			cur.Renewal = &copied
+		case copied.DeactivatedAt == 0:
+			cur.Renewal = nil
+		default:
+			cur.Renewal = &copied
+		}
+		settled = *cur
+		return nil
+	}); err != nil {
+		p.API.LogWarn("failed to settle a bot questionnaire renewal deactivation", "bot_user_id", e.BotUserID, "error", err.Error())
+		return
+	}
+	if turnedOff && settled.BotUserID != "" {
+		p.announceDeactivation(settled, bot.Username)
+	}
+}
+
 // renewalAction is what one sweep decided to do about one bot, once its
 // state was written.
 type renewalAction struct {
@@ -272,7 +338,9 @@ type renewalAction struct {
 	changedAgain bool
 	remind       bool
 	deactivate   bool
+	finalized    bool
 	overridden   bool
+	activeSHA    string
 	entry        botIndexEntry
 }
 
@@ -304,7 +372,7 @@ func (p *Plugin) sweepRenewal(e botIndexEntry, tmpl *questionnaireTemplate, grac
 
 	var act renewalAction
 	err := p.mutateRenewal(e.BotUserID, func(cur *botIndexEntry) error {
-		act = renewalAction{}
+		act = renewalAction{activeSHA: tmpl.SHA256}
 		if cur == nil || !questionnaireOutOfDate(*cur, tmpl.SHA256) {
 			return errRenewalUnchanged
 		}
@@ -325,11 +393,24 @@ func (p *Plugin) sweepRenewal(e botIndexEntry, tmpl *questionnaireTemplate, grac
 			}
 		}
 		r.OwnerUserID = ownerID
-		pending := p.renewalRequestLive(r.PendingRequestID, now)
+		pending := p.renewalPendingLive(r, now)
 		if !pending {
-			r.PendingRequestID = ""
+			r.PendingRequestID, r.PendingSince = "", 0
 		}
+		// Read now, not when the sweep started: turning the requirement
+		// off stops a sweep already under way from deactivating bots.
+		required := p.getConfiguration().QuestionnaireRequired()
 		switch {
+		case r.DeactivatingAt != 0 && !active:
+			// Turned off by a sweep that stopped before recording it.
+			r.DeactivatedAt, r.DeactivatingAt = r.DeactivatingAt, 0
+			act.finalized = true
+		case r.DeactivatingAt != 0 && (pending || !required):
+			// Never turned off, and now it shouldn't be.
+			r.DeactivatingAt = 0
+		case r.DeactivatingAt != 0:
+			// A deactivation that didn't finish: try it again.
+			act.deactivate = true
 		case !active && r.DeactivatedAt == 0:
 			// Turned off by someone else: no reminders about a bot that
 			// isn't running. The deadline still holds if it comes back.
@@ -338,17 +419,19 @@ func (p *Plugin) sweepRenewal(e botIndexEntry, tmpl *questionnaireTemplate, grac
 		case r.DeactivatedAt != 0 && !r.AdminReactivated:
 			r.AdminReactivated = true
 			act.overridden = true
+		case !required:
 		case pending:
 			// Under review: no reminders, and no deactivation.
 		case r.Deadline != 0 && now >= r.Deadline && r.DeactivatedAt == 0:
-			r.DeactivatedAt = now
+			// Claimed here, confirmed once the bot is off.
+			r.DeactivatingAt = now
 			r.LastNotifiedAt = now
 			act.deactivate = true
 		case act.newlyDue || act.changedAgain || now-r.LastNotifiedAt >= renewalReminderGap.Milliseconds():
 			r.LastNotifiedAt = now
 			act.remind = true
 		}
-		if !act.newlyDue && *r == before {
+		if !act.newlyDue && !act.deactivate && *r == before {
 			return errRenewalUnchanged
 		}
 		cur.Renewal = r
@@ -374,27 +457,19 @@ func (p *Plugin) carryOutRenewal(act renewalAction, botUsername string) {
 	r := e.Renewal
 	switch {
 	case act.deactivate:
+		stamp := r.DeactivatingAt
+		if !p.getConfiguration().QuestionnaireRequired() {
+			p.abandonDeactivation(e.BotUserID, stamp)
+			return
+		}
 		if _, appErr := p.API.UpdateBotActive(e.BotUserID, false); appErr != nil {
 			p.API.LogError("failed to deactivate a bot whose questionnaire renewal is overdue", "bot_user_id", e.BotUserID, "error", appErr.Error())
-			// Undo the claim, so the next sweep tries again.
-			stamp := r.DeactivatedAt
-			if err := p.mutateRenewal(e.BotUserID, func(cur *botIndexEntry) error {
-				if cur == nil || cur.Renewal == nil || cur.Renewal.DeactivatedAt != stamp {
-					return errRenewalUnchanged
-				}
-				cur.Renewal.DeactivatedAt = 0
-				return nil
-			}); err != nil {
-				p.API.LogError("failed to undo a bot questionnaire renewal deactivation", "bot_user_id", e.BotUserID, "error", err.Error())
-			}
+			p.abandonDeactivation(e.BotUserID, stamp)
 			return
 		}
-		if p.renewalApprovedMeanwhile(e.BotUserID, r.DeactivatedAt) {
-			return
-		}
-		p.notifyRenewal(e, fmt.Sprintf("Bot **@%s** has been deactivated, because its bot questionnaire wasn't renewed by %s: %s. %s Approving the renewal reactivates the bot.",
-			botUsername, tokenExpiryDate(r.Deadline), renewalReason(e), renewalHowTo))
-		p.auditRenewal(e, eventQuestionnaireRenewalDeactivated, fmt.Sprintf("Deactivated bot @%s: its questionnaire renewal was due by %s", botUsername, formatDay(r.Deadline)))
+		p.finishDeactivation(e.BotUserID, stamp, act.activeSHA, botUsername)
+	case act.finalized:
+		p.announceDeactivation(e, botUsername)
 	case act.overridden:
 		p.auditRenewal(e, eventQuestionnaireRenewalOverridden, fmt.Sprintf("Bot @%s was reactivated outside Request Hub while its questionnaire renewal is overdue; it won't be deactivated again until the renewal is resolved", botUsername))
 	case act.remind:
@@ -452,12 +527,13 @@ func (p *Plugin) closeRenewal(botUserID, activeSHA string) {
 	if err != nil || cur == nil || cur.Renewal == nil || questionnaireOutOfDate(*cur, activeSHA) {
 		return
 	}
-	if cur.Renewal.DeactivatedAt != 0 && cur.RetiredAt == 0 {
-		p.settleReactivation(*cur)
+	if owesReactivation(cur.Renewal) && cur.RetiredAt == 0 {
+		// Sweeps don't overlap, so no deactivation is under way.
+		p.settleReactivation(*cur, true)
 		return
 	}
 	if err := p.mutateRenewal(botUserID, func(cur *botIndexEntry) error {
-		if cur == nil || cur.Renewal == nil || cur.Renewal.DeactivatedAt != 0 || questionnaireOutOfDate(*cur, activeSHA) {
+		if cur == nil || cur.Renewal == nil || (owesReactivation(cur.Renewal) && cur.RetiredAt == 0) || questionnaireOutOfDate(*cur, activeSHA) {
 			return errRenewalUnchanged
 		}
 		cur.Renewal = nil
@@ -469,15 +545,20 @@ func (p *Plugin) closeRenewal(botUserID, activeSHA string) {
 
 // settleReactivation turns back on a bot Request Hub deactivated, now that
 // it needs no renewal, and only then clears its renewal state. Until it
-// succeeds, the state (DeactivatedAt set on a renewed bot) is what tells
-// the next sweep to try again. It reports a problem to show, or "".
-func (p *Plugin) settleReactivation(e botIndexEntry) string {
-	stamp := e.Renewal.DeactivatedAt
+// succeeds, that state (a reactivation owed on a renewed bot) is what tells
+// the next sweep to try again. Outside a sweep, a deactivation claim still
+// under way is left for the sweep that made it to settle, since the bot
+// may be turned off after this turns it on. It reports a problem, or "".
+func (p *Plugin) settleReactivation(e botIndexEntry, inSweep bool) string {
+	deactivated, deactivating := e.Renewal.DeactivatedAt, e.Renewal.DeactivatingAt
 	if problem := p.reactivateRenewedBot(e); problem != "" {
 		return problem
 	}
+	if deactivating != 0 && !inSweep {
+		return ""
+	}
 	if err := p.mutateRenewal(e.BotUserID, func(cur *botIndexEntry) error {
-		if cur == nil || cur.Renewal == nil || cur.Renewal.DeactivatedAt != stamp {
+		if cur == nil || cur.Renewal == nil || cur.Renewal.DeactivatedAt != deactivated || cur.Renewal.DeactivatingAt != deactivating {
 			return errRenewalUnchanged
 		}
 		// A template changed since starts a fresh grace period.
@@ -525,46 +606,69 @@ func (p *Plugin) reactivateRenewedBot(e botIndexEntry) string {
 	return ""
 }
 
-// renewalApprovedMeanwhile undoes a deactivation that lost a race: a
-// renewal approved between this sweep claiming the deactivation and the
-// bot being turned off found the bot still active and left it, so turning
-// it off now would leave an approved bot deactivated. It reports whether
-// that happened (the bot is reactivated, and nobody is told it was off).
-func (p *Plugin) renewalApprovedMeanwhile(botUserID string, stamp int64) bool {
-	cur, err := p.loadBotIndex(botUserID)
-	if err != nil || cur == nil || cur.RetiredAt != 0 {
-		return false
-	}
-	if cur.Renewal != nil && cur.Renewal.DeactivatedAt == stamp {
-		return false
-	}
-	p.API.LogInfo("a bot questionnaire renewal was approved while the bot was being deactivated; reactivating it", "bot_user_id", botUserID)
-	// Record that the bot must be turned back on before trying, so a
-	// failure is retried by the next sweep.
-	var owed botIndexEntry
+// abandonDeactivation drops a deactivation claim that wasn't carried out,
+// so the bot isn't taken for one an admin reactivated. If this write fails
+// the next sweep finds the claim and retries, or drops it.
+func (p *Plugin) abandonDeactivation(botUserID string, stamp int64) {
 	if err := p.mutateRenewal(botUserID, func(cur *botIndexEntry) error {
-		if cur == nil || cur.RetiredAt != 0 {
+		if cur == nil || cur.Renewal == nil || cur.Renewal.DeactivatingAt != stamp {
 			return errRenewalUnchanged
 		}
-		if cur.Renewal == nil {
-			cur.Renewal = &questionnaireRenewal{DueSince: stamp}
-		} else {
-			copied := *cur.Renewal
-			cur.Renewal = &copied
-		}
-		cur.Renewal.DeactivatedAt = stamp
-		cur.Renewal.AdminReactivated = false
-		owed = *cur
+		copied := *cur.Renewal
+		copied.DeactivatingAt = 0
+		cur.Renewal = &copied
 		return nil
-	}); err != nil || owed.BotUserID == "" {
-		p.API.LogError("failed to record a reactivation owed to a renewed bot", "bot_user_id", botUserID)
-		p.reactivateRenewedBot(*cur)
-		return true
+	}); err != nil {
+		p.API.LogWarn("failed to drop a bot questionnaire renewal deactivation claim", "bot_user_id", botUserID, "error", err.Error())
 	}
-	if problem := p.settleReactivation(owed); problem != "" {
-		p.API.LogError("failed to reactivate a bot whose renewal was approved during deactivation; the next sweep tries again", "bot_user_id", botUserID)
+}
+
+// finishDeactivation records a bot turned off for its overdue renewal and
+// tells its owners. A renewal approved while it was being turned off kept
+// the claim (approval never clears a claim it didn't see through), so the
+// bot is turned back on here; if that or the write fails, the claim is
+// still there for the next sweep.
+func (p *Plugin) finishDeactivation(botUserID string, stamp int64, activeSHA, botUsername string) {
+	var done, renewed bool
+	var cur botIndexEntry
+	err := p.mutateRenewal(botUserID, func(c *botIndexEntry) error {
+		done, renewed = false, false
+		if c == nil || c.Renewal == nil || c.Renewal.DeactivatingAt != stamp {
+			return errRenewalUnchanged
+		}
+		if c.RetiredAt == 0 && !questionnaireOutOfDate(*c, activeSHA) {
+			renewed, cur = true, *c
+			return errRenewalUnchanged
+		}
+		copied := *c.Renewal
+		copied.DeactivatedAt, copied.DeactivatingAt = stamp, 0
+		c.Renewal = &copied
+		done, cur = c.RetiredAt == 0, *c
+		return nil
+	})
+	switch {
+	case err != nil:
+		p.API.LogWarn("failed to record a bot questionnaire renewal deactivation; the next sweep finishes it", "bot_user_id", botUserID, "error", err.Error())
+	case renewed:
+		p.API.LogInfo("a bot questionnaire renewal was approved while the bot was being deactivated; reactivating it", "bot_user_id", botUserID)
+		if problem := p.settleReactivation(cur, true); problem != "" {
+			p.API.LogError("failed to reactivate a renewed bot; the next sweep tries again", "bot_user_id", botUserID)
+		}
+	case done:
+		p.announceDeactivation(cur, botUsername)
 	}
-	return true
+}
+
+// announceDeactivation tells a bot's owners, and the audit trail, that
+// Request Hub turned it off for its overdue renewal.
+func (p *Plugin) announceDeactivation(e botIndexEntry, botUsername string) {
+	if botUsername == "" {
+		botUsername = e.Username
+	}
+	r := e.Renewal
+	p.notifyRenewal(e, fmt.Sprintf("Bot **@%s** has been deactivated, because its bot questionnaire wasn't renewed by %s: %s. %s Approving the renewal reactivates the bot.",
+		botUsername, tokenExpiryDate(r.Deadline), renewalReason(e), renewalHowTo))
+	p.auditRenewal(e, eventQuestionnaireRenewalDeactivated, fmt.Sprintf("Deactivated bot @%s: its questionnaire renewal was due by %s", botUsername, formatDay(r.Deadline)))
 }
 
 // renewalRecipients are who hears about a bot's renewal: its owner and
@@ -744,10 +848,10 @@ func (p *Plugin) submitBotRenewalRequest(requesterID, botUserID, questionnaireID
 			copied := *r
 			r = &copied
 		}
-		if r.PendingRequestID != "" && p.renewalRequestLive(r.PendingRequestID, now) {
+		if p.renewalPendingLive(r, now) {
 			return errors.Errorf(renewalPendingMsg, cur.Username)
 		}
-		r.PendingRequestID = req.ID
+		r.PendingRequestID, r.PendingSince = req.ID, now
 		cur.Renewal = r
 		return nil
 	}); err != nil {
@@ -772,7 +876,7 @@ func (p *Plugin) releaseRenewalClaim(botUserID, requestID string) {
 			return errRenewalUnchanged
 		}
 		copied := *cur.Renewal
-		copied.PendingRequestID = ""
+		copied.PendingRequestID, copied.PendingSince = "", 0
 		cur.Renewal = &copied
 		return nil
 	}); err != nil {
@@ -821,15 +925,18 @@ func (p *Plugin) botRenewalBlocker(req *botRequest, requester *model.User, reque
 func (p *Plugin) fulfillBotRenewal(req *botRequest, actingUser, requester *model.User, cards decisionCards, rawReq []byte, key string) decisionResult {
 	var renewed botIndexEntry
 	var wasDeactivated bool
-	answers := p.answersToActiveVersion(req.Questionnaire)
-	err := p.mutateBotIndex(req.RenewBotUserID, func(cur *botIndexEntry) error {
+	answers, err := p.answersToActiveVersion(req.Questionnaire)
+	if err != nil {
+		return p.renewalStoreFailed(req, actingUser, requester, cards, rawReq, key, err)
+	}
+	err = p.mutateBotIndex(req.RenewBotUserID, func(cur *botIndexEntry) error {
 		if cur == nil {
 			return errors.New("the bot is no longer in the Request Hub bot index")
 		}
 		if cur.RetiredAt != 0 {
 			return errors.New("the bot has been retired")
 		}
-		wasDeactivated = cur.Renewal != nil && cur.Renewal.DeactivatedAt != 0
+		wasDeactivated = owesReactivation(cur.Renewal)
 		cur.Questionnaire = answers
 		cur.QuestionnaireFileID = req.QuestionnaireFileID
 		cur.IntegrationURL, cur.ArchitectureURL = req.IntegrationURL, req.ArchitectureURL
@@ -838,7 +945,7 @@ func (p *Plugin) fulfillBotRenewal(req *botRequest, actingUser, requester *model
 			// Kept until the bot is back on, so a failed reactivation is
 			// retried by the next sweep.
 			kept := *cur.Renewal
-			kept.PendingRequestID = ""
+			kept.PendingRequestID, kept.PendingSince = "", 0
 			cur.Renewal = &kept
 		} else {
 			cur.Renewal = nil
@@ -847,30 +954,41 @@ func (p *Plugin) fulfillBotRenewal(req *botRequest, actingUser, requester *model
 		return nil
 	})
 	if err != nil {
-		p.API.LogError("failed to store a bot questionnaire renewal", "bot_user_id", req.RenewBotUserID, "request_id", req.ID, "error", err.Error())
-		if restoreErr := p.putPendingRequestKV(key, rawReq); restoreErr != nil {
-			p.API.LogError("failed to restore bot questionnaire renewal after a failed update", "error", restoreErr.Error())
-			return p.lostRequest(cards, pendingKindBot, req.RequesterID, actingUser.Username,
-				fmt.Sprintf("Could not store the renewed questionnaire (%s), and the pending request could not be saved. Ask the requester to resubmit.", err.Error()))
-		}
-		notice := func(clicked bool) string {
-			return fmt.Sprintf("Couldn't store the renewed questionnaire: %s. The request is still pending: %s.", err.Error(), retryText(clicked))
-		}
-		p.approveFailed(cards, fmt.Sprintf("@%s gave final approval for the questionnaire renewal of bot @%s, but it could not be stored", actingUser.Username, req.Username), err)
-		result := p.repaintCards(cards, key, notice(cards.clickedPostID != ""),
-			p.botCardHeader(req, false, true),
-			p.botApprovalAttachmentWithNotice(req, requester, notice(true)))
-		result.audited = true
-		return result
+		return p.renewalStoreFailed(req, actingUser, requester, cards, rawReq, key, err)
 	}
 	p.releasePending(pendingKindBot, req.RequesterID, req.ID)
 
 	var problems []string
 	if wasDeactivated {
-		if problem := p.settleReactivation(renewed); problem != "" {
+		if problem := p.settleReactivation(renewed, false); problem != "" {
 			problems = append(problems, problem+" (Request Hub tries again daily)")
 		}
 	}
+	return p.finishBotRenewal(req, actingUser, requester, cards, wasDeactivated, problems)
+}
+
+// renewalStoreFailed puts a fully approved renewal back to be approved
+// again when its answers couldn't be stored.
+func (p *Plugin) renewalStoreFailed(req *botRequest, actingUser, requester *model.User, cards decisionCards, rawReq []byte, key string, err error) decisionResult {
+	p.API.LogError("failed to store a bot questionnaire renewal", "bot_user_id", req.RenewBotUserID, "request_id", req.ID, "error", err.Error())
+	if restoreErr := p.putPendingRequestKV(key, rawReq); restoreErr != nil {
+		p.API.LogError("failed to restore bot questionnaire renewal after a failed update", "error", restoreErr.Error())
+		return p.lostRequest(cards, pendingKindBot, req.RequesterID, actingUser.Username,
+			fmt.Sprintf("Could not store the renewed questionnaire (%s), and the pending request could not be saved. Ask the requester to resubmit.", err.Error()))
+	}
+	notice := func(clicked bool) string {
+		return fmt.Sprintf("Couldn't store the renewed questionnaire: %s. The request is still pending: %s.", err.Error(), retryText(clicked))
+	}
+	p.approveFailed(cards, fmt.Sprintf("@%s gave final approval for the questionnaire renewal of bot @%s, but it could not be stored", actingUser.Username, req.Username), err)
+	result := p.repaintCards(cards, key, notice(cards.clickedPostID != ""),
+		p.botCardHeader(req, false, true),
+		p.botApprovalAttachmentWithNotice(req, requester, notice(true)))
+	result.audited = true
+	return result
+}
+
+// finishBotRenewal closes a renewal whose answers are stored.
+func (p *Plugin) finishBotRenewal(req *botRequest, actingUser, requester *model.User, cards decisionCards, wasDeactivated bool, problems []string) decisionResult {
 	who := requesterUsername(requester, req.RequesterID)
 	outcome := fmt.Sprintf("✅ Fully approved (security + system) for %s. Bot **@%s** questionnaire renewed.", who, req.Username)
 	cardText := fmt.Sprintf("Fully approved (security + system). The questionnaire for bot **@%s** is renewed.", req.Username)
@@ -903,21 +1021,23 @@ func (p *Plugin) fulfillBotRenewal(req *botRequest, actingUser, requester *model
 // template was replaced by one with the same questions after q was
 // submitted, so the renewed bot isn't due again at once. Otherwise q is
 // returned as it is (the next sweep flags a bot whose questions changed).
-func (p *Plugin) answersToActiveVersion(q *questionnaireAnswers) *questionnaireAnswers {
+func (p *Plugin) answersToActiveVersion(q *questionnaireAnswers) (*questionnaireAnswers, error) {
 	if q == nil {
-		return nil
+		return nil, nil
 	}
 	tmpl, err := p.activeQuestionnaireTemplate()
-	if err != nil || q.Fingerprint != tmpl.Fingerprint || q.TemplateSHA256 == tmpl.SHA256 {
-		return q
+	if err != nil {
+		return nil, errors.Wrap(err, "could not load the bot questionnaire template")
+	}
+	if q.Fingerprint != tmpl.Fingerprint || q.TemplateSHA256 == tmpl.SHA256 {
+		return q, nil
 	}
 	if err := p.archiveTemplateVersion(tmpl); err != nil {
-		p.API.LogWarn("failed to archive the bot questionnaire template", "sha256", tmpl.SHA256, "error", err.Error())
-		return q
+		return nil, errors.Wrap(err, "could not keep the bot questionnaire template")
 	}
 	copied := *q
 	copied.Template, copied.TemplateSHA256 = tmpl.Name, tmpl.SHA256
-	return &copied
+	return &copied, nil
 }
 
 // renewalDeniedNote is what a denied or expired renewal's requester is
@@ -1028,7 +1148,7 @@ func (p *Plugin) listRenewableBots(user *model.User) ([]botRenewalDTO, error) {
 		if r := e.Renewal; r != nil {
 			dto.Deadline = r.Deadline
 			dto.Deactivated = r.DeactivatedAt != 0 && !r.AdminReactivated
-			dto.Pending = p.renewalRequestLive(r.PendingRequestID, now)
+			dto.Pending = p.renewalPendingLive(r, now)
 		}
 		out = append(out, dto)
 	}

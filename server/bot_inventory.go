@@ -815,7 +815,7 @@ func (p *Plugin) inventoryQuestionnaireStatus(e botIndexEntry, activeSHA string,
 		return inventoryRenewalDeactivated
 	case r.AdminReactivated:
 		return inventoryRenewalAdminOverrode
-	case p.renewalRequestLive(r.PendingRequestID, now):
+	case p.renewalPendingLive(r, now):
 		return inventoryRenewalUnderReview
 	case r.Deadline != 0:
 		return inventoryRenewalDue + " by " + time.UnixMilli(r.Deadline).UTC().Format("2006-01-02")
