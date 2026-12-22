@@ -26,6 +26,7 @@
             <a href="team-guest.html" data-nav="team_guest">Guest invites</a>
             <a href="bot.html" data-nav="bot">Bots</a>
             <a href="webhook.html" data-nav="webhook">Webhooks</a>
+            <a href="user-group.html" data-nav="user_group">User groups</a>
             <span class="nav-section">Also</span>
             <a href="admin.html" data-nav="configure">Configure</a>
             <a href="approving.html">Approving</a>
@@ -76,7 +77,9 @@
             <div class="alert-title">Reply in the ticket thread</div>
             <p>
                 A brand-new DM to the bot (outside a ticket) gets a nudge to reply inside the
-                specific request Thread instead.
+                specific request Thread instead. Replies always stay on that ticket's existing
+                Thread in the request channel (and the matching DM). They are not posted again
+                into the audit channel, including after the request is closed.
             </p>
         </div>
 

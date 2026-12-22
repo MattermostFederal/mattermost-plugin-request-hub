@@ -19,6 +19,7 @@ import {installMembersPanelButton} from './membersPanelButton';
 import {PrefixDefaultsEditor} from './PrefixDefaultsEditor';
 import {PrefixEditor} from './PrefixEditor';
 import PrefixesSection from './PrefixesSection';
+import {RenewBotQuestionnaireModal} from './RenewBotQuestionnaireModal';
 import {RequestAuditExportModal} from './RequestAuditExportModal';
 import {RequestBotModal} from './RequestBotModal';
 import {RequestBugReportModal} from './RequestBugReportModal';
@@ -30,6 +31,7 @@ import {RequestTeamGuestModal} from './RequestTeamGuestModal';
 import {RequestTeamMemberModal} from './RequestTeamMemberModal';
 import {RequestTeamModal} from './RequestTeamModal';
 import {TransferModal} from './RequestTransferModal';
+import {RequestUserGroupModal} from './RequestUserGroupModal';
 import {RequestWebhookModal} from './RequestWebhookModal';
 import reducer, {
     getCurrentTeamId,
@@ -77,6 +79,8 @@ export default class Plugin {
         registry.registerRootComponent(RequestAuditExportModal);
         registry.registerRootComponent(RequestBugReportModal);
         registry.registerRootComponent(TransferModal);
+        registry.registerRootComponent(RenewBotQuestionnaireModal);
+        registry.registerRootComponent(RequestUserGroupModal);
 
         // Each feature is installed independently and defensively: a throw in
         // one (e.g. a DOM hack that trips over unexpected markup) must not abort
@@ -360,6 +364,7 @@ export default class Plugin {
                 'AllowBugReportRequests',
                 'AllowBotTransferRequests',
                 'AllowWebhookTransferRequests',
+                'AllowUserGroupRequests',
             ];
             for (const key of allowRequestKeys) {
                 registry.registerAdminConsoleCustomSetting(key, AllowRequestTypeRow, {showTitle: false});

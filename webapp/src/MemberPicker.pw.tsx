@@ -2,6 +2,7 @@ import type {Page} from '@playwright/test';
 import React from 'react';
 
 import {MemberPicker} from './MemberPicker';
+import {MemberPickerFlushHarness} from './MemberPickerFlushHarness';
 
 import {expect, test} from '../playwright/ct-coverage';
 
@@ -529,6 +530,23 @@ test.describe('MemberPicker', () => {
             await input(page).press('Shift+Tab');
             expect(changes).toEqual([]);
             await expect(pill(page, 'alerts-bot')).toBeHidden();
+        });
+    });
+
+    test.describe('flush', () => {
+        test('flush commits a typed name that was never confirmed with Enter', async ({mount, page}) => {
+            const changes: string[] = [];
+            await mount(<MemberPickerFlushHarness
+                value='alice'
+                teamId='t1'
+                onChange={(v) => changes.push(v)}
+                        />);
+            await expect(pill(page, 'alice')).toBeVisible();
+            await input(page).fill('bob');
+            await page.getByRole('button', {name: 'Flush'}).click();
+            await expect(page.getByTestId('flush-out')).toHaveText('alice, bob');
+            await expect(pill(page, 'bob')).toBeVisible();
+            expect(changes.at(-1)).toBe('alice, bob');
         });
     });
 });

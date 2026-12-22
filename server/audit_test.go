@@ -213,19 +213,25 @@ func TestRecordEvent_RefusalStartsNoHistory(t *testing.T) {
 }
 
 func TestRecordEvent_AuditChannelDetailLevels(t *testing.T) {
-	events := []string{eventSubmitted, eventStepApproved, eventApproved, eventDecisionRefused, eventMessageRelayed, eventMigrated}
+	events := []string{eventSubmitted, eventStepApproved, eventApproved, eventDecisionRefused, eventMessageRelayed, eventMessageDropped, eventMigrated}
 	for level, want := range map[string][]string{
 		"decisions": {"✅ Approved"},
 		"lifecycle": {"📨 Submitted", "☑️ Step approved", "✅ Approved"},
 		"":          {"📨 Submitted", "☑️ Step approved", "✅ Approved"},
-		"all":       {"📨 Submitted", "☑️ Step approved", "✅ Approved", "🚫 Refused", "💬 Message"},
+		"all":       {"📨 Submitted", "☑️ Step approved", "✅ Approved", "🚫 Refused"},
 	} {
 		t.Run(level, func(t *testing.T) {
 			api := &plugintest.API{}
 			var titles []string
+			var creates int
 			api.On("CreatePost", mock.Anything).Run(func(args mock.Arguments) {
+				creates++
 				titles = append(titles, extractFirstAttachment(args.Get(0).(*model.Post)).Title)
-			}).Return(&model.Post{}, nil)
+			}).Return(&model.Post{Id: "audit-card-1", ChannelId: "audit1"}, nil)
+			api.On("GetPost", "audit-card-1").Return(&model.Post{Id: "audit-card-1", ChannelId: "audit1", UserId: "bot-user-id"}, nil).Maybe()
+			api.On("UpdatePost", mock.Anything).Run(func(args mock.Arguments) {
+				titles = append(titles, extractFirstAttachment(args.Get(0).(*model.Post)).Title)
+			}).Return(&model.Post{Id: "audit-card-1", ChannelId: "audit1"}, nil).Maybe()
 			stubLogLines(api)
 			p := newTestPlugin(api)
 			p.auditSink = nil
@@ -238,8 +244,257 @@ func TestRecordEvent_AuditChannelDetailLevels(t *testing.T) {
 			}
 
 			require.Equal(t, want, titles)
+			require.Equal(t, 1, creates, "one audit-channel card per request")
 		})
 	}
+}
+
+func TestPostAuditCard_UpdatesExistingCardForSameRequest(t *testing.T) {
+	api := &plugintest.API{}
+	stubLogLines(api)
+	p := newTestPlugin(api)
+	p.setConfiguration(&configuration{ApprovalTeam: "appteam"})
+	store := fakeKV(api)
+	api.On("GetTeamByName", "appteam").Return(&model.Team{Id: "appteam-id", Name: "appteam"}, nil)
+	api.On("GetChannelByName", "appteam-id", "mattermost-audit-requests", true).Return(pluginChannel("audit1", "mattermost-audit-requests"), nil)
+	api.On("GetConfig").Return(&model.Config{}).Maybe()
+
+	var created, updated int
+	api.On("CreatePost", mock.Anything).
+		Run(func(args mock.Arguments) {
+			created++
+			require.Equal(t, "📨 Submitted", extractFirstAttachment(args.Get(0).(*model.Post)).Title)
+		}).Return(&model.Post{Id: "card-1", ChannelId: "audit1"}, nil).Once()
+	api.On("GetPost", "card-1").Return(&model.Post{Id: "card-1", ChannelId: "audit1", UserId: "bot-user-id"}, nil)
+	api.On("UpdatePost", mock.Anything).
+		Run(func(args mock.Arguments) {
+			updated++
+			post := args.Get(0).(*model.Post)
+			require.Equal(t, "card-1", post.Id)
+			require.Equal(t, "✅ Approved", extractFirstAttachment(post).Title)
+		}).Return(&model.Post{Id: "card-1", ChannelId: "audit1"}, nil).Once()
+
+	p.postAuditCard(auditSubmitted, "submitted note", "", "req-upsert")
+	p.postAuditCard(auditApproved, "approved note", "", "req-upsert")
+
+	require.Equal(t, 1, created)
+	require.Equal(t, 1, updated)
+	require.Equal(t, "card-1", string(store[kvAuditCardPrefix+"req-upsert"]))
+}
+
+func TestPostAuditCard_DoesNotDowngradeFinalCard(t *testing.T) {
+	api := &plugintest.API{}
+	stubLogLines(api)
+	p := newTestPlugin(api)
+	p.setConfiguration(&configuration{ApprovalTeam: "appteam"})
+	store := fakeKV(api)
+	store[kvAuditCardPrefix+"req-final"] = []byte("card-1")
+	api.On("GetTeamByName", "appteam").Return(&model.Team{Id: "appteam-id", Name: "appteam"}, nil)
+	api.On("GetChannelByName", "appteam-id", "mattermost-audit-requests", true).Return(pluginChannel("audit1", "mattermost-audit-requests"), nil)
+	api.On("GetConfig").Return(&model.Config{}).Maybe()
+	approved := &model.Post{Id: "card-1", ChannelId: "audit1", UserId: "bot-user-id"}
+	model.ParseMessageAttachment(approved, []*model.MessageAttachment{{Title: "✅ Approved", Text: "done"}})
+	api.On("GetPost", "card-1").Return(approved, nil)
+	var updated int
+	api.On("UpdatePost", mock.Anything).Run(func(args mock.Arguments) {
+		updated++
+	}).Return(&model.Post{Id: "card-1", ChannelId: "audit1"}, nil)
+
+	p.postAuditCard(auditSubmitted, "late submit", "", "req-final")
+	require.Zero(t, updated, "delayed Submitted must not overwrite Approved")
+
+	// Notes after a decision post as thread replies; the final card stays put.
+	var replies int
+	api.On("CreatePost", mock.MatchedBy(func(post *model.Post) bool {
+		return post.RootId == "card-1"
+	})).Run(func(args mock.Arguments) {
+		replies++
+		require.Contains(t, args.Get(0).(*model.Post).Message, "token reminder")
+	}).Return(&model.Post{Id: "note-1", ChannelId: "audit1", RootId: "card-1"}, nil).Once()
+
+	p.postAuditCard(auditNote, "token reminder", "", "req-final")
+	require.Zero(t, updated, "notes must not UpdatePost a final card")
+	require.Equal(t, 1, replies)
+}
+
+func TestPostAuditCard_SideNoteBeforeCardDoesNotBlockSubmitted(t *testing.T) {
+	api := &plugintest.API{}
+	stubLogLines(api)
+	p := newTestPlugin(api)
+	p.setConfiguration(&configuration{ApprovalTeam: "appteam"})
+	store := fakeKV(api)
+	api.On("GetTeamByName", "appteam").Return(&model.Team{Id: "appteam-id", Name: "appteam"}, nil)
+	api.On("GetChannelByName", "appteam-id", "mattermost-audit-requests", true).Return(pluginChannel("audit1", "mattermost-audit-requests"), nil)
+	api.On("GetConfig").Return(&model.Config{}).Maybe()
+
+	var createdTitles []string
+	api.On("CreatePost", mock.Anything).Run(func(args mock.Arguments) {
+		post := args.Get(0).(*model.Post)
+		if att := extractFirstAttachment(post); att != nil {
+			createdTitles = append(createdTitles, att.Title)
+		}
+	}).Return(&model.Post{Id: "card-1", ChannelId: "audit1"}, nil)
+
+	p.postAuditCard(auditNote, "questionnaire attached", "", "req-q")
+	require.Empty(t, createdTitles, "side note must not create the card before Submitted")
+	require.Empty(t, store[kvAuditCardPrefix+"req-q"])
+
+	p.postAuditCard(auditSubmitted, "submitted", "", "req-q")
+	require.Equal(t, []string{"📨 Submitted"}, createdTitles)
+	require.Equal(t, "card-1", string(store[kvAuditCardPrefix+"req-q"]))
+}
+
+func TestPostAuditCard_StepReplacesRefusedAndRefusedDoesNotClobberStep(t *testing.T) {
+	api := &plugintest.API{}
+	stubLogLines(api)
+	p := newTestPlugin(api)
+	p.setConfiguration(&configuration{ApprovalTeam: "appteam"})
+	store := fakeKV(api)
+	store[kvAuditCardPrefix+"req-refuse"] = []byte("card-1")
+	api.On("GetTeamByName", "appteam").Return(&model.Team{Id: "appteam-id", Name: "appteam"}, nil)
+	api.On("GetChannelByName", "appteam-id", "mattermost-audit-requests", true).Return(pluginChannel("audit1", "mattermost-audit-requests"), nil)
+	api.On("GetConfig").Return(&model.Config{}).Maybe()
+
+	refused := &model.Post{Id: "card-1", ChannelId: "audit1", UserId: "bot-user-id"}
+	model.ParseMessageAttachment(refused, []*model.MessageAttachment{{Title: "🚫 Refused", Text: "not yet"}})
+	step := &model.Post{Id: "card-1", ChannelId: "audit1", UserId: "bot-user-id"}
+	model.ParseMessageAttachment(step, []*model.MessageAttachment{{Title: "☑️ Step approved", Text: "ok"}})
+
+	api.On("GetPost", "card-1").Return(refused, nil).Once()
+	api.On("GetPost", "card-1").Return(step, nil).Once()
+	var titles []string
+	api.On("UpdatePost", mock.Anything).Run(func(args mock.Arguments) {
+		titles = append(titles, extractFirstAttachment(args.Get(0).(*model.Post)).Title)
+	}).Return(&model.Post{Id: "card-1", ChannelId: "audit1"}, nil)
+
+	p.postAuditCard(auditStepApproved, "step ok", "", "req-refuse")
+	require.Equal(t, []string{"☑️ Step approved"}, titles)
+
+	p.postAuditCard(auditRefused, "refused again", "", "req-refuse")
+	require.Equal(t, []string{"☑️ Step approved"}, titles, "refused must not overwrite step progress")
+}
+
+func TestPostAuditCard_LookupErrorDoesNotCreateReplacement(t *testing.T) {
+	api := &plugintest.API{}
+	stubLogLines(api)
+	p := newTestPlugin(api)
+	p.setConfiguration(&configuration{ApprovalTeam: "appteam"})
+	// Before fakeKV so this expectation wins over the catch-all.
+	api.On("KVGet", kvAuditCardPrefix+"req-err").Return(nil, testAppErr("kv down"))
+	fakeKV(api)
+	api.On("GetTeamByName", "appteam").Return(&model.Team{Id: "appteam-id", Name: "appteam"}, nil)
+	api.On("GetChannelByName", "appteam-id", "mattermost-audit-requests", true).Return(pluginChannel("audit1", "mattermost-audit-requests"), nil)
+	api.On("GetConfig").Return(&model.Config{}).Maybe()
+	api.On("CreatePost", mock.Anything).Return(&model.Post{}, nil).Maybe()
+
+	p.postAuditCard(auditSubmitted, "note", "", "req-err")
+	api.AssertNotCalled(t, "CreatePost", mock.Anything)
+}
+
+func TestPostAuditCard_RollsBackWhenLookupStoreFails(t *testing.T) {
+	api := &plugintest.API{}
+	stubLogLines(api)
+	p := newTestPlugin(api)
+	p.setConfiguration(&configuration{ApprovalTeam: "appteam"})
+	api.On("KVSetWithOptions", kvAuditCardPrefix+"req-roll", []byte("card-new"), mock.Anything).
+		Return(false, testAppErr("kv full"))
+	fakeKV(api)
+	api.On("GetTeamByName", "appteam").Return(&model.Team{Id: "appteam-id", Name: "appteam"}, nil)
+	api.On("GetChannelByName", "appteam-id", "mattermost-audit-requests", true).Return(pluginChannel("audit1", "mattermost-audit-requests"), nil)
+	api.On("GetConfig").Return(&model.Config{}).Maybe()
+	api.On("CreatePost", mock.Anything).Return(&model.Post{Id: "card-new", ChannelId: "audit1"}, nil)
+	api.On("DeletePost", "card-new").Return(nil).Once()
+
+	p.postAuditCard(auditSubmitted, "note", "", "req-roll")
+	api.AssertNumberOfCalls(t, "DeletePost", 1)
+}
+
+func TestPostAuditCard_ReplacesStaleMappingWhenCardGone(t *testing.T) {
+	api := &plugintest.API{}
+	stubLogLines(api)
+	p := newTestPlugin(api)
+	p.setConfiguration(&configuration{ApprovalTeam: "appteam"})
+	store := fakeKV(api)
+	store[kvAuditCardPrefix+"req-stale"] = []byte("gone")
+	api.On("GetTeamByName", "appteam").Return(&model.Team{Id: "appteam-id", Name: "appteam"}, nil)
+	api.On("GetChannelByName", "appteam-id", "mattermost-audit-requests", true).Return(pluginChannel("audit1", "mattermost-audit-requests"), nil)
+	api.On("GetConfig").Return(&model.Config{}).Maybe()
+	api.On("GetPost", "gone").Return(nil, model.NewAppError("test", "not_found", nil, "", http.StatusNotFound))
+	api.On("CreatePost", mock.Anything).Return(&model.Post{Id: "card-new", ChannelId: "audit1"}, nil).Once()
+	api.On("DeletePost", mock.Anything).Return(nil).Maybe()
+
+	p.postAuditCard(auditSubmitted, "resubmitted", "", "req-stale")
+
+	require.Equal(t, "card-new", string(store[kvAuditCardPrefix+"req-stale"]))
+	api.AssertNotCalled(t, "DeletePost", "card-new")
+}
+
+func TestPostAuditCard_ClosingReplacesSubmitted(t *testing.T) {
+	api := &plugintest.API{}
+	stubLogLines(api)
+	p := newTestPlugin(api)
+	p.setConfiguration(&configuration{ApprovalTeam: "appteam"})
+	store := fakeKV(api)
+	store[kvAuditCardPrefix+"req-close"] = []byte("card-1")
+	api.On("GetTeamByName", "appteam").Return(&model.Team{Id: "appteam-id", Name: "appteam"}, nil)
+	api.On("GetChannelByName", "appteam-id", "mattermost-audit-requests", true).Return(pluginChannel("audit1", "mattermost-audit-requests"), nil)
+	api.On("GetConfig").Return(&model.Config{}).Maybe()
+	submitted := &model.Post{Id: "card-1", ChannelId: "audit1", UserId: "bot-user-id"}
+	model.ParseMessageAttachment(submitted, []*model.MessageAttachment{{Title: "📨 Submitted", Text: "open"}})
+	api.On("GetPost", "card-1").Return(submitted, nil)
+	var title string
+	api.On("UpdatePost", mock.Anything).Run(func(args mock.Arguments) {
+		title = extractFirstAttachment(args.Get(0).(*model.Post)).Title
+	}).Return(&model.Post{Id: "card-1", ChannelId: "audit1"}, nil).Once()
+
+	p.postAuditCard(auditClosed, "closed after teardown", "", "req-close")
+
+	require.Equal(t, "⏹️ Closed", title)
+	require.Equal(t, "card-1", string(store[kvAuditCardPrefix+"req-close"]))
+}
+
+func TestPostAuditCard_ClosingCreatesCardWhenMissing(t *testing.T) {
+	api := &plugintest.API{}
+	stubLogLines(api)
+	p := newTestPlugin(api)
+	p.setConfiguration(&configuration{ApprovalTeam: "appteam"})
+	store := fakeKV(api)
+	api.On("GetTeamByName", "appteam").Return(&model.Team{Id: "appteam-id", Name: "appteam"}, nil)
+	api.On("GetChannelByName", "appteam-id", "mattermost-audit-requests", true).Return(pluginChannel("audit1", "mattermost-audit-requests"), nil)
+	api.On("GetConfig").Return(&model.Config{}).Maybe()
+	api.On("CreatePost", mock.Anything).Run(func(args mock.Arguments) {
+		require.Equal(t, "⏹️ Closed", extractFirstAttachment(args.Get(0).(*model.Post)).Title)
+	}).Return(&model.Post{Id: "card-close", ChannelId: "audit1"}, nil).Once()
+
+	p.postAuditCard(auditClosed, "reconciled with no prior card", "", "req-close-new")
+
+	require.Equal(t, "card-close", string(store[kvAuditCardPrefix+"req-close-new"]))
+}
+
+func TestPostAuditCard_FailedNoteUsesWarningPrefix(t *testing.T) {
+	api := &plugintest.API{}
+	stubLogLines(api)
+	p := newTestPlugin(api)
+	p.setConfiguration(&configuration{ApprovalTeam: "appteam"})
+	store := fakeKV(api)
+	store[kvAuditCardPrefix+"req-fail"] = []byte("card-1")
+	api.On("GetTeamByName", "appteam").Return(&model.Team{Id: "appteam-id", Name: "appteam"}, nil)
+	api.On("GetChannelByName", "appteam-id", "mattermost-audit-requests", true).Return(pluginChannel("audit1", "mattermost-audit-requests"), nil)
+	api.On("GetConfig").Return(&model.Config{}).Maybe()
+	submitted := &model.Post{Id: "card-1", ChannelId: "audit1", UserId: "bot-user-id"}
+	model.ParseMessageAttachment(submitted, []*model.MessageAttachment{{Title: "📨 Submitted", Text: "open"}})
+	api.On("GetPost", "card-1").Return(submitted, nil)
+	var reply string
+	api.On("CreatePost", mock.MatchedBy(func(post *model.Post) bool {
+		return post.RootId == "card-1"
+	})).Run(func(args mock.Arguments) {
+		reply = args.Get(0).(*model.Post).Message
+	}).Return(&model.Post{Id: "note-1", ChannelId: "audit1", RootId: "card-1"}, nil).Once()
+
+	p.postAuditCard(auditFailedNote, "could not create the channel", "", "req-fail")
+
+	require.True(t, strings.HasPrefix(reply, "⚠️ Failed"))
+	require.Contains(t, reply, "could not create the channel")
 }
 
 func TestAuditedDecider_RecordsWhatTheDecisionDidNotAudit(t *testing.T) {

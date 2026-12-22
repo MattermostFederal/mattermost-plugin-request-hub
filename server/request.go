@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"regexp"
@@ -10,6 +11,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/mattermost/mattermost/server/public/model"
+	"github.com/mattermost/mattermost/server/public/pluginapi/cluster"
 	"github.com/pkg/errors"
 )
 
@@ -612,15 +614,47 @@ const (
 	auditFailed                           // red: something went wrong
 	auditRefused                          // gray: an Approve or Deny that was refused
 	auditMessage                          // gray: a message relayed in a ticket thread
+	auditClosed                           // gray: request closed (teardown / reconcile)
+	auditFailedNote                       // red side note: approve/attach failure under the card
 	auditNote                             // gray: anything else
 )
 
-// postAuditCard posts a colored attachment card to the auto-created audit
-// channel. When threadPostID is set (usually the approval-card root), the
-// card includes an "Open ticket thread" markdown link. No-op when
-// ApprovalTeam is unset. Use recordEvent, which also keeps the request
-// history and the server audit log.
-func (p *Plugin) postAuditCard(kind auditOutcome, body, threadPostID string) {
+// auditCardLockTimeout bounds the wait for another node's card update for the
+// same request. On timeout the write still proceeds so an audit event is not
+// dropped; the rank check remains the safety net for stale overwrites.
+var auditCardLockTimeout = 5 * time.Second
+
+// withAuditCardLock serializes one request's card lookup / rank / write across
+// nodes. If the lock cannot be taken, fn still runs so the event is not lost.
+func (p *Plugin) withAuditCardLock(requestID string, fn func()) {
+	mu, err := cluster.NewMutex(p.API, "audit_card_"+requestID)
+	if err != nil {
+		p.API.LogWarn("audit card: failed to create lock; continuing without it",
+			"request_id", requestID, "error", err.Error())
+		fn()
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), auditCardLockTimeout)
+	defer cancel()
+	if err := mu.LockWithContext(ctx); err != nil {
+		p.API.LogWarn("audit card: timed out waiting for lock; continuing without it",
+			"request_id", requestID, "error", err.Error())
+		fn()
+		return
+	}
+	defer mu.Unlock()
+	fn()
+}
+
+// postAuditCard posts or updates the colored attachment card for a request in
+// the auto-created audit channel. When requestID is set, the first channel-
+// visible event CreatePost-s a card and later events UpdatePost that same
+// card (submit → step → approve/deny all share one message). Events with no
+// requestID still CreatePost each time. When threadPostID is set (usually the
+// approval-card root), the card includes an "Open ticket thread" markdown
+// link. No-op when ApprovalTeam is unset. Use recordEvent, which also keeps
+// the request history and the server audit log.
+func (p *Plugin) postAuditCard(kind auditOutcome, body, threadPostID, requestID string) {
 	ch := p.ensureAuditChannel()
 	if ch == nil {
 		return
@@ -644,8 +678,116 @@ func (p *Plugin) postAuditCard(kind auditOutcome, body, threadPostID string) {
 		Title: title,
 		Text:  text,
 	}})
-	if _, appErr := p.API.CreatePost(post); appErr != nil {
-		p.API.LogError("audit post failed", "channel_id", ch.Id, "error", appErr.Error())
+
+	if requestID == "" {
+		if _, appErr := p.API.CreatePost(post); appErr != nil {
+			p.API.LogError("audit post failed", "channel_id", ch.Id, "error", appErr.Error())
+		}
+		return
+	}
+
+	p.withAuditCardLock(requestID, func() {
+		key := kvAuditCardPrefix + requestID
+		raw, appErr := p.API.KVGet(key)
+		if appErr != nil {
+			p.API.LogError("audit card lookup failed", "request_id", requestID, "error", appErr.Error())
+			return
+		}
+		if len(raw) > 0 {
+			existingID := string(raw)
+			existing, getErr := p.API.GetPost(existingID)
+			switch {
+			case getErr == nil && existing != nil && existing.ChannelId == ch.Id:
+				// Side notes (token reminders, questionnaire attach, approve
+				// failures) must not replace the one card — especially not a
+				// final decision. Post them as thread replies under the card.
+				if auditCardIsSideNote(kind) {
+					p.postAuditCardSideNote(ch.Id, existingID, kind, text)
+					return
+				}
+				// Lower-rank lifecycle events must not replace higher-rank
+				// cards. Refused sits below step so a later step can clear it.
+				if auditCardRank(kind) < auditCardRankFromPost(existing) {
+					return
+				}
+				post.Id = existingID
+				if _, updErr := p.API.UpdatePost(post); updErr != nil {
+					p.API.LogError("audit post update failed", "channel_id", ch.Id, "post_id", existingID, "error", updErr.Error())
+				}
+				return
+			case getErr != nil && !isNotFound(getErr):
+				p.API.LogError("audit card get failed", "request_id", requestID, "post_id", existingID, "error", getErr.Error())
+				return
+			}
+			// Confirmed missing (or moved out of the audit channel): replace below.
+		}
+		// Side notes before the first lifecycle card would raise the rank and
+		// drop Submitted / Step — skip the channel post; history still has it.
+		if auditCardIsSideNote(kind) {
+			return
+		}
+		created, createErr := p.API.CreatePost(post)
+		if createErr != nil {
+			p.API.LogError("audit post failed", "channel_id", ch.Id, "error", createErr.Error())
+			return
+		}
+		if created != nil && created.Id != "" {
+			// Create-if-absent when no mapping; replace when the mapped post
+			// was gone / moved (OldValue = stale id). Never use nil against
+			// a present key — that CAS always fails and every later event
+			// would create-then-delete.
+			expected := raw
+			if len(expected) == 0 {
+				expected = nil
+			}
+			ok, setErr := p.API.KVSetWithOptions(key, []byte(created.Id), model.PluginKVSetOptions{
+				Atomic:   true,
+				OldValue: expected,
+			})
+			if setErr != nil {
+				p.API.LogError("failed to store audit card lookup", "request_id", requestID, "post_id", created.Id, "error", setErr.Error())
+				if delErr := p.API.DeletePost(created.Id); delErr != nil {
+					p.API.LogError("failed to roll back audit card after lookup store failure", "post_id", created.Id, "error", delErr.Error())
+				}
+				return
+			}
+			if !ok {
+				if delErr := p.API.DeletePost(created.Id); delErr != nil {
+					p.API.LogError("failed to roll back losing audit card after concurrent create", "post_id", created.Id, "error", delErr.Error())
+				}
+			}
+		}
+	})
+}
+
+// auditCardIsSideNote reports kinds that annotate a request without moving
+// its lifecycle card title (token reminders, attach notes, approve failures).
+func auditCardIsSideNote(kind auditOutcome) bool {
+	switch kind {
+	case auditNote, auditMessage, auditFailedNote:
+		return true
+	default:
+		return false
+	}
+}
+
+// postAuditCardSideNote posts a short reply under the request's audit card.
+func (p *Plugin) postAuditCardSideNote(channelID, cardPostID string, kind auditOutcome, text string) {
+	_, title := auditCardStyle(kind)
+	body := strings.TrimSpace(text)
+	if body == "" {
+		body = title
+	} else {
+		body = title + " — " + body
+	}
+	reply := &model.Post{
+		UserId:    p.botUserID,
+		ChannelId: channelID,
+		RootId:    cardPostID,
+		Message:   body,
+	}
+	if _, err := p.API.CreatePost(reply); err != nil {
+		p.API.LogError("audit card side note failed", "channel_id", channelID, "root_id", cardPostID, "error", err.Error())
 	}
 }
 
@@ -669,12 +811,56 @@ func auditCardStyle(kind auditOutcome) (color, title string) {
 		return colorPending, "⚠️ Approved with problems"
 	case auditFailed:
 		return colorDenied, "⚠️ Failed"
+	case auditFailedNote:
+		return colorDenied, "⚠️ Failed"
 	case auditRefused:
 		return colorExpired, "🚫 Refused"
 	case auditMessage:
 		return colorExpired, "💬 Message"
+	case auditClosed:
+		return colorWithdrawn, "⏹️ Closed"
 	default:
 		return colorPending, "• Audit"
+	}
+}
+
+// auditCardRank orders lifecycle card updates. A lower-rank event must not
+// overwrite a higher-rank card (e.g. delayed Submitted after Approved).
+// Refused sits below step so a valid step can replace a refused attempt, and a
+// refused attempt cannot replace an approved step. Partial / Failed are final
+// outcomes (rank 30). Side notes use auditCardIsSideNote and never compete.
+func auditCardRank(kind auditOutcome) int {
+	switch kind {
+	case auditSubmitted:
+		return 10
+	case auditRefused:
+		return 15
+	case auditStepApproved:
+		return 20
+	case auditApproved, auditDenied, auditWithdrawn, auditAcknowledged, auditExpired, auditPartial, auditFailed, auditClosed:
+		return 30
+	default:
+		return 15
+	}
+}
+
+func auditCardRankFromPost(post *model.Post) int {
+	att := extractFirstAttachment(post)
+	if att == nil {
+		return 0
+	}
+	switch att.Title {
+	case "📨 Submitted":
+		return 10
+	case "🚫 Refused":
+		return 15
+	case "☑️ Step approved":
+		return 20
+	case "✅ Approved", "❌ Denied", "↩️ Withdrawn", "✅ Acknowledged", "⌛ Expired",
+		"⚠️ Approved with problems", "⚠️ Failed", "⏹️ Closed":
+		return 30
+	default:
+		return 0
 	}
 }
 

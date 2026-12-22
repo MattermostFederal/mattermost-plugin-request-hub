@@ -3,7 +3,7 @@ import React, {useEffect, useState} from 'react';
 import {useDispatch, useSelector} from 'react-redux';
 import type {Action} from 'redux';
 
-import {fetchAuditAccess, fetchEnabledRequestTypes} from './client';
+import {fetchAuditAccess, fetchBotRenewals, fetchEnabledRequestTypes} from './client';
 import type {AuditAccess, EnabledRequestTypes} from './client';
 import {useDialogFocusTrap} from './dialogA11y';
 import {
@@ -19,6 +19,7 @@ import {
     openAdminRequestModal,
     openAuditExportRequestModal,
     openAuditHistoryModal,
+    openBotRenewalModal,
     openBotRequestModal,
     openBotTransferModal,
     openIncomingWebhookModal,
@@ -28,6 +29,7 @@ import {
     openTeamCreationModal,
     openTeamGuestRequestModal,
     openTeamMemberRequestModal,
+    openUserGroupRequestModal,
     openWebhookTransferModal,
 } from './store';
 import type {GlobalState} from './store';
@@ -122,6 +124,8 @@ const defaultEnabled: EnabledRequestTypes = {
     bugReport: true,
     botTransfer: true,
     webhookTransfer: true,
+    userGroup: true,
+    userGroupManage: true,
 };
 
 export const RequestHubModal = () => {
@@ -140,6 +144,10 @@ export const RequestHubModal = () => {
     // Hidden until the server says otherwise: System Admins get the audit
     // history, security approvers the request for a copy of it.
     const [audit, setAudit] = useState<AuditAccess>({can_view: false, can_request: false, direct_export: false});
+
+    // How many of the caller's bots must renew their questionnaire; the
+    // tile shows only when there are some.
+    const [renewals, setRenewals] = useState(0);
     const close = () => dispatch(closeHubModal());
     const {dialogRef, onKeyDown: onDialogKeyDown} = useDialogFocusTrap(close, isOpen);
 
@@ -148,6 +156,10 @@ export const RequestHubModal = () => {
             return undefined;
         }
         let cancelled = false;
+
+        // A count from the last time the hub was open may be stale (the
+        // renewal was just submitted): hide the tile until this one loads.
+        setRenewals(0);
         fetchEnabledRequestTypes().then((types) => {
             if (!cancelled) {
                 setEnabled(types);
@@ -156,6 +168,15 @@ export const RequestHubModal = () => {
         fetchAuditAccess().then((access) => {
             if (!cancelled) {
                 setAudit(access);
+            }
+        });
+        fetchBotRenewals().then((bots) => {
+            if (!cancelled) {
+                setRenewals(bots.filter((b) => !b.pending).length);
+            }
+        }).catch(() => {
+            if (!cancelled) {
+                setRenewals(0);
             }
         });
         return () => {
@@ -178,6 +199,13 @@ export const RequestHubModal = () => {
     };
 
     const items: RequestItem[] = [
+        {
+            icon: '📝',
+            title: 'Renew Bot Questionnaire',
+            description: `${renewals === 1 ? 'One' : renewals} of your bots must answer the current bot questionnaire to keep running.`,
+            action: openBotRenewalModal,
+            enabled: renewals > 0,
+        },
         {
             icon: '📢',
             title: 'Request a Channel',
@@ -270,6 +298,15 @@ export const RequestHubModal = () => {
             // owners still hand off or retire what they already have.
             action: () => (enabled.botTransfer ? openBotTransferModal() : openWebhookTransferModal()),
             enabled: enabled.botTransfer || enabled.webhookTransfer,
+        },
+        {
+            icon: '👤',
+            title: 'User group requests',
+            description: 'Request a new custom @mention group, or update members on an existing one.',
+            action: openUserGroupRequestModal,
+
+            // One tile covers create + manage (same AllowUserGroupRequests toggle).
+            enabled: enabled.userGroup || enabled.userGroupManage,
         },
     ];
 

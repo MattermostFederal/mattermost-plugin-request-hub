@@ -32,6 +32,10 @@ const (
 	pendingKindBotTransfer = requestTypeBotTransfer
 	// pendingKindWebhookTransfer reassigns or retires a standalone webhook.
 	pendingKindWebhookTransfer = requestTypeWebhookTransfer
+	// pendingKindUserGroup creates a custom user group.
+	pendingKindUserGroup = requestTypeUserGroup
+	// pendingKindUserGroupManage manages a custom user group's members/metadata.
+	pendingKindUserGroupManage = requestTypeUserGroupManage
 
 	// pendingUpdateAttempts bounds the compare-and-set retries when the
 	// same user's list is being updated at the same time.
@@ -160,6 +164,20 @@ var pendingKinds = map[string]pendingKindInfo{
 			return errors.New("there's already a pending transfer/retire ticket for this webhook")
 		},
 	},
+	pendingKindUserGroup: {
+		kvPrefix:  kvUserGroupRequestPrefix,
+		newRecord: func() storedRequest { return &userGroupRequest{} },
+		duplicate: func(key string) error {
+			return errors.Errorf("you already have a pending request for a user group named %s", key)
+		},
+	},
+	pendingKindUserGroupManage: {
+		kvPrefix:  kvUserGroupManageRequestPrefix,
+		newRecord: func() storedRequest { return &userGroupManageRequest{} },
+		duplicate: func(string) error {
+			return errors.New("there's already a pending manage ticket for this user group")
+		},
+	},
 }
 
 // pendingKindForKey returns the kind of request stored under a KV key.
@@ -237,8 +255,14 @@ func (r *botRequest) pendingFields() (string, string, *int64) {
 	return r.ID, r.RequesterID, &r.CreatedAt
 }
 
-// pendingKey identifies a bot request by username.
-func (r *botRequest) pendingKey() string { return r.Username }
+// pendingKey identifies a bot request by username, and a questionnaire
+// renewal by the bot it renews, so the two never collide.
+func (r *botRequest) pendingKey() string {
+	if r.isRenewal() {
+		return renewalPendingKeyPrefix + r.RenewBotUserID
+	}
+	return r.Username
+}
 
 func (r *webhookRequest) pendingFields() (string, string, *int64) {
 	return r.ID, r.RequesterID, &r.CreatedAt
@@ -397,11 +421,11 @@ func (p *Plugin) reservePending(kind, userID string, entry pendingEntry, config 
 				return nil, refusal
 			}
 			kept = append(kept, e)
-			if !requestExpired(e.CreatedAt, config.ExpiryDays(), now) {
+			if !requestExpired(e.CreatedAt, config.ExpiryDays(), now) && !exemptFromPendingCap(kind, e) {
 				counted = append(counted, e)
 			}
 		}
-		if limit := config.MaxPending(); limit > 0 && len(counted) >= limit {
+		if limit := config.MaxPending(); limit > 0 && len(counted) >= limit && !exemptFromPendingCap(kind, entry) {
 			// Only look up the requests when the list says the user is at
 			// the limit, so the usual submit costs no extra reads.
 			gone := map[string]bool{}

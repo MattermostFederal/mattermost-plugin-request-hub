@@ -100,6 +100,8 @@ export type EnabledRequestTypes = {
     bugReport: boolean;
     botTransfer: boolean;
     webhookTransfer: boolean;
+    userGroup: boolean;
+    userGroupManage: boolean;
 };
 
 // fetchEnabledRequestTypesStrict reads /api/v1/config without a fallback: a
@@ -129,6 +131,8 @@ export async function fetchEnabledRequestTypesStrict(): Promise<EnabledRequestTy
         bugReport: Boolean(body?.bug_report),
         botTransfer: Boolean(body?.bot_transfer),
         webhookTransfer: Boolean(body?.webhook_transfer),
+        userGroup: Boolean(body?.user_group),
+        userGroupManage: Boolean(body?.user_group_manage),
     };
 }
 
@@ -148,6 +152,8 @@ export async function fetchEnabledRequestTypes(): Promise<EnabledRequestTypes> {
         bugReport: true,
         botTransfer: true,
         webhookTransfer: true,
+        userGroup: true,
+        userGroupManage: true,
     };
     try {
         return await fetchEnabledRequestTypesStrict();
@@ -223,6 +229,50 @@ export async function submitBotTransferRequest(payload: BotTransferPayload): Pro
 
 export async function submitWebhookTransferRequest(payload: WebhookTransferPayload): Promise<ChannelRequestResult> {
     return postJSON('/api/v1/submit_webhook_transfer_request', payload);
+}
+
+export type UserGroupRequestPayload = {
+    display_name: string;
+    name: string; // mention handle
+    description?: string;
+    members?: string[]; // usernames
+    reason?: string;
+};
+
+export type UserGroupManagePayload = {
+    group_id: string;
+    action: 'add' | 'remove';
+    nominees?: string[]; // usernames
+    reason?: string;
+};
+
+// ManageableUserGroup is a custom group the caller can request changes to, as
+// returned by /api/v1/manageable_user_groups.
+export type ManageableUserGroup = {
+    id: string;
+    name: string;
+    display_name: string;
+};
+
+export async function submitUserGroupRequest(payload: UserGroupRequestPayload): Promise<ChannelRequestResult> {
+    return postJSON('/api/v1/submit_user_group_request', payload);
+}
+
+export async function submitUserGroupManageRequest(payload: UserGroupManagePayload): Promise<ChannelRequestResult> {
+    return postJSON('/api/v1/submit_user_group_manage_request', payload);
+}
+
+export async function fetchManageableUserGroups(): Promise<ManageableUserGroup[]> {
+    const response = await fetch(`/plugins/${manifest.id}/api/v1/manageable_user_groups`, {
+        method: 'GET',
+        credentials: 'same-origin',
+        headers: {'X-Requested-With': 'XMLHttpRequest'},
+    });
+    if (!response.ok) {
+        throw new Error(`Failed to load user groups (${response.status})`);
+    }
+    const body = await response.json();
+    return Array.isArray(body) ? body : [];
 }
 
 // getCSRFToken reads the CSRF token Mattermost sets as a cookie, required for authenticated
@@ -587,6 +637,45 @@ export function botQuestionnaireURL(values: {
     }
     const query = params.toString();
     return `/plugins/${manifest.id}/api/v1/bot_questionnaire.pdf${query ? `?${query}` : ''}`;
+}
+
+// BotRenewal is a bot whose questionnaire the caller must renew, because
+// the template changed or it has none on file.
+export type BotRenewal = {
+    bot_user_id: string;
+    username: string;
+    display_name: string;
+    reason: string;
+
+    // Unix millis the bot is deactivated at if not renewed; absent for never.
+    deadline?: number;
+    deactivated?: boolean;
+    pending?: boolean;
+};
+
+// fetchBotRenewals lists the bots the caller can renew. Throws on network
+// or server error so the modal can offer a retry.
+export async function fetchBotRenewals(): Promise<BotRenewal[]> {
+    const response = await fetch(`/plugins/${manifest.id}/api/v1/bot_renewals`, {
+        method: 'GET',
+        credentials: 'same-origin',
+        headers: {'X-Requested-With': 'XMLHttpRequest'},
+    });
+    if (!response.ok) {
+        throw new Error(`Failed to load bots to renew (${response.status})`);
+    }
+    const body = await response.json();
+    return Array.isArray(body?.bots) ? body.bots : [];
+}
+
+// botRenewalQuestionnaireURL downloads the current questionnaire, prefilled
+// by the server with what it knows about the bot.
+export function botRenewalQuestionnaireURL(botUserId: string): string {
+    return `/plugins/${manifest.id}/api/v1/bot_questionnaire.pdf?renew_bot_id=${encodeURIComponent(botUserId)}`;
+}
+
+export async function submitBotRenewal(payload: {bot_user_id: string; questionnaire_id: string}): Promise<ChannelRequestResult> {
+    return postJSON('/api/v1/submit_bot_renewal', payload);
 }
 
 export type QuestionnaireUploadResult = {

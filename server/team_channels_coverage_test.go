@@ -569,6 +569,8 @@ func TestMigrateTicketChannelsToManagedCategory_PlacesEachChannelOnce(t *testing
 		Return(pluginChannelIn("hookch", "mattermost-webhook-requests", "t1"), nil)
 	api.On("GetChannelByName", "t1", "mattermost-team-requests", true).
 		Return(pluginChannelIn("teamch", "mattermost-team-requests", "t1"), nil)
+	api.On("GetChannelByName", "t1", "mattermost-usergroup-requests", true).
+		Return(pluginChannelIn("ugch", "mattermost-usergroup-requests", "t1"), nil)
 	api.On("GetChannelByName", "t1", "mattermost-bug-reports", true).
 		Return(pluginChannelIn("bugch", "mattermost-bug-reports", "t1"), nil)
 	// The audit name is held by someone else's channel, so it is left out.
@@ -585,11 +587,11 @@ func TestMigrateTicketChannelsToManagedCategory_PlacesEachChannelOnce(t *testing
 
 	p.migrateTicketChannelsToManagedCategory()
 
-	// root (also the t1 per-team channel), bot, webhook, team and bug channels.
-	api.AssertNumberOfCalls(t, "GetUsersInChannel", 5)
+	// root (also the t1 per-team channel), bot, webhook, team, usergroup and bug channels.
+	api.AssertNumberOfCalls(t, "GetUsersInChannel", 6)
 	api.AssertNotCalled(t, "GetChannelSidebarCategories", mock.Anything, mock.Anything)
 	api.AssertCalled(t, "LogInfo", "sidebar migration: ticket channels forced into Mattermost: Request Hub category",
-		"channels", 5, "member_placements", 0)
+		"channels", 6, "member_placements", 0)
 }
 
 // --- placeChannelMembersInManagedCategory ---
@@ -889,17 +891,17 @@ func TestSeedTAVisibility_UndoesSeedThatNoLongerQualifies(t *testing.T) {
 	p, api := logOnlyPlugin(&configuration{AllowApprovalTeamAdminsForTeamRequests: false})
 	defer api.AssertExpectations(t)
 	ch := &model.Channel{Id: "ch-team", TeamId: "hq", Name: "mattermost-team-requests"}
-	api.On("GetChannelMember", "ch-team", "ta1").Return(nil, notFoundErr()).Once()
 	api.On("CreateTeamMember", "hq", "ta1").Return(&model.TeamMember{}, nil)
+	api.On("GetChannelMember", "ch-team", "ta1").Return(nil, notFoundErr()).Once()
 	api.On("AddChannelMember", "ch-team", "ta1").Return(&model.ChannelMember{}, nil)
-	api.On("GetChannelSidebarCategories", "ta1", "hq").Return(nil, testAppErr("down"))
-	api.On("GetChannelMember", "ch-team", "ta1").Return(&model.ChannelMember{UserId: "ta1"}, nil).Once()
 	api.On("KVGet", taVisibilitySeededKey("ch-team")).Return(nil, nil).Once()
 	api.On("KVCompareAndSet", taVisibilitySeededKey("ch-team"), []byte(nil), []byte(`["ta1"]`)).Return(true, nil).Once()
+	api.On("GetChannelSidebarCategories", "ta1", "hq").Return(nil, testAppErr("down"))
+	api.On("KVGet", taVisibilitySeededKey("ch-team")).Return([]byte(`["ta1"]`), nil).Once()
 	api.On("GetTeamMember", "hq", "ta1").Return(&model.TeamMember{TeamId: "hq", UserId: "ta1", SchemeAdmin: true}, nil)
+	api.On("DeleteChannelMember", "ch-team", "ta1").Return(nil).Once()
 	api.On("KVGet", taVisibilitySeededKey("ch-team")).Return([]byte(`["ta1"]`), nil).Once()
 	api.On("KVCompareAndSet", taVisibilitySeededKey("ch-team"), []byte(`["ta1"]`), []byte(`[]`)).Return(true, nil).Once()
-	api.On("DeleteChannelMember", "ch-team", "ta1").Return(nil).Once()
 	api.On("GetUser", "ta1").Return(&model.User{Id: "ta1"}, nil)
 	api.On("GetChannelMember", "ch-team", "ta1").Return(nil, notFoundErr()).Once()
 
@@ -910,17 +912,16 @@ func TestSeedTAVisibility_RollsBackAddWhenLedgerWriteFails(t *testing.T) {
 	p, api := logOnlyPlugin(&configuration{AllowApprovalTeamAdminsForTeamRequests: true})
 	defer api.AssertExpectations(t)
 	ch := &model.Channel{Id: "ch-team", TeamId: "hq", Name: "mattermost-team-requests"}
-	api.On("GetChannelMember", "ch-team", "ta1").Return(nil, notFoundErr()).Once()
 	api.On("CreateTeamMember", "hq", "ta1").Return(&model.TeamMember{}, nil)
+	api.On("GetChannelMember", "ch-team", "ta1").Return(nil, notFoundErr()).Once()
 	api.On("AddChannelMember", "ch-team", "ta1").Return(&model.ChannelMember{}, nil)
-	api.On("GetChannelSidebarCategories", "ta1", "hq").Return(nil, testAppErr("down"))
-	api.On("GetChannelMember", "ch-team", "ta1").Return(&model.ChannelMember{UserId: "ta1"}, nil).Once()
-	api.On("KVGet", taVisibilitySeededKey("ch-team")).Return(nil, testAppErr("kv down"))
+	api.On("KVGet", taVisibilitySeededKey("ch-team")).Return(nil, testAppErr("kv down")).Once()
 	api.On("DeleteChannelMember", "ch-team", "ta1").Return(nil).Once()
 
 	p.seedTAVisibility(ch, "ta1")
 
 	api.AssertNotCalled(t, "GetTeamMember", mock.Anything, mock.Anything)
+	api.AssertNotCalled(t, "GetChannelSidebarCategories", mock.Anything, mock.Anything)
 }
 
 func TestReconcilePerTeamApprovalAccessForUser_DeleteFailureWarnsAndKeepsLedger(t *testing.T) {
@@ -958,12 +959,11 @@ func TestReconcilePerTeamApprovalAccessForUser_PromotedMidEvictionIsReseeded(t *
 	api.On("KVCompareAndSet", taVisibilitySeededKey("ch-ops"), []byte(`["u1"]`), []byte(`[]`)).Return(true, nil).Once()
 	api.On("DeleteChannelMember", "ch-ops", "u1").Return(nil).Once()
 	api.On("GetUser", "u1").Return(&model.User{Id: "u1"}, nil)
-	// Post-clear recheck, then seedTAVisibility's own lookup.
+	// Post-clear recheck, then ensureSeededMember restore (not seedTAVisibility).
 	api.On("GetChannelMember", "ch-ops", "u1").Return(nil, notFoundErr()).Twice()
 	api.On("CreateTeamMember", "team-ops", "u1").Return(&model.TeamMember{}, nil)
 	api.On("AddChannelMember", "ch-ops", "u1").Return(&model.ChannelMember{}, nil).Once()
 	api.On("GetChannelSidebarCategories", "u1", "team-ops").Return(nil, testAppErr("down"))
-	api.On("GetChannelMember", "ch-ops", "u1").Return(&model.ChannelMember{UserId: "u1"}, nil).Once()
 	api.On("KVGet", taVisibilitySeededKey("ch-ops")).Return([]byte(`[]`), nil).Once()
 	api.On("KVCompareAndSet", taVisibilitySeededKey("ch-ops"), []byte(`[]`), []byte(`["u1"]`)).Return(true, nil).Once()
 

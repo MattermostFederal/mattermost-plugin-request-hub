@@ -19,14 +19,14 @@ const twoStepChannelReconcileJobKey = "two_step_channel_reconcile"
 // bot/webhook channels until login. Documented in docs/admin-guide.md.
 const securityPoolMaxMembers = 75
 
-// UserHasLoggedIn adds or evicts the user from bot/webhook approval channels
+// UserHasLoggedIn adds or evicts the user from bot/webhook/audit channels
 // based on current pool / admin status. Mattermost has no plugin hook for
 // custom-group membership changes, so login + periodic reconcile cover joins
 // and demotions. Also reconciles primary-team Team Admin visibility (seed on
 // promote, evict from root/team/audit on demote) and per-team channel-requests
 // membership after a secondary-team demotion.
 func (p *Plugin) UserHasLoggedIn(_ *plugin.Context, user *model.User) {
-	if user == nil || user.Id == "" || user.Id == p.botUserID {
+	if user == nil || user.Id == "" || user.Id == p.botUserID || user.IsBot || user.DeleteAt != 0 {
 		return
 	}
 	go func() {
@@ -38,8 +38,9 @@ func (p *Plugin) UserHasLoggedIn(_ *plugin.Context, user *model.User) {
 }
 
 // startTwoStepChannelReconciler periodically adds current pool members to the
-// bot/webhook channels and evicts demoted Team Admins from primary visibility
-// channels and per-team channel-requests. Runs on one cluster node at a time.
+// bot/webhook/audit channels and evicts demoted Team Admins from primary
+// visibility channels and per-team channel-requests. Runs on one cluster node
+// at a time.
 func (p *Plugin) startTwoStepChannelReconciler() {
 	p.stopTwoStepChannelReconciler()
 	run := func() {
@@ -82,7 +83,7 @@ func (p *Plugin) warnSecurityPoolCapOnce(pool string, members int) {
 	if _, loaded := p.securityPoolCapWarned.LoadOrStore(pool, struct{}{}); loaded {
 		return
 	}
-	p.API.LogWarn("two-step channel access: security pool listing hit member cap; extra members can still approve but are not seeded into bot/webhook until login",
+	p.API.LogWarn("two-step channel access: security pool listing hit member cap; extra members can still approve but are not seeded into bot/webhook/audit until login",
 		"pool", pool, "members", members, "max_members", securityPoolMaxMembers)
 }
 
@@ -122,22 +123,49 @@ func (p *Plugin) reconcileTwoStepApproverChannels() {
 	p.evictStaleTwoStepApproverChannelMembers()
 }
 
+// twoStepApproverChannels are the private channels the security pool is seeded
+// into: bot + webhook approval, plus the audit channel so reviewers can follow
+// the trail without a System Admin seat. New audit seeds are held back while
+// an open bug card is still posted there (see addUserToTwoStepApprovalChannel);
+// demotion eviction still walks this full list.
+func (p *Plugin) twoStepApproverChannels() []*model.Channel {
+	out := make([]*model.Channel, 0, 3)
+	for _, ch := range []*model.Channel{
+		p.ensureBotApprovalChannel(),
+		p.ensureWebhookApprovalChannel(),
+		p.ensureAuditChannel(),
+	} {
+		if ch != nil {
+			out = append(out, ch)
+		}
+	}
+	return out
+}
+
 // syncTwoStepApproverChannels reseeds every current security/system pool
-// member into bot + webhook approval channels (idempotent). Also links
+// member into bot + webhook + audit channels (idempotent). Also links
 // LDAP/plugin syncable groups as channel AutoAdd syncables when supported.
 // Custom user groups are not syncable in Mattermost — those members are
 // added via explicit AddChannelMember below (and on login / periodic reconcile).
+// In System Admin mode there is no pool to seed; instead drop former
+// security reviewers from bot/webhook after a mode switch (activation /
+// OnConfigurationChange).
 func (p *Plugin) syncTwoStepApproverChannels() {
-	for _, ch := range []*model.Channel{p.ensureBotApprovalChannel(), p.ensureWebhookApprovalChannel()} {
-		if ch != nil {
-			p.linkTwoStepGroupsToChannel(ch)
-		}
+	if p.getConfiguration().twoStepMode() == twoStepModeSystemAdmin {
+		p.evictStaleTwoStepApproverChannelMembers()
+		return
+	}
+	for _, ch := range p.twoStepApproverChannels() {
+		p.linkTwoStepGroupsToChannel(ch)
 	}
 	ids := p.listTwoStepApproverUserIDs()
-	p.API.LogInfo("two-step channel access: reseeding approvers into bot/webhook channels",
+	p.API.LogInfo("two-step channel access: reseeding approvers into bot/webhook/audit channels",
 		"count", len(ids))
 	if len(ids) == 0 {
 		p.warnNoSecurityApprovers()
+		// An empty or missing pool is not a confident "everyone is out" —
+		// skip eviction so hand-added observers and SIEM bots stay put.
+		return
 	}
 	for _, userID := range ids {
 		if userID == "" || userID == p.botUserID {
@@ -209,55 +237,158 @@ func (p *Plugin) ensureTwoStepApproverChannelAccess(user *model.User) {
 }
 
 // reconcileTwoStepAccessForUser adds the user when they still qualify, or
-// removes them from bot/webhook channels when demoted (unless System Admin or
-// Team Admin on the approval team).
+// removes them from bot/webhook/audit channels when demoted (unless System
+// Admin or Team Admin on the approval team). Only runs in User Groups /
+// Attributes mode. Audit eviction is ledger-only (hand-added observers stay);
+// bot/webhook remove anyone who no longer qualifies. Guests are skipped.
 func (p *Plugin) reconcileTwoStepAccessForUser(user *model.User) {
-	if user == nil || user.Id == "" || user.Id == p.botUserID {
+	if user == nil || user.Id == "" || user.Id == p.botUserID || user.IsBot || user.IsGuest() || user.DeleteAt != 0 {
 		return
 	}
-	for _, ch := range []*model.Channel{p.ensureBotApprovalChannel(), p.ensureWebhookApprovalChannel()} {
-		if ch == nil {
+	switch p.getConfiguration().twoStepMode() {
+	case twoStepModeUserGroup, twoStepModeAttribute:
+		// continue
+	default:
+		return
+	}
+	for _, ch := range p.twoStepApproverChannels() {
+		if p.userShouldSeedIntoTwoStepChannel(user, ch.TeamId) {
+			p.addUserToTwoStepApprovalChannel(ch, user.Id)
 			continue
 		}
 		retain, confident := p.shouldRetainTwoStepApprovalChannelAccess(user, ch.TeamId)
-		if !confident {
+		if !confident || retain {
 			continue
 		}
-		if retain {
-			p.addUserToApprovalChannel(ch, user.Id)
+		audit := ch.Name == "mattermost-audit-requests"
+		if audit && !p.isTAVisibilitySeeded(ch.Id, user.Id) {
 			continue
 		}
-		if delErr := p.API.DeleteChannelMember(ch.Id, user.Id); delErr != nil {
-			// Already gone is fine; other errors are worth a warn.
+		if audit {
+			evicted, delErr := p.evictSeededMember(ch, user.Id, func() bool {
+				keep, ok := p.shouldRetainTwoStepApprovalChannelAccess(user, ch.TeamId)
+				return ok && keep
+			})
+			if delErr != nil {
+				p.API.LogDebug("two-step channel access: evict on login/reconcile",
+					"channel_id", ch.Id, "user_id", user.Id, "error", delErr.Error())
+				continue
+			}
+			if evicted {
+				p.API.LogInfo("two-step channel access: evicted demoted approver",
+					"user_id", user.Id, "username", user.Username, "channel_id", ch.Id)
+			}
+			continue
+		}
+		if delErr := p.API.DeleteChannelMember(ch.Id, user.Id); delErr != nil && !isNotFound(delErr) {
 			p.API.LogDebug("two-step channel access: evict on login/reconcile",
 				"channel_id", ch.Id, "user_id", user.Id, "error", delErr.Error())
 			continue
 		}
+		_ = p.clearTAVisibilitySeeded(ch.Id, user.Id)
 		p.API.LogInfo("two-step channel access: evicted demoted approver",
 			"user_id", user.Id, "username", user.Username, "channel_id", ch.Id)
 	}
 }
 
 // evictStaleTwoStepApproverChannelMembers removes channel members who are no
-// longer in a two-step pool and are not System Admin / Team Admin.
+// longer in a two-step pool and are not System Admin / Team Admin. Bot and
+// webhook use a full member walk (pre-ledger behavior). Audit is ledger-only
+// so hand-added observers stay. In System Admin mode, bot/webhook still drop
+// anyone who is not a System Admin after a mode switch from usergroup/attr.
 func (p *Plugin) evictStaleTwoStepApproverChannelMembers() {
 	cfg := p.getConfiguration()
 	switch cfg.twoStepMode() {
 	case twoStepModeSystemAdmin:
+		for _, ch := range []*model.Channel{p.ensureBotApprovalChannel(), p.ensureWebhookApprovalChannel()} {
+			p.evictNonSystemAdminsFromApprovalChannel(ch)
+		}
 		return
 	case twoStepModeUserGroup, twoStepModeAttribute:
 		// continue
 	default:
 		return
 	}
-	for _, ch := range []*model.Channel{p.ensureBotApprovalChannel(), p.ensureWebhookApprovalChannel()} {
-		if ch != nil {
-			p.evictStaleMembersFromTwoStepChannel(ch)
-		}
+	for _, ch := range p.twoStepApproverChannels() {
+		p.evictStaleMembersFromTwoStepChannel(ch)
 	}
 }
 
 func (p *Plugin) evictStaleMembersFromTwoStepChannel(ch *model.Channel) {
+	if ch == nil {
+		return
+	}
+	ledgerOnly := ch.Name == "mattermost-audit-requests"
+	var seeded map[string]struct{}
+	if ledgerOnly {
+		seeded = p.loadTAVisibilitySeededSet(ch.Id)
+		if len(seeded) == 0 {
+			return
+		}
+	}
+	const perPage = 100
+	for page := 0; ; page++ {
+		members, appErr := p.API.GetChannelMembers(ch.Id, page, perPage)
+		if appErr != nil {
+			p.API.LogWarn("two-step channel access: GetChannelMembers failed",
+				"channel_id", ch.Id, "error", appErr.Error())
+			return
+		}
+		for i := range members {
+			m := &members[i]
+			if m.UserId == "" || m.UserId == p.botUserID {
+				continue
+			}
+			if ledgerOnly {
+				if _, ok := seeded[m.UserId]; !ok {
+					continue
+				}
+			}
+			user, uErr := p.API.GetUser(m.UserId)
+			if uErr != nil || user == nil || user.IsBot {
+				continue
+			}
+			retain, confident := p.shouldRetainTwoStepApprovalChannelAccess(user, ch.TeamId)
+			if !confident || retain {
+				continue
+			}
+			if ledgerOnly {
+				evicted, delErr := p.evictSeededMember(ch, m.UserId, func() bool {
+					keep, ok := p.shouldRetainTwoStepApprovalChannelAccess(user, ch.TeamId)
+					return ok && keep
+				})
+				if delErr != nil {
+					p.API.LogWarn("two-step channel access: failed to evict demoted approver",
+						"channel_id", ch.Id, "user_id", m.UserId, "error", delErr.Error())
+					continue
+				}
+				if evicted {
+					p.API.LogInfo("two-step channel access: evicted demoted approver",
+						"user_id", m.UserId, "username", user.Username, "channel_id", ch.Id)
+				}
+				continue
+			}
+			// Bot/webhook: full member walk; clear a ledger entry when present.
+			if delErr := p.API.DeleteChannelMember(ch.Id, m.UserId); delErr != nil && !isNotFound(delErr) {
+				p.API.LogWarn("two-step channel access: failed to evict demoted approver",
+					"channel_id", ch.Id, "user_id", m.UserId, "error", delErr.Error())
+				continue
+			}
+			_ = p.clearTAVisibilitySeeded(ch.Id, m.UserId)
+			p.API.LogInfo("two-step channel access: evicted demoted approver",
+				"user_id", m.UserId, "username", user.Username, "channel_id", ch.Id)
+		}
+		if len(members) < perPage {
+			return
+		}
+	}
+}
+
+// evictNonSystemAdminsFromApprovalChannel drops everyone except the bot,
+// System Admins, and approval-team Team Admins (same retain rule as
+// shouldRetainTwoStepApprovalChannelAccess). Used for bot/webhook after
+// switching to System Admin mode.
+func (p *Plugin) evictNonSystemAdminsFromApprovalChannel(ch *model.Channel) {
 	if ch == nil {
 		return
 	}
@@ -275,19 +406,19 @@ func (p *Plugin) evictStaleMembersFromTwoStepChannel(ch *model.Channel) {
 				continue
 			}
 			user, uErr := p.API.GetUser(m.UserId)
-			if uErr != nil || user == nil {
+			if uErr != nil || user == nil || user.IsBot || user.IsSystemAdmin() {
 				continue
 			}
-			retain, confident := p.shouldRetainTwoStepApprovalChannelAccess(user, ch.TeamId)
-			if !confident || retain {
+			if ch.TeamId != "" && p.userIsTeamAdmin(ch.TeamId, user.Id) {
 				continue
 			}
-			if delErr := p.API.DeleteChannelMember(ch.Id, m.UserId); delErr != nil {
-				p.API.LogWarn("two-step channel access: failed to evict demoted approver",
+			if delErr := p.API.DeleteChannelMember(ch.Id, m.UserId); delErr != nil && !isNotFound(delErr) {
+				p.API.LogWarn("two-step channel access: failed to evict after System Admin mode switch",
 					"channel_id", ch.Id, "user_id", m.UserId, "error", delErr.Error())
 				continue
 			}
-			p.API.LogInfo("two-step channel access: evicted demoted approver",
+			_ = p.clearTAVisibilitySeeded(ch.Id, m.UserId)
+			p.API.LogInfo("two-step channel access: evicted after System Admin mode switch",
 				"user_id", m.UserId, "username", user.Username, "channel_id", ch.Id)
 		}
 		if len(members) < perPage {
@@ -297,11 +428,16 @@ func (p *Plugin) evictStaleMembersFromTwoStepChannel(ch *model.Channel) {
 }
 
 // shouldRetainTwoStepApprovalChannelAccess reports whether user should stay in
-// bot/webhook channels. confident=false means a pool lookup failed — caller
-// must not evict (fail closed).
+// bot/webhook/audit channels. confident=false means a pool lookup failed or
+// the pool is empty/missing — caller must not evict (fail closed). Team Admins
+// are retained (not evicted) but are not auto-seeded — see
+// userShouldSeedIntoTwoStepChannel.
 func (p *Plugin) shouldRetainTwoStepApprovalChannelAccess(user *model.User, teamID string) (retain, confident bool) {
-	if user == nil || user.Id == "" || user.Id == p.botUserID {
+	if user == nil || user.Id == "" || user.Id == p.botUserID || user.IsBot {
 		return true, true
+	}
+	if user.DeleteAt != 0 || user.IsGuest() {
+		return false, true
 	}
 	if user.IsSystemAdmin() {
 		return true, true
@@ -309,31 +445,59 @@ func (p *Plugin) shouldRetainTwoStepApprovalChannelAccess(user *model.User, team
 	if p.userIsTeamAdmin(teamID, user.Id) {
 		return true, true
 	}
+	return p.userInSecurityApproverPool(user)
+}
 
+// userShouldSeedIntoTwoStepChannel reports whether login / sync should add the
+// user to bot/webhook/audit. Security-pool members qualify. System Admins are
+// seeded by addSystemAdminsToChannel (unrecorded existing seats). Team Admins
+// alone do not — TA watch-only seating is owned by primary visibility toggles.
+func (p *Plugin) userShouldSeedIntoTwoStepChannel(user *model.User, _ string) bool {
+	if user == nil || user.Id == "" || user.Id == p.botUserID || user.IsBot || user.IsGuest() || user.DeleteAt != 0 {
+		return false
+	}
+	if user.IsSystemAdmin() {
+		return false
+	}
+	inPool, confident := p.userInSecurityApproverPool(user)
+	return confident && inPool
+}
+
+// userInSecurityApproverPool reports whether user is in the configured
+// security group / attribute pool. confident=false means the lookup failed or
+// the pool is unset — callers must not treat that as "out of pool".
+func (p *Plugin) userInSecurityApproverPool(user *model.User) (inPool, confident bool) {
+	if user == nil {
+		return false, false
+	}
 	cfg := p.getConfiguration()
 	switch cfg.twoStepMode() {
 	case twoStepModeSystemAdmin:
-		return false, true
+		// Login reconcile is gated off in this mode; periodic eviction is too.
+		// Keep hand-added audit members until an admin removes them.
+		return true, true
 	case twoStepModeUserGroup:
 		name := cfg.approverGroupName(stepSecurity)
 		if name == "" {
-			return false, true
+			return false, false
 		}
 		in, err := p.userInApproverGroup(user.Id, name)
 		if err != nil {
 			return false, false
 		}
 		return in, true
-	default:
+	case twoStepModeAttribute:
 		attr := cfg.approverAttributeName(stepSecurity)
 		if attr == "" {
-			return false, true
+			return false, false
 		}
 		ok, err := p.userIsApprover(user, attr)
 		if err != nil {
 			return false, false
 		}
 		return ok, true
+	default:
+		return false, false
 	}
 }
 
@@ -349,16 +513,51 @@ func (p *Plugin) userIsTeamAdmin(teamID, userID string) bool {
 }
 
 // addUserToTwoStepApprovalChannels ensures the user is on the approval team and
-// a member of the bot + webhook private channels.
+// a member of the bot + webhook + audit private channels. Guests, bots and
+// deactivated users are skipped — the audit channel shows every team's trail.
 func (p *Plugin) addUserToTwoStepApprovalChannels(userID string) {
 	if userID == "" || userID == p.botUserID {
 		return
 	}
-	for _, ch := range []*model.Channel{p.ensureBotApprovalChannel(), p.ensureWebhookApprovalChannel()} {
-		if ch == nil {
-			continue
+	user, appErr := p.API.GetUser(userID)
+	if appErr != nil || user == nil || user.DeleteAt != 0 || user.IsBot || user.IsGuest() {
+		return
+	}
+	for _, ch := range p.twoStepApproverChannels() {
+		p.addUserToTwoStepApprovalChannel(ch, userID)
+	}
+}
+
+// addUserToTwoStepApprovalChannel seeds userID into a bot/webhook/audit
+// channel and claims an already-present membership into the seed ledger.
+// Audit seeding waits while an open bug report card is still in that channel
+// (same gate as primary TA visibility).
+func (p *Plugin) addUserToTwoStepApprovalChannel(ch *model.Channel, userID string) {
+	if ch == nil || userID == "" {
+		return
+	}
+	if ch.Name == "mattermost-audit-requests" && p.auditChannelHasOpenBugCards(ch.Id) {
+		return
+	}
+	if ch.TeamId != "" {
+		if _, appErr := p.API.CreateTeamMember(ch.TeamId, userID); appErr != nil {
+			p.API.LogDebug("two-step channel access: CreateTeamMember",
+				"team_id", ch.TeamId, "user_id", userID, "error", appErr.Error())
 		}
-		p.addUserToApprovalChannel(ch, userID)
+	}
+	// Bot/webhook claim already-present members (pre-ledger upgrade). Audit
+	// is new seeding in this PR — leave hand-added observers unrecorded.
+	seeded := false
+	if ch.Name == "mattermost-audit-requests" {
+		seeded = p.ensureSeededMember(ch.Id, userID)
+	} else {
+		seeded = p.ensureTwoStepSeededMember(ch.Id, userID)
+	}
+	if !seeded {
+		return
+	}
+	if ch.TeamId != "" {
+		p.addChannelToPermissionsCategory(userID, ch.TeamId, ch.Id)
 	}
 }
 
@@ -372,7 +571,12 @@ func (p *Plugin) addUserToApprovalChannel(ch *model.Channel, userID string) {
 				"team_id", ch.TeamId, "user_id", userID, "error", appErr.Error())
 		}
 	}
-	p.addChannelMemberAndCategory(ch, userID)
+	if !p.ensureSeededMember(ch.Id, userID) {
+		return
+	}
+	if ch.TeamId != "" {
+		p.addChannelToPermissionsCategory(userID, ch.TeamId, ch.Id)
+	}
 }
 
 // addUserToApprovalChannelIfTeamMember adds userID to ch only when they are
@@ -391,17 +595,6 @@ func (p *Plugin) addUserToApprovalChannelIfTeamMember(ch *model.Channel, userID 
 		}
 	}
 	if !p.ensureSeededMember(ch.Id, userID) {
-		return
-	}
-	if ch.TeamId != "" {
-		p.addChannelToPermissionsCategory(userID, ch.TeamId, ch.Id)
-	}
-}
-
-func (p *Plugin) addChannelMemberAndCategory(ch *model.Channel, userID string) {
-	if _, appErr := p.API.AddChannelMember(ch.Id, userID); appErr != nil {
-		p.API.LogWarn("two-step channel access: failed to add channel member",
-			"channel_id", ch.Id, "user_id", userID, "error", appErr.Error())
 		return
 	}
 	if ch.TeamId != "" {

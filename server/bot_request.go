@@ -99,6 +99,10 @@ type botRequest struct {
 	// CreatedAt is when the request was submitted, in milliseconds.
 	// Requests saved by older versions get it from migratePendingRequests.
 	CreatedAt int64 `json:"created_at,omitempty"`
+	// RenewBotUserID marks a questionnaire renewal for an existing bot
+	// Request Hub created (bot_questionnaire_renewal.go): approving it
+	// stores the new answers on the bot instead of creating a bot.
+	RenewBotUserID string `json:"renew_bot_user_id,omitempty"`
 	// Exercise marks a request seeded by exercise mode.
 	Exercise bool `json:"exercise,omitempty"`
 	// ExerciseTeamID is the team whose exercise data records what
@@ -276,6 +280,18 @@ func (p *Plugin) submitBotRequest(requesterID string, input botRequestInput) (su
 		req.fillFromQuestionnaire()
 	}
 
+	if err := p.queueBotRequest(sa, req, requester, compliance, questionnaire, profileImage); err != nil {
+		return "", err
+	}
+	return "Your bot account request has been submitted for approval. It needs a security approval and a system approval. You'll be notified as each step completes.", nil
+}
+
+// queueBotRequest records req, which the caller has checked, and sends it
+// to the approvers: it reserves its pending place, stores it, keeps the
+// questionnaire PDF until the thread has it, posts the approval cards and
+// the requester's DM. Anything stored is undone when it fails before the
+// cards go out. New bot requests and questionnaire renewals both use it.
+func (p *Plugin) queueBotRequest(sa *submitAudit, req *botRequest, requester *model.User, compliance *botCompliance, questionnaire *questionnaireStage, profileImage []byte) error {
 	entry := newPendingEntry(req)
 	sa.built(req, requester)
 	if compliance != nil {
@@ -285,20 +301,20 @@ func (p *Plugin) submitBotRequest(requesterID string, input botRequestInput) (su
 		sa.addDetail(questionnaireAuditDetail(questionnaire.Answers), "attached the bot questionnaire ("+escapeMarkdown(oneLine(questionnaireStatus(questionnaire.Answers)))+", sha256 "+shortHash(questionnaire.Answers.PDFSHA256)+")")
 	}
 	if err := p.reservePending(pendingKindBot, req.RequesterID, entry, p.getConfiguration()); err != nil {
-		return "", err
+		return err
 	}
 
 	if err := p.storeBotRequest(req); err != nil {
 		p.releasePending(pendingKindBot, req.RequesterID, req.ID)
 		p.API.LogError("failed to store bot request", "error", err.Error())
-		return "", errors.New("could not save your request; try again")
+		return errors.New("could not save your request; try again")
 	}
 	if len(profileImage) > 0 {
 		if err := p.storeBotProfileImage(req.ID, profileImage); err != nil {
 			p.deletePendingRequestKV(kvBotRequestPrefix + req.ID)
 			p.releasePending(pendingKindBot, req.RequesterID, req.ID)
 			p.API.LogError("failed to store bot profile image", "error", err.Error())
-			return "", errors.New("could not save the profile image; try a smaller PNG or JPEG")
+			return errors.New("could not save the profile image; try a smaller PNG or JPEG")
 		}
 	}
 	sa.markStored()
@@ -307,7 +323,7 @@ func (p *Plugin) submitBotRequest(requesterID string, input botRequestInput) (su
 		p.deletePendingRequestKV(kvBotRequestPrefix + req.ID)
 		p.deleteBotProfileImage(req.ID)
 		p.releasePending(pendingKindBot, req.RequesterID, req.ID)
-		return "", errors.Wrap(snapErr, "failed to snapshot bot request")
+		return errors.Wrap(snapErr, "failed to snapshot bot request")
 	}
 
 	if questionnaire != nil {
@@ -318,7 +334,7 @@ func (p *Plugin) submitBotRequest(requesterID string, input botRequestInput) (su
 			p.deleteBotProfileImage(req.ID)
 			p.releasePending(pendingKindBot, req.RequesterID, req.ID)
 			p.API.LogError("failed to keep the bot questionnaire", "request_id", req.ID, "error", err.Error())
-			return "", errors.New("Could not save the attached questionnaire; try again.")
+			return errors.New("Could not save the attached questionnaire; try again.")
 		}
 		// Claimed before any card goes out, so two submits at once can't
 		// both carry the same upload.
@@ -327,7 +343,7 @@ func (p *Plugin) submitBotRequest(requesterID string, input botRequestInput) (su
 			p.deleteBotProfileImage(req.ID)
 			p.releasePending(pendingKindBot, req.RequesterID, req.ID)
 			p.dropQuestionnaireCopy(req.ID)
-			return "", err
+			return err
 		}
 	}
 
@@ -341,7 +357,7 @@ func (p *Plugin) submitBotRequest(requesterID string, input botRequestInput) (su
 			p.releaseQuestionnaireStage(questionnaire)
 		}
 		p.API.LogError("failed to post bot request for approval", "error", err.Error())
-		return "", errors.New("could not send your request to the approvers; try again or contact a System Admin")
+		return errors.New("could not send your request to the approvers; try again or contact a System Admin")
 	}
 	if approvalPostID == "" {
 		// The card went to System Admins as direct-message copies.
@@ -372,14 +388,14 @@ func (p *Plugin) submitBotRequest(requesterID string, input botRequestInput) (su
 		p.dropQuestionnaireCopy(req.ID)
 	}
 
-	return "Your bot account request has been submitted for approval. It needs a security approval and a system approval. You'll be notified as each step completes.", nil
+	return nil
 }
 
 func (p *Plugin) sendBotTicketCreatedDM(req *botRequest, requester *model.User) (dmRootPostID, dmChannelID string) {
 	return p.postTicketCreatedDM(
 		req.RequesterID,
 		p.botApprovalAttachment(req, requester),
-		ticketSubmittedIntro("bot account request"),
+		ticketSubmittedIntro(strings.TrimPrefix(botRequestNoun(req), "a ")),
 		req.ID,
 	)
 }
@@ -415,7 +431,7 @@ func (p *Plugin) postBotApprovalRequest(req *botRequest, requester *model.User) 
 	return p.postApprovalAttachment(
 		req.ID,
 		p.botApprovalAttachment(req, requester),
-		p.botApprovalHeader(req.Exercise),
+		p.botCardHeader(req, true, false),
 		ch,
 	)
 }
@@ -423,18 +439,37 @@ func (p *Plugin) postBotApprovalRequest(req *botRequest, requester *model.User) 
 // botApprovalHeader is the initial bot card header. Live cards lead with the
 // security pool so those reviewers are notified; exercise cards mention nobody.
 func (p *Plugin) botApprovalHeader(exercise bool) string {
-	return p.twoStepApprovalLead(exercise, true) + "a bot account request needs review (requires a security approval and a system approval)."
+	return p.botCardHeader(&botRequest{Exercise: exercise}, true, false)
 }
 
 // botProgressHeader is used when repainting a bot card so pool members are
 // not notified again on every partial approval.
 func (p *Plugin) botProgressHeader(exercise bool) string {
-	return p.twoStepApprovalLead(exercise, false) + "a bot account request needs review (requires a security approval and a system approval)."
+	return p.botCardHeader(&botRequest{Exercise: exercise}, false, false)
 }
 
 // botRetryHeader is the bot card's header after a failed final approval.
 func (p *Plugin) botRetryHeader(exercise bool) string {
-	return p.twoStepApprovalLead(exercise, false) + "a bot account request needs review (a previous approval attempt failed)."
+	return p.botCardHeader(&botRequest{Exercise: exercise}, false, true)
+}
+
+// botCardHeader is a bot card's header: notify leads with the security
+// pool's mentions, and retry says a final approval failed.
+func (p *Plugin) botCardHeader(req *botRequest, notify, retry bool) string {
+	tail := " needs review (requires a security approval and a system approval)."
+	if retry {
+		tail = " needs review (a previous approval attempt failed)."
+	}
+	return p.twoStepApprovalLead(req.Exercise, notify) + botRequestNoun(req) + tail
+}
+
+// botRequestNoun names what a bot request asks for, in card headers and
+// messages.
+func botRequestNoun(req *botRequest) string {
+	if req.isRenewal() {
+		return "a bot questionnaire renewal"
+	}
+	return "a bot account request"
 }
 
 // botWebhookOwnerLabel is the ownership chain for webhooks created with a
@@ -460,6 +495,9 @@ func (p *Plugin) botWebhookOwnerLabel(req *botRequest) string {
 // sits under the title; Teams/Channels come next; identity, links, hosting,
 // and extras follow in Fields so the card stays scannable without a dense Text wall.
 func (p *Plugin) botApprovalAttachment(req *botRequest, requester *model.User) *model.MessageAttachment {
+	if req.isRenewal() {
+		return p.botRenewalAttachment(req, requester)
+	}
 	fields := make([]*model.MessageAttachmentField, 0, 16)
 	// 1) Placement
 	fields = append(fields, p.botHomeFields(req)...)

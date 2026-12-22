@@ -28,6 +28,8 @@ const ALL_OFF = {
     bug_report: false,
     bot_transfer: false,
     webhook_transfer: false,
+    user_group: false,
+    user_group_manage: false,
 };
 
 const ALL_TILES = [
@@ -40,6 +42,7 @@ const ALL_TILES = [
     'Bot requests',
     'Request a Webhook',
     'Transfer or Retire',
+    'User group requests',
 ];
 
 // The tiles left outside a public or private channel.
@@ -50,13 +53,14 @@ const OUTSIDE_TEAM_CHANNEL = [
     'Request Team Members',
     'Bot requests',
     'Transfer or Retire',
+    'User group requests',
 ];
 
 // tiles returns the titles of the request tiles, in order. A tile's
 // accessible name is its title followed by its description. Footer rows
 // (audit, docs, bug report) are excluded by the name pattern.
 async function tiles(page: Page): Promise<string[]> {
-    const names = await page.getByRole('dialog').getByRole('button', {name: /^(Request |Bot requests|Transfer or Retire)/}).evaluateAll(
+    const names = await page.getByRole('dialog').getByRole('button', {name: /^(Request |Bot requests|Transfer or Retire|User group requests)/}).evaluateAll(
         (els) => els.map((el) => (el.textContent ?? '').replace(/^[^A-Za-z]+/, '')),
     );
     return names.map((name) => ALL_TILES.filter((t) => name.startsWith(t)).sort((a, b) => b.length - a.length)[0] ?? name);
@@ -88,6 +92,7 @@ test.describe('RequestHubModal', () => {
             'Request Team Admin',
             'Request Team Members',
             'Transfer or Retire',
+            'User group requests',
         ]);
     });
 
@@ -96,6 +101,56 @@ test.describe('RequestHubModal', () => {
         await mount(<StoreHarness pluginState={open}><RequestHubModal/></StoreHarness>);
         await expect(page.getByText('No request types are currently enabled.', {exact: false})).toBeVisible();
         expect(await tiles(page)).toEqual([]);
+    });
+
+    test('offers a questionnaire renewal only when a bot needs one', async ({mount, page}) => {
+        await routeConfig(page, ALL_OFF);
+        await page.route(`${API}/bot_renewals`, (route) => route.fulfill({
+            contentType: 'application/json',
+            body: JSON.stringify({bots: [
+                {bot_user_id: 'b1', username: 'svcbot', display_name: '', reason: 'x'},
+                {bot_user_id: 'b2', username: 'other', display_name: '', reason: 'x', pending: true},
+            ]}),
+        }));
+        await mount(<StoreHarness pluginState={open}><RequestHubModal/></StoreHarness>);
+        const tile = page.getByRole('button', {name: /Renew Bot Questionnaire/});
+        await expect(tile).toContainText('One of your bots must answer the current bot questionnaire');
+        await tile.click();
+        await expect(page.getByText(TITLE)).toBeHidden();
+    });
+
+    test('reopened, the renewal tile waits for the fresh list', async ({mount, page}) => {
+        await routeConfig(page, ALL_OFF);
+        let bots: unknown[] = [{bot_user_id: 'b1', username: 'svcbot', display_name: '', reason: 'x'}];
+        let release = () => {};
+        let held: Promise<void> = Promise.resolve();
+        await page.route(`${API}/bot_renewals`, async (route) => {
+            await held;
+            await route.fulfill({contentType: 'application/json', body: JSON.stringify({bots})});
+        });
+        await mount(<StoreHarness pluginState={open}><RequestHubModal/></StoreHarness>);
+        const tile = page.getByRole('button', {name: /Renew Bot Questionnaire/});
+        await expect(tile).toBeVisible();
+        await page.keyboard.press('Escape');
+
+        // The renewal was submitted meanwhile; the next list is slow to come.
+        bots = [{bot_user_id: 'b1', username: 'svcbot', display_name: '', reason: 'x', pending: true}];
+        held = new Promise<void>((resolve) => {
+            release = resolve;
+        });
+        await page.getByRole('button', {name: 'harness: open hub'}).click();
+        await expect(page.getByRole('dialog')).toBeVisible();
+        await expect(tile).toBeHidden();
+        release();
+        await expect(tile).toBeHidden();
+    });
+
+    test('no renewal tile when no bot needs one', async ({mount, page}) => {
+        await routeConfig(page, ALL_OFF);
+        await page.route(`${API}/bot_renewals`, (route) => route.fulfill({contentType: 'application/json', body: JSON.stringify({bots: []})}));
+        await mount(<StoreHarness pluginState={open}><RequestHubModal/></StoreHarness>);
+        await expect(page.getByText('No request types are currently enabled.', {exact: false})).toBeVisible();
+        await expect(page.getByRole('button', {name: /Renew Bot Questionnaire/})).toBeHidden();
     });
 
     test('falls back to the defaults when the config cannot load', async ({mount, page}) => {
