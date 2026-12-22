@@ -1200,11 +1200,13 @@ var (
 		routeSubmitUserGroupWebapp, routeSubmitUserGroupManage,
 	}
 	// untoggledSubmitRoutes take requests of a type with no admin toggle.
-	untoggledSubmitRoutes = []string{routeSubmitAuditExportWebapp}
+	// A bot questionnaire renewal is taken while bot requests are off.
+	untoggledSubmitRoutes = []string{routeSubmitAuditExportWebapp, routeSubmitBotRenewal}
 	lookupRoutes          = []string{
 		routePrefixes, routeTeams, routeChannels, routeUserAutocomplete, routeBotAutocomplete,
 		routeSidebarCategories, routeConfig, routeBotForm, routeAuditExport, routeAuditRequests, routeAuditRequest, routeAuditBotForensic, routeAuditAccess,
 		routeMyRequests, routeTransferableAssets, routeOwnedBots, routeBotMembershipChannels, routeBotQuestionnaire, routeBotQuestionnairePDF, routeQuestionnaireTemplate, routeQuestionnaireTemplatePDF,
+		routeBotRenewals,
 		routeManageableUserGroups,
 	}
 	actionRoutes = []string{

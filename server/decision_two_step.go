@@ -197,6 +197,30 @@ func (p *Plugin) endUndelivered(c decisionCards, outcome string, removed bool, t
 	return p.finish(c, "", outcome, tc)
 }
 
+// botTicketLabel names a bot request in its ticket's messages.
+type botTicketLabel struct {
+	title string // "Bot Account Request", in card titles
+	noun  string // "request", in "Your request for bot @x"
+	what  string // "bot request", in audit notes and updates
+	req   *botRequest
+}
+
+func botTicketLabels(req *botRequest) botTicketLabel {
+	if req.isRenewal() {
+		return botTicketLabel{title: "Bot Questionnaire Renewal", noun: "questionnaire renewal", what: "bot questionnaire renewal", req: req}
+	}
+	return botTicketLabel{title: "Bot Account Request", noun: "request", what: "bot request", req: req}
+}
+
+// deadline is the renewal deadline note for a renewal that was closed
+// without being approved, or "".
+func (l botTicketLabel) deadline(p *Plugin) string {
+	if !l.req.isRenewal() {
+		return ""
+	}
+	return p.renewalDeniedNote(l.req)
+}
+
 // decideBotRequest approves or denies a bot account request on behalf of
 // actingUserID through the two-step engine. Approve fills the acting
 // user's step; once two different people have filled both, the bot (and
@@ -217,9 +241,18 @@ func (p *Plugin) decideBotRequest(actingUserID, requestID, clickedPostID string,
 	if req == nil {
 		return decisionResult{Reply: alreadyHandledText}
 	}
-	if msg := p.decisionRefusal(clickedPostID, req.ApprovalPostID, req.ID, requestTypeBot, approve); msg != "" {
+	// A renewal is decided even while new bot requests are off: its bot
+	// is deactivated if nobody can approve it.
+	if req.isRenewal() {
+		if clickedPostID != "" {
+			if msg := p.cardRefusal(clickedPostID, req.ApprovalPostID, req.ID); msg != "" {
+				return decisionResult{Reply: msg}
+			}
+		}
+	} else if msg := p.decisionRefusal(clickedPostID, req.ApprovalPostID, req.ID, requestTypeBot, approve); msg != "" {
 		return decisionResult{Reply: msg}
 	}
+	label := botTicketLabels(req)
 
 	p.refreshTicketThread(ticketThread{
 		RequestID:         req.ID,
@@ -248,10 +281,10 @@ func (p *Plugin) decideBotRequest(actingUserID, requestID, clickedPostID string,
 			dmRootID:    req.DMRootPostID,
 			dmChannelID: req.DMChannelID,
 			days:        days,
-			cardTitle:   exerciseLabel(req.Exercise) + "Bot Account Request Expired",
-			cardText:    fmt.Sprintf("Your request for bot **@%s** expired before it was reviewed. Submit it again if you still need it.", req.Username),
-			audit: fmt.Sprintf("@%s closed the bot request for @%s from %s, which was not reviewed within %d days",
-				actingUser.Username, req.Username, requesterUsername(requester, req.RequesterID), days),
+			cardTitle:   exerciseLabel(req.Exercise) + label.title + " Expired",
+			cardText:    fmt.Sprintf("Your %s for bot **@%s** expired before it was reviewed. Submit it again if you still need it.", label.noun, req.Username) + label.deadline(p),
+			audit: fmt.Sprintf("@%s closed the %s for @%s from %s, which was not reviewed within %d days",
+				actingUser.Username, label.what, req.Username, requesterUsername(requester, req.RequesterID), days),
 		})
 	}
 
@@ -269,16 +302,16 @@ func (p *Plugin) decideBotRequest(actingUserID, requestID, clickedPostID string,
 			botNote += " (bot kept; remaining webhooks abandoned)"
 		}
 		outcome := fmt.Sprintf("❌ Denied by @%s for %s. Bot **@%s**.", actingUser.Username, requesterUsername(requester, req.RequesterID), botNote)
-		p.decisionEvent(cards, eventDenied, fmt.Sprintf("@%s denied a bot request for @%s",
-			actingUser.Username, req.Username), nil)
-		cardText := fmt.Sprintf("Denied by @%s. Your request for bot **@%s** was not approved. Reply to this thread if you'd like more information.", actingUser.Username, req.Username)
+		p.decisionEvent(cards, eventDenied, fmt.Sprintf("@%s denied a %s for @%s",
+			actingUser.Username, label.what, req.Username), nil)
+		cardText := fmt.Sprintf("Denied by @%s. Your %s for bot **@%s** was not approved.", actingUser.Username, label.noun, req.Username) + label.deadline(p) + " Reply to this thread if you'd like more information."
 		if req.CreatedBotUserID != "" {
 			cardText = fmt.Sprintf("Denied by @%s. Bot **@%s** already exists; remaining webhooks from this ticket were not created.", actingUser.Username, req.Username)
 		}
 		return p.finish(cards, "", outcome, ticketClose{
 			RequesterID: req.RequesterID, DMRootPostID: req.DMRootPostID, DMChannelID: req.DMChannelID,
 			Approved: false, ApproverUsername: actingUser.Username,
-			CardTitle:  exerciseLabel(req.Exercise) + "Bot Account Request Denied",
+			CardTitle:  exerciseLabel(req.Exercise) + label.title + " Denied",
 			CardText:   cardText,
 			StatusLine: outcome,
 		})
@@ -316,7 +349,7 @@ func (p *Plugin) decideBotRequest(actingUserID, requestID, clickedPostID string,
 
 	step, fill, reason := planApproval(req.twoStepState, canSec, canSys, actingUser.Id, req.RequesterID)
 	if !fill {
-		return twoStepBlocked(cards, actingUser.Username, reason, p.botProgressHeader(req.Exercise), func(title, notice string) *model.MessageAttachment {
+		return twoStepBlocked(cards, actingUser.Username, reason, p.botCardHeader(req, false, false), func(title, notice string) *model.MessageAttachment {
 			cardRequester := requester
 			if cardRequester == nil {
 				cardRequester = &model.User{Username: requesterUsername(nil, req.RequesterID)}
@@ -328,7 +361,11 @@ func (p *Plugin) decideBotRequest(actingUserID, requestID, clickedPostID string,
 	// Re-check what submit checked, before either step, so neither step is
 	// filled on a request that can no longer be carried out. A failed check
 	// leaves the request and its steps as they are, so it can be denied.
-	if msg := p.botApprovalBlocker(req, requester, requesterErr); msg != "" {
+	blocker := p.botApprovalBlocker
+	if req.isRenewal() {
+		blocker = p.botRenewalBlocker
+	}
+	if msg := blocker(req, requester, requesterErr); msg != "" {
 		return decisionResult{Reply: msg}
 	}
 
@@ -338,9 +375,9 @@ func (p *Plugin) decideBotRequest(actingUserID, requestID, clickedPostID string,
 		newReq.twoStepState = newState
 		return p.recordFirstApproval(cards, key, rawReq, &newReq, step, ticketProgress{
 			RequesterID: req.RequesterID, DMRootPostID: req.DMRootPostID, DMChannelID: req.DMChannelID,
-			Title: "Bot Account Request Update",
-			Text:  fmt.Sprintf("Your bot request for **@%s** received the %s approval; awaiting the other approval.", req.Username, step),
-		}, p.botProgressHeader(req.Exercise), func() *model.MessageAttachment { return p.botApprovalAttachment(&newReq, requester) })
+			Title: label.title + " Update",
+			Text:  fmt.Sprintf("Your %s for **@%s** received the %s approval; awaiting the other approval.", label.what, req.Username, step),
+		}, p.botCardHeader(req, false, false), func() *model.MessageAttachment { return p.botApprovalAttachment(&newReq, requester) })
 	}
 
 	if msg := p.botWebhookCreatorBlocker(req, actingUser.Id); msg != "" {
@@ -367,6 +404,9 @@ func (p *Plugin) decideBotRequest(actingUserID, requestID, clickedPostID string,
 	if res, ok := p.claimRecord(key, rawReq, cards, "bot request"); !ok {
 		return res
 	}
+	if req.isRenewal() {
+		return p.fulfillBotRenewal(req, actingUser, requester, cards, rawReq, key)
+	}
 
 	bot, createErr := p.createBotForRequest(req)
 	if createErr != nil {
@@ -382,7 +422,7 @@ func (p *Plugin) decideBotRequest(actingUserID, requestID, clickedPostID string,
 		p.approveFailed(cards, fmt.Sprintf("@%s gave final approval for bot @%s, but it could not be created", actingUser.Username, req.Username), createErr)
 		// The cards are for clicking, whoever ran into the failure.
 		result := p.repaintCards(cards, key, notice(clickedPostID != ""),
-			p.botRetryHeader(req.Exercise),
+			p.botCardHeader(req, false, true),
 			p.botApprovalAttachmentWithNotice(req, requester, notice(true)))
 		result.audited = true
 		return result

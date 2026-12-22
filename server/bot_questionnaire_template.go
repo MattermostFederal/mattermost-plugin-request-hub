@@ -691,6 +691,9 @@ func (p *Plugin) handleQuestionnaireTemplate(w http.ResponseWriter, r *http.Requ
 			return
 		}
 		p.recordTemplateChange(user, "uploaded", t, prev)
+		if prev == nil || prev.SHA256 != t.SHA256 {
+			p.kickQuestionnaireRenewals()
+		}
 		preview := previewOf(t, warnings, cardFields)
 		preview.History = p.templateHistory()
 		writeJSON(w, preview)
@@ -714,6 +717,9 @@ func (p *Plugin) handleQuestionnaireTemplate(w http.ResponseWriter, r *http.Requ
 			return
 		}
 		p.recordTemplateChange(user, "reset", t, prev)
+		if prev == nil || prev.SHA256 != t.SHA256 {
+			p.kickQuestionnaireRenewals()
+		}
 		preview := previewOf(t, warnings, cardFields)
 		preview.History = p.templateHistory()
 		writeJSON(w, preview)

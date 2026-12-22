@@ -426,11 +426,24 @@ func (p *Plugin) handleBotQuestionnairePDF(w http.ResponseWriter, r *http.Reques
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 		return
 	}
-	if !p.getConfiguration().RequestEnabled(requestTypeBot) {
-		http.Error(w, botRequestsDisabledMsg, http.StatusForbidden)
-		return
+	var values map[string]string
+	var err error
+	if renewBotID := r.URL.Query().Get("renew_bot_id"); renewBotID != "" {
+		// A renewal is prefilled from the bot itself, and taken even while
+		// new bot requests are off.
+		user, appErr := p.API.GetUser(userID)
+		if appErr != nil || user == nil {
+			http.Error(w, "could not load your account", http.StatusInternalServerError)
+			return
+		}
+		values, err = p.renewalPrefill(user, renewBotID)
+	} else {
+		if !p.getConfiguration().RequestEnabled(requestTypeBot) {
+			http.Error(w, botRequestsDisabledMsg, http.StatusForbidden)
+			return
+		}
+		values, err = p.questionnairePrefill(userID, r.URL.Query())
 	}
-	values, err := p.questionnairePrefill(userID, r.URL.Query())
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
@@ -582,7 +595,9 @@ func (p *Plugin) handleBotQuestionnaireUpload(w http.ResponseWriter, r *http.Req
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 		return
 	}
-	if !p.getConfiguration().RequestEnabled(requestTypeBot) {
+	// A bot owner renewing a questionnaire may upload while new bot
+	// requests are off.
+	if !p.getConfiguration().RequestEnabled(requestTypeBot) && !p.userHasRenewal(userID) {
 		writeJSON(w, map[string]string{"error": botRequestsDisabledMsg})
 		return
 	}
@@ -710,6 +725,16 @@ func (p *Plugin) questionnaireForSubmit(requesterID, id, username string) (*ques
 	}
 	if st.Answers.BotUsername != "" && st.Answers.BotUsername != username {
 		return nil, errors.Errorf("The attached questionnaire is for @%s, but this request is for @%s. Download the questionnaire again so it matches.", st.Answers.BotUsername, username)
+	}
+	// Same questions, so the answers are to the active version: record it,
+	// or a bot approved now would be due to renew at once. The template
+	// it names must be one that can be fetched again by its hash.
+	if st.Answers.TemplateSHA256 != tmpl.SHA256 {
+		if err := p.archiveTemplateVersion(tmpl); err != nil {
+			p.API.LogError("failed to archive the bot questionnaire template", "user_id", requesterID, "sha256", tmpl.SHA256, "error", err.Error())
+			return nil, errors.New("Could not check the attached questionnaire; try again.")
+		}
+		st.Answers.Template, st.Answers.TemplateSHA256 = tmpl.Name, tmpl.SHA256
 	}
 	return st, nil
 }

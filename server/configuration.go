@@ -246,6 +246,12 @@ type configuration struct {
 	MaxPendingRequestsPerUser string
 	RequestExpiryDays         string
 
+	// BotQuestionnaireRenewalDays is how many days a bot's owner has to
+	// renew its questionnaire after the template changes, before the bot
+	// is deactivated. 0 only reminds. Applies while the questionnaire is
+	// required.
+	BotQuestionnaireRenewalDays string
+
 	// BotTokenLifetimeMonths is how long an access token issued with a bot
 	// request lasts: a dropdown from 1 to 12 months.
 	BotTokenLifetimeMonths string
@@ -274,6 +280,7 @@ type configuration struct {
 	maxPending          int
 	expiryDays          int
 	tokenLifetimeMonths int
+	renewalDays         int
 }
 
 // The defaults match plugin.json fresh-install values. Upgrades that never
@@ -287,6 +294,8 @@ const (
 	defaultSecurityApproverAttribute = "security_approver"
 	maxPendingRequestsLimit          = 1000
 	maxRequestExpiryDays             = 3650
+	defaultQuestionnaireRenewalDays  = 30
+	maxQuestionnaireRenewalDays      = 3650
 	maxBotTokenLifetime              = 12
 )
 
@@ -300,6 +309,13 @@ func (c *configuration) MaxPending() int {
 // requests never expire.
 func (c *configuration) ExpiryDays() int {
 	return c.expiryDays
+}
+
+// QuestionnaireRenewalDays returns how many days a bot owner has to renew
+// an out-of-date questionnaire before the bot is deactivated. 0 means the
+// bot is never deactivated; the owner is only reminded.
+func (c *configuration) QuestionnaireRenewalDays() int {
+	return c.renewalDays
 }
 
 // TokenLifetimeMonths returns how many months a bot access token lasts,
@@ -722,6 +738,7 @@ func (p *Plugin) OnConfigurationChange() error {
 	configuration.prefixDefaults = parsePrefixDefaults(configuration.ChannelPrefixDefaults, configuration.prefixes, p.API.LogError)
 	configuration.maxPending = parseNonNegativeInt(configuration.MaxPendingRequestsPerUser, defaultMaxPendingRequests, maxPendingRequestsLimit, "MaxPendingRequestsPerUser", p.API.LogWarn)
 	configuration.expiryDays = parseNonNegativeInt(configuration.RequestExpiryDays, defaultRequestExpiryDays, maxRequestExpiryDays, "RequestExpiryDays", p.API.LogWarn)
+	configuration.renewalDays = parseNonNegativeInt(configuration.BotQuestionnaireRenewalDays, defaultQuestionnaireRenewalDays, maxQuestionnaireRenewalDays, "BotQuestionnaireRenewalDays", p.API.LogWarn)
 	configuration.tokenLifetimeMonths = parseTokenLifetimeMonths(configuration.BotTokenLifetimeMonths, p.API.LogWarn)
 	applySecurityPoolDefaults(configuration)
 
@@ -737,7 +754,9 @@ func (p *Plugin) OnConfigurationChange() error {
 	prevApprovalTeam := ""
 	prevAllowTAApprovers := false
 	prevAllowTATeamRequests := false
+	prevQuestionnaireRequired := false
 	if hadPrevConfig {
+		prevQuestionnaireRequired = p.configuration.BotQuestionnaireRequired
 		prevPerTeamEnabled = p.configuration.PerTeamApprovalChannels
 		prevTwoStep = twoStepPoolFingerprint(p.configuration)
 		prevApprovalTeam = strings.TrimSpace(p.configuration.ApprovalTeam)
@@ -757,6 +776,11 @@ func (p *Plugin) OnConfigurationChange() error {
 		(configuration.AllowTeamAdminApprovers != prevAllowTAApprovers ||
 			configuration.AllowApprovalTeamAdminsForTeamRequests != prevAllowTATeamRequests)
 
+	// Requiring the questionnaire starts renewals for every out-of-date
+	// bot; no longer requiring it clears the ones not yet deactivated.
+	if hadPrevConfig && configuration.BotQuestionnaireRequired != prevQuestionnaireRequired && p.botUserID != "" {
+		p.kickQuestionnaireRenewals()
+	}
 	if hadPrevConfig && configuration.PerTeamApprovalChannels && !prevPerTeamEnabled {
 		go p.ensureAllTeamApprovalChannels()
 	}

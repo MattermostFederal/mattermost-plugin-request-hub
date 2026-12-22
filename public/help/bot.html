@@ -192,6 +192,29 @@
             </p>
         </div>
 
+        <h2 id="questionnaire-renewal">Renewing a bot's questionnaire</h2>
+        <p>
+            While <em>Require bot questionnaire</em> is on, every bot Request Hub created must answer the current
+            questionnaire. When your admins change it, or your bot was approved before it had one, the bot's owner
+            and backup owner get a direct message starting <em>Bot @username needs its bot questionnaire renewed,
+            because ...</em>, then a reminder each day. The message gives the deadline: <em>If it isn't renewed by
+            (date), @username will be deactivated until a renewal is approved.</em>
+        </p>
+        <ol>
+            <li>Open <strong>Request Hub</strong> and choose <strong>Renew Bot Questionnaire</strong>. The tile shows only when one of your bots needs renewing.</li>
+            <li>Pick the bot, click <em>Download questionnaire</em>, answer it in a PDF reader and save it. What Request Hub already knows about the bot is filled in.</li>
+            <li>Attach the saved PDF under <em>Attach the completed questionnaire</em> and click <em>Submit renewal</em>.</li>
+        </ol>
+        <p>
+            The owner, the backup owner or a System Admin can renew a bot. A renewal is approved like a new bot
+            request: a security approval, then a system approval. The bot isn't deactivated while its renewal is
+            under review; if the renewal is denied or expires, the original deadline still applies. A bot
+            deactivated for missing the deadline is reactivated when its renewal is approved. Renewals can be
+            submitted even while new bot requests are turned off, and they don't count toward
+            <em>Pending requests per user</em>. Asking again while one is waiting shows <em>@username already has
+            a questionnaire renewal waiting for review.</em>
+        </p>
+
         <h2 id="after">After the bot exists</h2>
         <ul class="entry-list">
             <li><strong>Home membership:</strong> approval already adds the bot to its home team and channel.</li>

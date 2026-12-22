@@ -331,6 +331,10 @@ type botIndexEntry struct {
 	// attached.
 	Questionnaire       *questionnaireAnswers `json:"questionnaire,omitempty"`
 	QuestionnaireFileID string                `json:"questionnaire_file_id,omitempty"`
+	// Renewal is set while the bot's questionnaire answers an older
+	// template than the active one, or none at all, and the owner must
+	// renew it (bot_questionnaire_renewal.go).
+	Renewal *questionnaireRenewal `json:"questionnaire_renewal,omitempty"`
 	// RetiredAt marks a bot retired by a transfer/retire ticket without
 	// dropping the index, so transfer pickers skip it. We keep the row
 	// (rather than deleting the key) so the inventory still shows a retired

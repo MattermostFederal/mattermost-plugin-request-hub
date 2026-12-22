@@ -84,6 +84,16 @@ const (
 	// built-in one. They belong to no request.
 	eventQuestionnaireTemplateChanged = "questionnaire_template_changed"
 	eventQuestionnaireTemplateReset   = "questionnaire_template_reset"
+	// The questionnaire renewal events belong to the request that created
+	// the bot (bot_questionnaire_renewal.go): a bot became due to renew,
+	// its owners were reminded, it was deactivated for missing the
+	// deadline, a System Admin reactivated it anyway, or an approved
+	// renewal reactivated it.
+	eventQuestionnaireRenewalDue         = "questionnaire_renewal_due"
+	eventQuestionnaireRenewalReminded    = "questionnaire_renewal_reminded"
+	eventQuestionnaireRenewalDeactivated = "questionnaire_renewal_deactivated"
+	eventQuestionnaireRenewalOverridden  = "questionnaire_renewal_overridden"
+	eventQuestionnaireRenewalReactivated = "questionnaire_renewal_reactivated"
 )
 
 // History statuses: where a request ended up, or pending while it is open.
@@ -159,6 +169,13 @@ var auditEventSpecs = map[string]auditEventSpec{
 	// is asked, so it is posted at the lowest detail level.
 	eventQuestionnaireTemplateChanged: {card: auditNote, level: auditLevelLifecycle},
 	eventQuestionnaireTemplateReset:   {card: auditNote, level: auditLevelLifecycle},
+	// Deactivating a bot, and an admin overriding that, are decisions;
+	// the daily reminders are posted only at the "all" level.
+	eventQuestionnaireRenewalDue:         {card: auditNote, level: auditLevelLifecycle, existingOnly: true},
+	eventQuestionnaireRenewalReminded:    {card: auditNote, level: auditLevelAll, existingOnly: true},
+	eventQuestionnaireRenewalDeactivated: {card: auditNote, level: auditLevelDecisions, existingOnly: true},
+	eventQuestionnaireRenewalOverridden:  {card: auditNote, level: auditLevelDecisions, existingOnly: true},
+	eventQuestionnaireRenewalReactivated: {card: auditNote, level: auditLevelDecisions, existingOnly: true},
 }
 
 // auditEntry is one event as the code that saw it reports it.

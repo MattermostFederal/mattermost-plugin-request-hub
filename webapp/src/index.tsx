@@ -19,6 +19,7 @@ import {installMembersPanelButton} from './membersPanelButton';
 import {PrefixDefaultsEditor} from './PrefixDefaultsEditor';
 import {PrefixEditor} from './PrefixEditor';
 import PrefixesSection from './PrefixesSection';
+import {RenewBotQuestionnaireModal} from './RenewBotQuestionnaireModal';
 import {RequestAuditExportModal} from './RequestAuditExportModal';
 import {RequestBotModal} from './RequestBotModal';
 import {RequestBugReportModal} from './RequestBugReportModal';
@@ -78,6 +79,7 @@ export default class Plugin {
         registry.registerRootComponent(RequestAuditExportModal);
         registry.registerRootComponent(RequestBugReportModal);
         registry.registerRootComponent(TransferModal);
+        registry.registerRootComponent(RenewBotQuestionnaireModal);
         registry.registerRootComponent(RequestUserGroupModal);
 
         // Each feature is installed independently and defensively: a throw in

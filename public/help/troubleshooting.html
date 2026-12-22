@@ -155,6 +155,21 @@
             longer members</em>, and the requester is told.
         </p>
 
+        <h2 id="bot-deactivated">"Bot @name has been deactivated, because its bot questionnaire wasn't renewed"</h2>
+        <p>
+            While <em>Require bot questionnaire</em> is on, a bot whose questionnaire answers an older template,
+            or that has none on file, must be renewed within <em>Bot questionnaire renewal (days)</em>. The owner
+            and backup owner are reminded daily. A bot not renewed by its deadline is deactivated, and they get a
+            message starting <em>Bot @name has been deactivated, because its bot questionnaire wasn't renewed
+            by</em> the deadline.
+        </p>
+        <p>
+            <strong>Fix:</strong> open <strong>Request Hub</strong>, choose <strong>Renew Bot Questionnaire</strong>,
+            and submit the current questionnaire for the bot (see <a href="bot.html#questionnaire-renewal">Renewing a
+            bot's questionnaire</a>). Approving the renewal reactivates the bot. A System Admin can reactivate it in
+            the meantime; Request Hub won't deactivate it again, but the reminders go on until it is renewed.
+        </p>
+
         <h2 id="cant-approve">Approve says you can't</h2>
         <p>
             These replies are private, and the request stays pending for another approver:

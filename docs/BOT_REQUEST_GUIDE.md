@@ -180,6 +180,31 @@ have a pending request for bot @username*. Requests that aren't reviewed within 
 submitted expire, even if one approval step is done, and you'll get a direct
 message saying so.
 
+## Renewing a bot's questionnaire
+
+While **Require bot questionnaire** is on, every bot Request Hub created must
+answer the current questionnaire. When a System Admin changes the questionnaire,
+or your bot was approved before it had one, the owner and backup owner get a
+direct message such as *Bot **@username** needs its bot questionnaire renewed,
+because ...*, and a reminder each day until it is renewed. The message gives
+the deadline: *If it isn't renewed by (date), @username will be deactivated
+until a renewal is approved.*
+
+1. Open **Request Hub** and choose **Renew Bot Questionnaire**. The tile shows
+   only when one of your bots needs renewing.
+2. Pick the bot, click **Download questionnaire**, answer it in a PDF reader
+   and save it. What Request Hub already knows about the bot is filled in.
+3. Attach the saved PDF under **Attach the completed questionnaire**, then
+   click **Submit renewal**.
+
+The owner, the backup owner or a System Admin can renew a bot. A renewal is
+approved like a new bot request (security approval, then system approval).
+While it is under review the bot is not deactivated. If it is denied or
+expires, the original deadline still applies, so submit a new one. A bot that
+was deactivated for missing the deadline is reactivated when its renewal is
+approved. Renewals can be submitted even while new bot requests are turned off,
+and they don't count toward your limit of pending requests.
+
 ## Messaging while a request is pending
 
 Bot tickets use the same **two-way thread relay** as other request types.
@@ -228,6 +253,14 @@ they were, so deny it.
 
 Any eligible approver may **Deny** at any time. That closes the ticket and
 notifies the requester.
+
+A **Bot questionnaire renewal** card is for an existing bot: it shows why the
+bot must renew and whether it is active or already deactivated, with the
+questionnaire answers in the thread. Approving both steps stores the new
+answers and reactivates the bot if Request Hub deactivated it. Approve refuses
+if the bot was retired or deleted, the requester is no longer its owner or
+backup owner (or a System Admin), or the questionnaire's questions changed after
+the renewal was submitted. Deny it then; the bot's deadline doesn't move.
 
 ### DM to the requester
 
