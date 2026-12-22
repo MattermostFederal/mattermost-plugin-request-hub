@@ -147,7 +147,14 @@ func (p *Plugin) twoStepApproverChannels() []*model.Channel {
 // LDAP/plugin syncable groups as channel AutoAdd syncables when supported.
 // Custom user groups are not syncable in Mattermost — those members are
 // added via explicit AddChannelMember below (and on login / periodic reconcile).
+// In System Admin mode there is no pool to seed; instead drop former
+// security reviewers from bot/webhook after a mode switch (activation /
+// OnConfigurationChange).
 func (p *Plugin) syncTwoStepApproverChannels() {
+	if p.getConfiguration().twoStepMode() == twoStepModeSystemAdmin {
+		p.evictStaleTwoStepApproverChannelMembers()
+		return
+	}
 	for _, ch := range p.twoStepApproverChannels() {
 		p.linkTwoStepGroupsToChannel(ch)
 	}
@@ -377,8 +384,10 @@ func (p *Plugin) evictStaleMembersFromTwoStepChannel(ch *model.Channel) {
 	}
 }
 
-// evictNonSystemAdminsFromApprovalChannel drops everyone except the bot and
-// System Admins. Used for bot/webhook after switching to System Admin mode.
+// evictNonSystemAdminsFromApprovalChannel drops everyone except the bot,
+// System Admins, and approval-team Team Admins (same retain rule as
+// shouldRetainTwoStepApprovalChannelAccess). Used for bot/webhook after
+// switching to System Admin mode.
 func (p *Plugin) evictNonSystemAdminsFromApprovalChannel(ch *model.Channel) {
 	if ch == nil {
 		return
@@ -398,6 +407,9 @@ func (p *Plugin) evictNonSystemAdminsFromApprovalChannel(ch *model.Channel) {
 			}
 			user, uErr := p.API.GetUser(m.UserId)
 			if uErr != nil || user == nil || user.IsBot || user.IsSystemAdmin() {
+				continue
+			}
+			if ch.TeamId != "" && p.userIsTeamAdmin(ch.TeamId, user.Id) {
 				continue
 			}
 			if delErr := p.API.DeleteChannelMember(ch.Id, m.UserId); delErr != nil && !isNotFound(delErr) {
@@ -583,17 +595,6 @@ func (p *Plugin) addUserToApprovalChannelIfTeamMember(ch *model.Channel, userID 
 		}
 	}
 	if !p.ensureSeededMember(ch.Id, userID) {
-		return
-	}
-	if ch.TeamId != "" {
-		p.addChannelToPermissionsCategory(userID, ch.TeamId, ch.Id)
-	}
-}
-
-func (p *Plugin) addChannelMemberAndCategory(ch *model.Channel, userID string) {
-	if _, appErr := p.API.AddChannelMember(ch.Id, userID); appErr != nil {
-		p.API.LogWarn("two-step channel access: failed to add channel member",
-			"channel_id", ch.Id, "user_id", userID, "error", appErr.Error())
 		return
 	}
 	if ch.TeamId != "" {

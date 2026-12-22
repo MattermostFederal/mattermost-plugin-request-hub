@@ -645,7 +645,7 @@ func TestEvictStaleMembersFromTwoStepChannel_FailurePaths(t *testing.T) {
 	})
 }
 
-func TestEvictStaleTwoStepApproverChannelMembers_SystemAdminModeDropsNonAdmins(t *testing.T) {
+func TestSyncTwoStepApproverChannels_SystemAdminModeDropsNonAdmins(t *testing.T) {
 	api := &plugintest.API{}
 	stubLogLevels(api)
 	p := newTestPlugin(api)
@@ -661,19 +661,27 @@ func TestEvictStaleTwoStepApproverChannelMembers_SystemAdminModeDropsNonAdmins(t
 	api.On("GetChannelMembers", "bot-ch", 0, 100).Return(model.ChannelMembers{
 		{UserId: "bot"},
 		{UserId: "ex-pool"},
+		{UserId: "teamadmin"},
 		{UserId: "sysadmin"},
 	}, nil)
 	api.On("GetChannelMembers", "wh-ch", 0, 100).Return(model.ChannelMembers{}, nil)
 	api.On("GetUser", "ex-pool").Return(&model.User{Id: "ex-pool", Username: "ex"}, nil)
+	api.On("GetUser", "teamadmin").Return(&model.User{Id: "teamadmin", Username: "tadmin"}, nil)
 	api.On("GetUser", "sysadmin").Return(&model.User{Id: "sysadmin", Username: "sys", Roles: model.SystemAdminRoleId}, nil)
+	api.On("GetTeamMember", "tid", "ex-pool").Return(&model.TeamMember{UserId: "ex-pool", Roles: model.TeamUserRoleId}, nil)
+	api.On("GetTeamMember", "tid", "teamadmin").Return(&model.TeamMember{UserId: "teamadmin", SchemeAdmin: true, Roles: model.TeamAdminRoleId}, nil)
 	api.On("DeleteChannelMember", "bot-ch", "ex-pool").Return(nil).Once()
 	api.On("KVGet", taVisibilitySeededKey("bot-ch")).Return(nil, nil).Maybe()
 
-	p.evictStaleTwoStepApproverChannelMembers()
+	// Production path: activation / OnConfigurationChange → sync, not the
+	// evict helper directly (SA mode used to return before that call).
+	p.syncTwoStepApproverChannels()
 
 	api.AssertCalled(t, "DeleteChannelMember", "bot-ch", "ex-pool")
+	api.AssertNotCalled(t, "DeleteChannelMember", "bot-ch", "teamadmin")
 	api.AssertNotCalled(t, "DeleteChannelMember", "bot-ch", "sysadmin")
 	api.AssertNotCalled(t, "DeleteChannelMember", "bot-ch", "bot")
+	api.AssertNotCalled(t, "AddChannelMember", mock.Anything, mock.Anything)
 }
 
 func TestLinkTwoStepGroupsToChannel_SyncableFailuresAreLogged(t *testing.T) {
