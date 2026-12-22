@@ -561,10 +561,13 @@ test.describe('approval', () => {
             await expectStillPending(hub, 'channel', card.id, requestId, requester.id);
             expect((await admin.getChannelByName(hub.teamId, record.name)).id).toBe(squatter.id);
             // Approve-failed is a side-note reply under the Submitted card.
+            // The reply quotes the display name; the Submitted root does not
+            // ("@user submitted a channel request"), so look up via the reply.
             const audit = await postsMentioning(hub, await hub.channelId('mattermost-audit-requests'), displayName);
-            const titles = audit.map((p) => (p.props?.attachments as {title?: string}[] | undefined)?.[0]?.title);
-            expect(titles).toContain('📨 Submitted');
-            expect(audit.some((p) => typeof p.message === 'string' && p.message.startsWith('⚠️ Failed'))).toBe(true);
+            const failed = audit.find((p) => typeof p.message === 'string' && p.message.startsWith('⚠️ Failed'));
+            expect(failed?.root_id).toBeTruthy();
+            const root = await admin.getPost(failed!.root_id);
+            expect((root.props?.attachments as {title?: string}[] | undefined)?.[0]?.title).toBe('📨 Submitted');
 
             expect(await click(hub, ADMIN, card, 'deny')).toEqual({reply: ''});
             expect(await pendingIds(hub, 'channel', requester.id)).toEqual([]);
