@@ -1383,8 +1383,14 @@ func (p *Plugin) handleManageableUserGroups(w http.ResponseWriter, r *http.Reque
 	}
 	source := model.GroupSourceCustom
 	var pool *model.Group
-	if name := strings.TrimSpace(p.getConfiguration().approverGroupName(stepSecurity)); name != "" {
-		pool, _ = p.resolveApproverGroup(name)
+	cfg := p.getConfiguration()
+	// Only look up the pool when a custom group can be the security pool —
+	// resolveApproverGroup logs on every miss, and ApproverGroupName always
+	// has a default even outside usergroup mode.
+	if cfg.AllowCustomApproverGroups && cfg.twoStepMode() == twoStepModeUserGroup {
+		if name := strings.TrimSpace(cfg.approverGroupName(stepSecurity)); name != "" {
+			pool, _, _ = p.lookupApproverGroup(name)
+		}
 	}
 	for page := 0; ; page++ {
 		groups, listErr := p.API.GetGroups(page, userGroupListPageSize, model.GroupSearchOpts{Source: source}, nil)

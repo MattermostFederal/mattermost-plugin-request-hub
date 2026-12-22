@@ -64,6 +64,31 @@ func TestClaimUserGroupManageSlot_TakesExpiredTicketWithRecord(t *testing.T) {
 	require.Equal(t, "req-b", wrote.requestID)
 }
 
+// An expired holder record must not replace a live fulfill/restore lease —
+// approve can still be mid-claimRecord after the ticket ages out.
+func TestClaimUserGroupManageSlot_BlocksLiveFulfillWithExpiredRecord(t *testing.T) {
+	api := &plugintest.API{}
+	stubLogLevels(api)
+	p := newTestPlugin(api)
+	p.setConfiguration(&configuration{expiryDays: 1})
+	groupID := model.NewId()
+	key := kvUserGroupManageClaimPrefix + groupID
+	fulfilling := manageClaim{requestID: "req-a", phase: managePhaseFulfilling, leaseAt: model.GetMillis()}.encode()
+	expiredAt := model.GetMillis() - int64(2*24*time.Hour/time.Millisecond)
+	raw, _ := json.Marshal(userGroupManageRequest{
+		ID: "req-a", GroupID: groupID, CreatedAt: expiredAt,
+	})
+
+	api.On("KVCompareAndSet", key, []byte(nil), mock.Anything).Return(false, nil).Once()
+	api.On("KVGet", key).Return(fulfilling, nil).Once()
+	api.On("KVGet", kvUserGroupManageRequestPrefix+"req-a").Return(raw, nil).Once()
+
+	err := p.claimUserGroupManageSlot(groupID, "req-b")
+	require.Error(t, err)
+	require.Contains(t, err.Error(), "already a pending update")
+	api.AssertNotCalled(t, "KVCompareAndSet", key, fulfilling, mock.Anything)
+}
+
 func TestClaimUserGroupManageSlot_TakesExpiredLeaseWithoutRecord(t *testing.T) {
 	api := &plugintest.API{}
 	stubLogLevels(api)

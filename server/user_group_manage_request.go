@@ -79,6 +79,9 @@ func (p *Plugin) submitUserGroupManageRequest(requesterID string, in userGroupMa
 	if appErr != nil || requester == nil {
 		return "", errors.New("could not load your account; try again")
 	}
+	if requester.IsGuest() {
+		return "", errors.New("guests can't request user group updates")
+	}
 
 	groupID := strings.TrimSpace(in.GroupID)
 	if !model.IsValidId(groupID) {
@@ -273,12 +276,18 @@ func (p *Plugin) claimUserGroupManageSlot(groupID, requestID string) error {
 		if holderErr != nil {
 			return errors.Wrap(holderErr, "failed to check user group manage claim holder")
 		}
+		now := model.GetMillis()
 		if holder != nil {
-			if !requestExpired(holder.CreatedAt, p.getConfiguration().ExpiryDays(), model.GetMillis()) {
+			if !requestExpired(holder.CreatedAt, p.getConfiguration().ExpiryDays(), now) {
 				return errors.New("there's already a pending update ticket for this user group")
 			}
-			// Expired ticket still owns the claim: take over below.
-		} else if !claim.leaseExpired(model.GetMillis()) {
+			// Expired record still owns the claim. Refuse while fulfill /
+			// restore is in flight with a live lease — otherwise a submit
+			// can CAS over A|fulfilling and leave two tickets on one group.
+			if claim.phase != managePhaseHeld && !claim.leaseExpired(now) {
+				return errors.New("there's already a pending update ticket for this user group")
+			}
+		} else if !claim.leaseExpired(now) {
 			// Record gone: mid-fulfill / mid-restore until the lease ages out.
 			return errors.New("there's already a pending update ticket for this user group")
 		}

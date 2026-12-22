@@ -58,7 +58,7 @@ func TestSubmitUserGroupManageRequest_RejectsSecurityPool(t *testing.T) {
 	require.Contains(t, err.Error(), "reserved for the security approver pool")
 }
 
-func TestSubmitUserGroupManageRequest_ModifyNeedsAChange(t *testing.T) {
+func TestSubmitUserGroupManageRequest_ModifyRejected(t *testing.T) {
 	api := &plugintest.API{}
 	stubLogs(api)
 	defer api.AssertExpectations(t)

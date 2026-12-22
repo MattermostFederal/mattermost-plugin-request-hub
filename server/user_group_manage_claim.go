@@ -20,7 +20,8 @@ const (
 	managePhaseFulfilling = "fulfilling"
 	managePhaseRestoring  = "restoring"
 
-	// Manage fulfill is a few group API calls; keep the lease short so a
+	// Manage fulfill is at most securityPoolMaxMembers nominee API calls
+	// (add/remove). Ten minutes covers that without renewing mid-loop; a
 	// crashed approver does not block the group for an hour.
 	manageFulfillWindow   = 10 * time.Minute
 	manageClaimCASRetries = 5
