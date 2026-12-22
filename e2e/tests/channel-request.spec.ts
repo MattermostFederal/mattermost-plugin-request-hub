@@ -560,9 +560,11 @@ test.describe('approval', () => {
             expect(reply).toMatch(/^Could not create the channel: .+\. The request is still pending\. If this keeps failing, the channel name may already be taken — deny it and ask the requester to resubmit with a different name\.$/);
             await expectStillPending(hub, 'channel', card.id, requestId, requester.id);
             expect((await admin.getChannelByName(hub.teamId, record.name)).id).toBe(squatter.id);
-            // The audit channel gets the failure, not an approval.
+            // Approve-failed is a side-note reply under the Submitted card.
             const audit = await postsMentioning(hub, await hub.channelId('mattermost-audit-requests'), displayName);
-            expect(audit.map((p) => (p.props?.attachments as {title?: string}[] | undefined)?.[0]?.title)).toEqual(['⚠️ Failed']);
+            const titles = audit.map((p) => (p.props?.attachments as {title?: string}[] | undefined)?.[0]?.title);
+            expect(titles).toContain('📨 Submitted');
+            expect(audit.some((p) => typeof p.message === 'string' && p.message.startsWith('⚠️ Failed'))).toBe(true);
 
             expect(await click(hub, ADMIN, card, 'deny')).toEqual({reply: ''});
             expect(await pendingIds(hub, 'channel', requester.id)).toEqual([]);

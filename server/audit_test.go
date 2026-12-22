@@ -409,6 +409,94 @@ func TestPostAuditCard_RollsBackWhenLookupStoreFails(t *testing.T) {
 	api.AssertNumberOfCalls(t, "DeletePost", 1)
 }
 
+func TestPostAuditCard_ReplacesStaleMappingWhenCardGone(t *testing.T) {
+	api := &plugintest.API{}
+	stubLogLines(api)
+	p := newTestPlugin(api)
+	p.setConfiguration(&configuration{ApprovalTeam: "appteam"})
+	store := fakeKV(api)
+	store[kvAuditCardPrefix+"req-stale"] = []byte("gone")
+	api.On("GetTeamByName", "appteam").Return(&model.Team{Id: "appteam-id", Name: "appteam"}, nil)
+	api.On("GetChannelByName", "appteam-id", "mattermost-audit-requests", true).Return(pluginChannel("audit1", "mattermost-audit-requests"), nil)
+	api.On("GetConfig").Return(&model.Config{}).Maybe()
+	api.On("GetPost", "gone").Return(nil, model.NewAppError("test", "not_found", nil, "", http.StatusNotFound))
+	api.On("CreatePost", mock.Anything).Return(&model.Post{Id: "card-new", ChannelId: "audit1"}, nil).Once()
+	api.On("DeletePost", mock.Anything).Return(nil).Maybe()
+
+	p.postAuditCard(auditSubmitted, "resubmitted", "", "req-stale")
+
+	require.Equal(t, "card-new", string(store[kvAuditCardPrefix+"req-stale"]))
+	api.AssertNotCalled(t, "DeletePost", "card-new")
+}
+
+func TestPostAuditCard_ClosingReplacesSubmitted(t *testing.T) {
+	api := &plugintest.API{}
+	stubLogLines(api)
+	p := newTestPlugin(api)
+	p.setConfiguration(&configuration{ApprovalTeam: "appteam"})
+	store := fakeKV(api)
+	store[kvAuditCardPrefix+"req-close"] = []byte("card-1")
+	api.On("GetTeamByName", "appteam").Return(&model.Team{Id: "appteam-id", Name: "appteam"}, nil)
+	api.On("GetChannelByName", "appteam-id", "mattermost-audit-requests", true).Return(pluginChannel("audit1", "mattermost-audit-requests"), nil)
+	api.On("GetConfig").Return(&model.Config{}).Maybe()
+	submitted := &model.Post{Id: "card-1", ChannelId: "audit1", UserId: "bot-user-id"}
+	model.ParseMessageAttachment(submitted, []*model.MessageAttachment{{Title: "📨 Submitted", Text: "open"}})
+	api.On("GetPost", "card-1").Return(submitted, nil)
+	var title string
+	api.On("UpdatePost", mock.Anything).Run(func(args mock.Arguments) {
+		title = extractFirstAttachment(args.Get(0).(*model.Post)).Title
+	}).Return(&model.Post{Id: "card-1", ChannelId: "audit1"}, nil).Once()
+
+	p.postAuditCard(auditClosed, "closed after teardown", "", "req-close")
+
+	require.Equal(t, "⏹️ Closed", title)
+	require.Equal(t, "card-1", string(store[kvAuditCardPrefix+"req-close"]))
+}
+
+func TestPostAuditCard_ClosingCreatesCardWhenMissing(t *testing.T) {
+	api := &plugintest.API{}
+	stubLogLines(api)
+	p := newTestPlugin(api)
+	p.setConfiguration(&configuration{ApprovalTeam: "appteam"})
+	store := fakeKV(api)
+	api.On("GetTeamByName", "appteam").Return(&model.Team{Id: "appteam-id", Name: "appteam"}, nil)
+	api.On("GetChannelByName", "appteam-id", "mattermost-audit-requests", true).Return(pluginChannel("audit1", "mattermost-audit-requests"), nil)
+	api.On("GetConfig").Return(&model.Config{}).Maybe()
+	api.On("CreatePost", mock.Anything).Run(func(args mock.Arguments) {
+		require.Equal(t, "⏹️ Closed", extractFirstAttachment(args.Get(0).(*model.Post)).Title)
+	}).Return(&model.Post{Id: "card-close", ChannelId: "audit1"}, nil).Once()
+
+	p.postAuditCard(auditClosed, "reconciled with no prior card", "", "req-close-new")
+
+	require.Equal(t, "card-close", string(store[kvAuditCardPrefix+"req-close-new"]))
+}
+
+func TestPostAuditCard_FailedNoteUsesWarningPrefix(t *testing.T) {
+	api := &plugintest.API{}
+	stubLogLines(api)
+	p := newTestPlugin(api)
+	p.setConfiguration(&configuration{ApprovalTeam: "appteam"})
+	store := fakeKV(api)
+	store[kvAuditCardPrefix+"req-fail"] = []byte("card-1")
+	api.On("GetTeamByName", "appteam").Return(&model.Team{Id: "appteam-id", Name: "appteam"}, nil)
+	api.On("GetChannelByName", "appteam-id", "mattermost-audit-requests", true).Return(pluginChannel("audit1", "mattermost-audit-requests"), nil)
+	api.On("GetConfig").Return(&model.Config{}).Maybe()
+	submitted := &model.Post{Id: "card-1", ChannelId: "audit1", UserId: "bot-user-id"}
+	model.ParseMessageAttachment(submitted, []*model.MessageAttachment{{Title: "📨 Submitted", Text: "open"}})
+	api.On("GetPost", "card-1").Return(submitted, nil)
+	var reply string
+	api.On("CreatePost", mock.MatchedBy(func(post *model.Post) bool {
+		return post.RootId == "card-1"
+	})).Run(func(args mock.Arguments) {
+		reply = args.Get(0).(*model.Post).Message
+	}).Return(&model.Post{Id: "note-1", ChannelId: "audit1", RootId: "card-1"}, nil).Once()
+
+	p.postAuditCard(auditFailedNote, "could not create the channel", "", "req-fail")
+
+	require.True(t, strings.HasPrefix(reply, "⚠️ Failed"))
+	require.Contains(t, reply, "could not create the channel")
+}
+
 func TestAuditedDecider_RecordsWhatTheDecisionDidNotAudit(t *testing.T) {
 	p := newTestPlugin(&plugintest.API{})
 	events := captureAudit(p)

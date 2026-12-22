@@ -119,23 +119,25 @@ type auditEventSpec struct {
 }
 
 var auditEventSpecs = map[string]auditEventSpec{
-	eventSubmitted:           {status: historyPending, card: auditSubmitted, level: auditLevelLifecycle},
-	eventSubmitFailed:        {status: historyFailed, card: auditFailed, level: auditLevelLifecycle, failed: true},
-	eventSubmitRefused:       {level: auditNever, failed: true},
-	eventStepApproved:        {card: auditStepApproved, level: auditLevelLifecycle},
-	eventApproved:            {status: historyApproved, card: auditApproved, level: auditLevelDecisions},
-	eventApprovedPartial:     {status: historyApproved, card: auditPartial, level: auditLevelDecisions},
-	eventDenied:              {status: historyDenied, card: auditDenied, level: auditLevelDecisions},
-	eventWithdrawn:           {status: historyWithdrawn, card: auditWithdrawn, level: auditLevelDecisions},
-	eventAcknowledged:        {status: historyAcknowledged, card: auditAcknowledged, level: auditLevelDecisions},
-	eventExpired:             {status: historyExpired, card: auditExpired, level: auditLevelDecisions},
+	eventSubmitted:       {status: historyPending, card: auditSubmitted, level: auditLevelLifecycle},
+	eventSubmitFailed:    {status: historyFailed, card: auditFailed, level: auditLevelLifecycle, failed: true},
+	eventSubmitRefused:   {level: auditNever, failed: true},
+	eventStepApproved:    {card: auditStepApproved, level: auditLevelLifecycle},
+	eventApproved:        {status: historyApproved, card: auditApproved, level: auditLevelDecisions},
+	eventApprovedPartial: {status: historyApproved, card: auditPartial, level: auditLevelDecisions},
+	eventDenied:          {status: historyDenied, card: auditDenied, level: auditLevelDecisions},
+	eventWithdrawn:       {status: historyWithdrawn, card: auditWithdrawn, level: auditLevelDecisions},
+	eventAcknowledged:    {status: historyAcknowledged, card: auditAcknowledged, level: auditLevelDecisions},
+	eventExpired:         {status: historyExpired, card: auditExpired, level: auditLevelDecisions},
 	// Approve/attach failures on a still-pending request are side notes: they
 	// must not raise the one-card rank above Submitted/Step (see postAuditCard).
-	eventApproveFailed:       {card: auditNote, level: auditLevelLifecycle, failed: true},
-	eventLost:                {status: historyLost, card: auditFailed, level: auditLevelLifecycle, failed: true},
-	eventUndelivered:         {status: historyFailed, card: auditFailed, level: auditLevelLifecycle, failed: true},
-	eventClosedAfterTeardown: {status: historyClosed, card: auditNote, level: auditLevelLifecycle},
-	eventReconciled:          {status: historyClosed, card: auditNote, level: auditLevelDecisions},
+	eventApproveFailed: {card: auditFailedNote, level: auditLevelLifecycle, failed: true},
+	eventLost:          {status: historyLost, card: auditFailed, level: auditLevelLifecycle, failed: true},
+	eventUndelivered:   {status: historyFailed, card: auditFailed, level: auditLevelLifecycle, failed: true},
+	// Terminal close: update the one card (rank 30), never a side note that
+	// would leave "Submitted" as the root title or drop when no card exists.
+	eventClosedAfterTeardown: {status: historyClosed, card: auditClosed, level: auditLevelLifecycle},
+	eventReconciled:          {status: historyClosed, card: auditClosed, level: auditLevelDecisions},
 	eventDecisionRefused:     {card: auditRefused, level: auditLevelAll, failed: true, existingOnly: true},
 	// Ticket-thread replies already live in the request channel (and DM) thread.
 	// Keep them in history + server audit log, but never re-post them as audit-
@@ -152,7 +154,7 @@ var auditEventSpecs = map[string]auditEventSpec{
 	eventAuditExported:             {level: auditNever},
 	eventAuditBotForensicViewed:    {level: auditNever},
 	eventQuestionnaireAttached:     {card: auditNote, level: auditLevelAll},
-	eventQuestionnaireAttachFailed: {card: auditNote, level: auditLevelLifecycle, failed: true},
+	eventQuestionnaireAttachFailed: {card: auditFailedNote, level: auditLevelLifecycle, failed: true},
 	// A template change is rare and changes what every later bot request
 	// is asked, so it is posted at the lowest detail level.
 	eventQuestionnaireTemplateChanged: {card: auditNote, level: auditLevelLifecycle},

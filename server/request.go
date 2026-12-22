@@ -614,6 +614,8 @@ const (
 	auditFailed                           // red: something went wrong
 	auditRefused                          // gray: an Approve or Deny that was refused
 	auditMessage                          // gray: a message relayed in a ticket thread
+	auditClosed                           // gray: request closed (teardown / reconcile)
+	auditFailedNote                       // red side note: approve/attach failure under the card
 	auditNote                             // gray: anything else
 )
 
@@ -730,11 +732,17 @@ func (p *Plugin) postAuditCard(kind auditOutcome, body, threadPostID, requestID 
 			return
 		}
 		if created != nil && created.Id != "" {
-			// Atomic create-if-absent so two nodes that both missed a mapping
-			// do not leave an orphan card.
+			// Create-if-absent when no mapping; replace when the mapped post
+			// was gone / moved (OldValue = stale id). Never use nil against
+			// a present key — that CAS always fails and every later event
+			// would create-then-delete.
+			expected := raw
+			if len(expected) == 0 {
+				expected = nil
+			}
 			ok, setErr := p.API.KVSetWithOptions(key, []byte(created.Id), model.PluginKVSetOptions{
 				Atomic:   true,
-				OldValue: nil,
+				OldValue: expected,
 			})
 			if setErr != nil {
 				p.API.LogError("failed to store audit card lookup", "request_id", requestID, "post_id", created.Id, "error", setErr.Error())
@@ -756,7 +764,7 @@ func (p *Plugin) postAuditCard(kind auditOutcome, body, threadPostID, requestID 
 // its lifecycle card title (token reminders, attach notes, approve failures).
 func auditCardIsSideNote(kind auditOutcome) bool {
 	switch kind {
-	case auditNote, auditMessage:
+	case auditNote, auditMessage, auditFailedNote:
 		return true
 	default:
 		return false
@@ -803,10 +811,14 @@ func auditCardStyle(kind auditOutcome) (color, title string) {
 		return colorPending, "⚠️ Approved with problems"
 	case auditFailed:
 		return colorDenied, "⚠️ Failed"
+	case auditFailedNote:
+		return colorDenied, "⚠️ Failed"
 	case auditRefused:
 		return colorExpired, "🚫 Refused"
 	case auditMessage:
 		return colorExpired, "💬 Message"
+	case auditClosed:
+		return colorWithdrawn, "⏹️ Closed"
 	default:
 		return colorPending, "• Audit"
 	}
@@ -825,7 +837,7 @@ func auditCardRank(kind auditOutcome) int {
 		return 15
 	case auditStepApproved:
 		return 20
-	case auditApproved, auditDenied, auditWithdrawn, auditAcknowledged, auditExpired, auditPartial, auditFailed:
+	case auditApproved, auditDenied, auditWithdrawn, auditAcknowledged, auditExpired, auditPartial, auditFailed, auditClosed:
 		return 30
 	default:
 		return 15
@@ -845,7 +857,7 @@ func auditCardRankFromPost(post *model.Post) int {
 	case "☑️ Step approved":
 		return 20
 	case "✅ Approved", "❌ Denied", "↩️ Withdrawn", "✅ Acknowledged", "⌛ Expired",
-		"⚠️ Approved with problems", "⚠️ Failed":
+		"⚠️ Approved with problems", "⚠️ Failed", "⏹️ Closed":
 		return 30
 	default:
 		return 0
