@@ -343,6 +343,14 @@ func (p *Plugin) ensureNamedApprovalChannel(name, displayName, purpose string) *
 		return nil
 	}
 
+	approverLine := "• %s tickets for System Admin (and security-pool) review\n\n" +
+		"**How to act**\n" +
+		"• Use **Approve** / **Deny** on each card (two-step types need security then system)\n"
+	if name == userGroupApprovalChannelName {
+		approverLine = "• %s tickets for System Admin review (and approval-team Team Admins when that setting is on)\n\n" +
+			"**How to act**\n" +
+			"• Use **Approve** / **Deny** on each card\n"
+	}
 	_, _ = p.API.CreatePost(&model.Post{
 		UserId:    p.botUserID,
 		ChannelId: ch.Id,
@@ -350,9 +358,7 @@ func (p *Plugin) ensureNamedApprovalChannel(name, displayName, purpose string) *
 			"### %s\n\n"+
 				"This private channel was created by the **Mattermost Request Hub** plugin.\n\n"+
 				"**What lands here**\n"+
-				"• %s tickets for System Admin (and security-pool) review\n\n"+
-				"**How to act**\n"+
-				"• Use **Approve** / **Deny** on each card (two-step types need security then system)\n"+
+				approverLine+
 				"• Reply in the request thread to ask the requester for more detail\n"+
 				"• Placement and nominated people stay visible on the card without opening Show more\n\n"+
 				"Open the channel bookmark for guides. Configure pools and toggles in "+
@@ -381,6 +387,28 @@ func (p *Plugin) ensureBotApprovalChannel() *model.Channel {
 		"mattermost-bot-requests",
 		"Mattermost: Bot Requests",
 		"Bot account creation requests — System Admin review required.",
+	)
+}
+
+// ensureUserGroupApprovalChannel returns the dedicated channel for user group
+// create and manage requests. Approval-team Team Admins are seeded in for
+// visibility (and approval) when AllowTeamAdminApprovers is on. Forces the
+// managed sidebar category for System Admins like other ticket channels.
+func (p *Plugin) ensureUserGroupApprovalChannel() *model.Channel {
+	ch := p.ensureUserGroupApprovalChannelForVisibility()
+	if ch != nil {
+		p.forceTicketChannelCategory(ch)
+	}
+	return ch
+}
+
+// ensureUserGroupApprovalChannelForVisibility ensures the user group channel
+// exists for membership seeding without the System Admin sidebar sweep.
+func (p *Plugin) ensureUserGroupApprovalChannelForVisibility() *model.Channel {
+	return p.ensureNamedApprovalChannel(
+		userGroupApprovalChannelName,
+		userGroupApprovalChannelDisplayName,
+		"Custom user group create and manage requests — System Admin (and approval-team Team Admin when enabled) review.",
 	)
 }
 
@@ -695,6 +723,7 @@ func (p *Plugin) requestChannels() []*model.Channel {
 		p.ensureBotApprovalChannel,
 		p.ensureWebhookApprovalChannel,
 		p.ensureTeamCreationApprovalChannel,
+		p.ensureUserGroupApprovalChannel,
 		p.ensureAuditChannel,
 		p.ensureBugReportChannel,
 	} {
@@ -772,6 +801,7 @@ func (p *Plugin) reconcileManagedSidebarCategoriesLight() {
 		"mattermost-bot-requests",
 		"mattermost-webhook-requests",
 		"mattermost-team-requests",
+		userGroupApprovalChannelName,
 		"mattermost-audit-requests",
 		"mattermost-bug-reports",
 	}
@@ -893,6 +923,7 @@ func (p *Plugin) primaryTicketChannels() []*model.Channel {
 		p.ensureBotApprovalChannel,
 		p.ensureWebhookApprovalChannel,
 		p.ensureTeamCreationApprovalChannel,
+		p.ensureUserGroupApprovalChannel,
 		p.ensureAuditChannel,
 		p.ensureBugReportChannel,
 	} {
@@ -912,6 +943,7 @@ func (p *Plugin) primaryTicketChannelsForVisibility() []*model.Channel {
 		p.ensureBotApprovalChannel,
 		p.ensureWebhookApprovalChannel,
 		p.ensureTeamCreationApprovalChannelForVisibility,
+		p.ensureUserGroupApprovalChannelForVisibility,
 		p.ensureAuditChannel,
 		p.ensureBugReportChannel,
 	} {
@@ -960,6 +992,7 @@ func (p *Plugin) primaryVisibilityChannels() []*model.Channel {
 	return p.lookupPrimaryNamedChannels([]string{
 		"mattermost-channel-requests",
 		"mattermost-team-requests",
+		userGroupApprovalChannelName,
 		"mattermost-audit-requests",
 		"mattermost-bug-reports",
 	})
@@ -1007,6 +1040,7 @@ func (p *Plugin) evictStalePrimaryVisibilityForNamedTeam(teamName string) {
 	for _, ch := range p.lookupPrimaryNamedChannelsInTeam(team.Id, []string{
 		"mattermost-channel-requests",
 		"mattermost-team-requests",
+		userGroupApprovalChannelName,
 		"mattermost-audit-requests",
 		"mattermost-bug-reports",
 	}) {
@@ -1032,6 +1066,11 @@ func (p *Plugin) primaryTAVisibilityChannels() []*model.Channel {
 	}
 	if cfg.AllowApprovalTeamAdminsForTeamRequests {
 		if ch := p.ensureTeamCreationApprovalChannelForVisibility(); ch != nil {
+			out = append(out, ch)
+		}
+	}
+	if cfg.AllowTeamAdminApprovers && cfg.AllowUserGroupRequests {
+		if ch := p.ensureUserGroupApprovalChannelForVisibility(); ch != nil {
 			out = append(out, ch)
 		}
 	}
@@ -1081,19 +1120,21 @@ func (p *Plugin) seedTAVisibility(ch *model.Channel, userID string) {
 	if ch == nil || userID == "" {
 		return
 	}
-	if _, appErr := p.API.GetChannelMember(ch.Id, userID); appErr == nil {
+	if ch.TeamId != "" {
+		if _, appErr := p.API.CreateTeamMember(ch.TeamId, userID); appErr != nil {
+			p.API.LogDebug("TA visibility: CreateTeamMember",
+				"team_id", ch.TeamId, "user_id", userID, "error", appErr.Error())
+		}
+	}
+	// ensureSeededMember leaves hand-added members unrecorded. A new add is
+	// recorded, or rolled back if the ledger write fails.
+	if !p.ensureSeededMember(ch.Id, userID) {
+		return
+	}
+	if ch.TeamId != "" {
 		p.addChannelToPermissionsCategory(userID, ch.TeamId, ch.Id)
-		return
-	} else if !isNotFound(appErr) {
-		p.API.LogWarn("TA visibility: membership lookup failed; skipping seed",
-			"channel_id", ch.Id, "user_id", userID, "error", appErr.Error())
-		return
 	}
-	p.addUserToApprovalChannel(ch, userID)
-	if _, appErr := p.API.GetChannelMember(ch.Id, userID); appErr != nil {
-		return
-	}
-	if !p.recordSeededMember(ch.Id, userID) {
+	if !p.isTAVisibilitySeeded(ch.Id, userID) {
 		return
 	}
 	qualifies := func() bool { return p.seededTeamAdminQualifies(ch, userID) }
@@ -1332,9 +1373,14 @@ func (p *Plugin) keepSeededTeamAdminOnChannel(ch *model.Channel, approvalTeamID 
 	cfg := p.getConfiguration()
 	switch ch.Name {
 	case "mattermost-team-requests":
-		return cfg.AllowApprovalTeamAdminsForTeamRequests
+		// Toggle alone is not enough: when Approval team changes, old-team
+		// cleanup passes the previous team as approvalTeamID. Keep only when
+		// this channel lives on the currently configured Approval team.
+		return cfg.AllowApprovalTeamAdminsForTeamRequests && p.channelOnConfiguredApprovalTeam(ch)
 	case "mattermost-audit-requests":
 		return p.auditChannelMayIncludeTeamAdmins()
+	case userGroupApprovalChannelName:
+		return cfg.AllowTeamAdminApprovers && p.channelOnConfiguredApprovalTeam(ch)
 	case "mattermost-bug-reports":
 		// Reporter content is System Admin-only; never seed Team Admins.
 		return false
@@ -1351,11 +1397,27 @@ func (p *Plugin) keepSeededTeamAdminOnChannel(ch *model.Channel, approvalTeamID 
 	}
 }
 
+// channelOnConfiguredApprovalTeam reports whether ch belongs to the team named
+// in ApprovalTeam. Fail-closed when the setting is blank or the team cannot be
+// resolved — keeps old-team TA eviction honest after an Approval team change.
+func (p *Plugin) channelOnConfiguredApprovalTeam(ch *model.Channel) bool {
+	if ch == nil || strings.TrimSpace(p.getConfiguration().ApprovalTeam) == "" {
+		return false
+	}
+	team, err := p.approvalTeam()
+	if err != nil || team == nil {
+		return false
+	}
+	return ch.TeamId == team.Id
+}
+
 // evictStaleApproversFromApprovalChannel removes plugin-seeded members who are
 // no longer a System Admin or a qualifying Team Admin of teamID (role and
-// visibility toggles). Hand-added observers and cross-team approvers are left
-// alone. Walks the ledger rather than the member list, so every seeded member
-// is checked however large the channel is.
+// visibility toggles). On the audit channel, security-pool members seeded by
+// two-step reconcile are also kept — the primary and two-step sweeps share
+// that ledger. Hand-added observers and cross-team approvers are left alone.
+// Walks the ledger rather than the member list, so every seeded member is
+// checked however large the channel is.
 // approvalTeamID gates root-channel toggle checks (empty skips the gate).
 func (p *Plugin) evictStaleApproversFromApprovalChannel(ch *model.Channel, teamID, approvalTeamID string) {
 	if ch == nil || teamID == "" {
@@ -1366,6 +1428,13 @@ func (p *Plugin) evictStaleApproversFromApprovalChannel(ch *model.Channel, teamI
 		return
 	}
 	keepTeamAdmin := p.keepSeededTeamAdminOnChannel(ch, approvalTeamID)
+	keepSecurityPool := false
+	if ch.Name == "mattermost-audit-requests" {
+		switch p.getConfiguration().twoStepMode() {
+		case twoStepModeUserGroup, twoStepModeAttribute:
+			keepSecurityPool = true
+		}
+	}
 	for _, userID := range slices.Sorted(maps.Keys(seeded)) {
 		if userID == p.botUserID {
 			continue
@@ -1385,6 +1454,12 @@ func (p *Plugin) evictStaleApproversFromApprovalChannel(ch *model.Channel, teamI
 		} else if tm != nil && tm.DeleteAt == 0 && isTeamAdminMember(tm) && keepTeamAdmin {
 			continue
 		}
+		if keepSecurityPool {
+			inPool, confident := p.userInSecurityApproverPool(user)
+			if !confident || inPool {
+				continue
+			}
+		}
 		// Skip users who already left; deleting a non-member is not assumed
 		// to be a no-op.
 		if _, memErr := p.API.GetChannelMember(ch.Id, userID); memErr != nil {
@@ -1395,7 +1470,14 @@ func (p *Plugin) evictStaleApproversFromApprovalChannel(ch *model.Channel, teamI
 			continue
 		}
 		evicted, delErr := p.evictSeededMember(ch, userID, func() bool {
-			return keepTeamAdmin && p.userIsTeamAdmin(teamID, userID)
+			if keepTeamAdmin && p.userIsTeamAdmin(teamID, userID) {
+				return true
+			}
+			if keepSecurityPool {
+				inPool, ok := p.userInSecurityApproverPool(user)
+				return ok && inPool
+			}
+			return false
 		})
 		if delErr != nil {
 			p.API.LogWarn("approval channel: failed to evict demoted member",

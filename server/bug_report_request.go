@@ -155,6 +155,7 @@ func (p *Plugin) checkBugReportInput(requesterID string, category, aboutKind, ab
 		pendingKindChannel, pendingKindAdmin, pendingKindTeam, pendingKindTeamAdmin,
 		pendingKindTeamMember, pendingKindTeamGuest, pendingKindBot, pendingKindBotManage, pendingKindWebhook,
 		pendingKindBotTransfer, pendingKindWebhookTransfer,
+		pendingKindUserGroup, pendingKindUserGroupManage,
 		pendingKindAuditExport:
 		// ok
 	case requestTypeChannelAdmin:
@@ -697,6 +698,8 @@ func (p *Plugin) openBugReportDialog(triggerID string) error {
 		{Text: "Webhook", Value: pendingKindWebhook},
 		{Text: "Bot transfer / retire", Value: pendingKindBotTransfer},
 		{Text: "Webhook transfer / retire", Value: pendingKindWebhookTransfer},
+		{Text: "User group", Value: pendingKindUserGroup},
+		{Text: "User group update", Value: pendingKindUserGroupManage},
 		{Text: "Audit export", Value: pendingKindAuditExport},
 	}
 	dialog := model.Dialog{

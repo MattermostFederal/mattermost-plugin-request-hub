@@ -98,6 +98,12 @@ const (
 	// requestTypeWebhookTransfer reassigns or retires a standalone webhook,
 	// through the same two-step approval as a webhook request.
 	requestTypeWebhookTransfer = "webhook_transfer"
+	// requestTypeUserGroup creates a custom Mattermost user group. Approved by
+	// System Admins (and approval-team Team Admins when AllowTeamAdminApprovers).
+	requestTypeUserGroup = "user_group"
+	// requestTypeUserGroupManage adds or removes members, or edits the display
+	// name / description of a custom user group. Same toggle and approvers as create.
+	requestTypeUserGroupManage = "user_group_manage"
 )
 
 // channelPrefix is one entry in the admin-configured list of allowed
@@ -200,6 +206,9 @@ type configuration struct {
 	// AllowWebhookTransferRequests lets the same reassign or retire a
 	// standalone RH-managed webhook.
 	AllowWebhookTransferRequests bool
+	// AllowUserGroupRequests lets users request creation and management
+	// (add/remove members, edit metadata) of custom Mattermost user groups.
+	AllowUserGroupRequests bool
 
 	// --- 5. Multi-step approver pools (bot / webhook two-step) ---
 	// TwoStepApproverMode selects how the security reviewer is identified:
@@ -250,8 +259,8 @@ type configuration struct {
 	// --- 8. Audit ---
 	// AuditChannelDetail picks which request events are posted to the
 	// audit channel: "decisions", "lifecycle" (pre-0.8 / upgrade default) or
-	// "all" (fresh-install default). The request history and the server audit
-	// log always get every event.
+	// "all" (fresh-install default). The server audit log always gets every
+	// event. The request history gets every event about a request.
 	AuditChannelDetail string
 	// AllowDirectAuditExport lets System Admins download the audit export
 	// directly. Off by default: every export is then a request another
@@ -404,6 +413,8 @@ func (c *configuration) RequestEnabled(requestType string) bool {
 		return c.AllowBotTransferRequests
 	case requestTypeWebhookTransfer:
 		return c.AllowWebhookTransferRequests
+	case requestTypeUserGroup, requestTypeUserGroupManage:
+		return c.AllowUserGroupRequests
 	case requestTypeAuditExport:
 		return true
 	default:
@@ -1112,6 +1123,7 @@ func applyMissingSectionSchemaDefaultsWithPrior(c *configuration, stored map[str
 	setBool("AllowBugReportRequests", &c.AllowBugReportRequests, true)
 	setBool("AllowBotTransferRequests", &c.AllowBotTransferRequests, true)
 	setBool("AllowWebhookTransferRequests", &c.AllowWebhookTransferRequests, true)
+	setBool("AllowUserGroupRequests", &c.AllowUserGroupRequests, true)
 
 	setString("SecurityApproverGroup", &c.SecurityApproverGroup, defaultSecurityApproverGroup)
 	setString("SecurityApproverAttribute", &c.SecurityApproverAttribute, defaultSecurityApproverAttribute)
@@ -1201,6 +1213,7 @@ func missingSectionDefaultsPatch(c *configuration, stored map[string]any, priorI
 		"allowteamrequests", "allowteamadminrequests", "allowteammemberrequests",
 		"allowbottokenrequests", "allowwebhookrequests", "allowbugreportrequests",
 		"allowbottransferrequests", "allowwebhooktransferrequests",
+		"allowusergrouprequests",
 		"securityapprovergroup", "securityapproverattribute",
 		"botquestionnairecardfields",
 	}

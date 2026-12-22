@@ -1196,6 +1196,8 @@ var (
 		routeSubmitOutgoingWebhookWebapp,
 		routeSubmitBugReportWebapp, routeBugReportDialog,
 		routeSubmitBotTransferWebapp, routeSubmitWebhookTransferWebapp,
+		routeUserGroupDialog, routeUserGroupManageDialog,
+		routeSubmitUserGroupWebapp, routeSubmitUserGroupManage,
 	}
 	// untoggledSubmitRoutes take requests of a type with no admin toggle.
 	// A bot questionnaire renewal is taken while bot requests are off.
@@ -1205,6 +1207,7 @@ var (
 		routeSidebarCategories, routeConfig, routeBotForm, routeAuditExport, routeAuditRequests, routeAuditRequest, routeAuditBotForensic, routeAuditAccess,
 		routeMyRequests, routeTransferableAssets, routeOwnedBots, routeBotMembershipChannels, routeBotQuestionnaire, routeBotQuestionnairePDF, routeQuestionnaireTemplate, routeQuestionnaireTemplatePDF,
 		routeBotRenewals,
+		routeManageableUserGroups,
 	}
 	actionRoutes = []string{
 		routeApprove, routeDeny, routeWithdraw, routeApproveAdmin, routeDenyAdmin,
@@ -1215,6 +1218,8 @@ var (
 		routeApproveBotTransfer, routeDenyBotTransfer,
 		routeApproveWebhookTransfer, routeDenyWebhookTransfer,
 		routeApproveAuditExport, routeDenyAuditExport, routeAcknowledgeBugReport,
+		routeApproveUserGroup, routeDenyUserGroup,
+		routeApproveUserGroupManage, routeDenyUserGroupManage,
 	}
 )
 
@@ -2179,8 +2184,13 @@ func mockAuditCards(api *plugintest.API) **model.MessageAttachment {
 	api.On("GetTeamByName", "appteam").Return(&model.Team{Id: "appteam-id", Name: "appteam"}, nil)
 	api.On("GetChannelByName", "appteam-id", "mattermost-audit-requests", true).Return(pluginChannel("audit1", "mattermost-audit-requests"), nil)
 	api.On("GetConfig").Return(&model.Config{}).Maybe()
-	api.On("CreatePost", mock.MatchedBy(func(post *model.Post) bool { return post.ChannelId == "audit1" })).
-		Run(func(args mock.Arguments) { audit = extractFirstAttachment(args.Get(0).(*model.Post)) }).Return(&model.Post{}, nil)
+	api.On("CreatePost", mock.MatchedBy(func(post *model.Post) bool { return post.ChannelId == "audit1" && post.Id == "" })).
+		Run(func(args mock.Arguments) { audit = extractFirstAttachment(args.Get(0).(*model.Post)) }).
+		Return(&model.Post{Id: "audit-card", ChannelId: "audit1"}, nil).Maybe()
+	api.On("GetPost", "audit-card").Return(&model.Post{Id: "audit-card", ChannelId: "audit1", UserId: "bot-user-id"}, nil).Maybe()
+	api.On("UpdatePost", mock.MatchedBy(func(post *model.Post) bool { return post.ChannelId == "audit1" })).
+		Run(func(args mock.Arguments) { audit = extractFirstAttachment(args.Get(0).(*model.Post)) }).
+		Return(&model.Post{Id: "audit-card", ChannelId: "audit1"}, nil).Maybe()
 	return &audit
 }
 

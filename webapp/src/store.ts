@@ -33,6 +33,10 @@ export const OPEN_WEBHOOK_TRANSFER_MODAL = `${manifest.id}_open_webhook_transfer
 export const CLOSE_WEBHOOK_TRANSFER_MODAL = `${manifest.id}_close_webhook_transfer_modal`;
 export const OPEN_BOT_RENEWAL_MODAL = `${manifest.id}_open_bot_renewal_modal`;
 export const CLOSE_BOT_RENEWAL_MODAL = `${manifest.id}_close_bot_renewal_modal`;
+export const OPEN_USER_GROUP_REQUEST_MODAL = `${manifest.id}_open_user_group_request_modal`;
+export const CLOSE_USER_GROUP_REQUEST_MODAL = `${manifest.id}_close_user_group_request_modal`;
+export const OPEN_USER_GROUP_MANAGE_REQUEST_MODAL = `${manifest.id}_open_user_group_manage_request_modal`;
+export const CLOSE_USER_GROUP_MANAGE_REQUEST_MODAL = `${manifest.id}_close_user_group_manage_request_modal`;
 
 export const openRequestModal = (): Action => ({type: OPEN_REQUEST_MODAL});
 export const closeRequestModal = (): Action => ({type: CLOSE_REQUEST_MODAL});
@@ -73,6 +77,10 @@ export const openWebhookTransferModal = (): Action => ({type: OPEN_WEBHOOK_TRANS
 export const closeWebhookTransferModal = (): Action => ({type: CLOSE_WEBHOOK_TRANSFER_MODAL});
 export const openBotRenewalModal = (): Action => ({type: OPEN_BOT_RENEWAL_MODAL});
 export const closeBotRenewalModal = (): Action => ({type: CLOSE_BOT_RENEWAL_MODAL});
+export const openUserGroupRequestModal = (): Action => ({type: OPEN_USER_GROUP_REQUEST_MODAL});
+export const closeUserGroupRequestModal = (): Action => ({type: CLOSE_USER_GROUP_REQUEST_MODAL});
+export const openUserGroupManageRequestModal = (): Action => ({type: OPEN_USER_GROUP_MANAGE_REQUEST_MODAL});
+export const closeUserGroupManageRequestModal = (): Action => ({type: CLOSE_USER_GROUP_MANAGE_REQUEST_MODAL});
 
 export type PluginState = {
     modalOpen: boolean;
@@ -98,6 +106,8 @@ export type PluginState = {
     botTransferModalOpen: boolean;
     webhookTransferModalOpen: boolean;
     botRenewalModalOpen: boolean;
+    userGroupRequestModalOpen: boolean;
+    userGroupManageRequestModalOpen: boolean;
 };
 
 // GlobalState is a minimal shape of the parts of the Redux store this plugin reads. Plugin state is
@@ -221,6 +231,16 @@ export const isWebhookTransferModalOpen = (state: GlobalState): boolean => {
 export const isBotRenewalModalOpen = (state: GlobalState): boolean => {
     const pluginState = state[`plugins-${manifest.id}`] as PluginState | undefined;
     return Boolean(pluginState?.botRenewalModalOpen);
+};
+
+export const isUserGroupRequestModalOpen = (state: GlobalState): boolean => {
+    const pluginState = state[`plugins-${manifest.id}`] as PluginState | undefined;
+    return Boolean(pluginState?.userGroupRequestModalOpen);
+};
+
+export const isUserGroupManageRequestModalOpen = (state: GlobalState): boolean => {
+    const pluginState = state[`plugins-${manifest.id}`] as PluginState | undefined;
+    return Boolean(pluginState?.userGroupManageRequestModalOpen);
 };
 
 // isCurrentUserSystemAdmin is true when the logged-in user holds system_admin.
@@ -373,6 +393,8 @@ const initialState: PluginState = {
     botTransferModalOpen: false,
     webhookTransferModalOpen: false,
     botRenewalModalOpen: false,
+    userGroupRequestModalOpen: false,
+    userGroupManageRequestModalOpen: false,
 };
 
 export default function reducer(state: PluginState = initialState, action: Action): PluginState {
@@ -441,6 +463,14 @@ export default function reducer(state: PluginState = initialState, action: Actio
         return {...state, botRenewalModalOpen: true};
     case CLOSE_BOT_RENEWAL_MODAL:
         return {...state, botRenewalModalOpen: false};
+    case OPEN_USER_GROUP_REQUEST_MODAL:
+        return {...state, userGroupRequestModalOpen: true};
+    case CLOSE_USER_GROUP_REQUEST_MODAL:
+        return {...state, userGroupRequestModalOpen: false};
+    case OPEN_USER_GROUP_MANAGE_REQUEST_MODAL:
+        return {...state, userGroupManageRequestModalOpen: true};
+    case CLOSE_USER_GROUP_MANAGE_REQUEST_MODAL:
+        return {...state, userGroupManageRequestModalOpen: false};
     default:
         return state;
     }

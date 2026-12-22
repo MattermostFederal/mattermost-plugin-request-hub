@@ -26,6 +26,7 @@
             <a href="team-guest.html" data-nav="team_guest">Guest invites</a>
             <a href="bot.html" data-nav="bot">Bots</a>
             <a href="webhook.html" data-nav="webhook">Webhooks</a>
+            <a href="user-group.html" data-nav="user_group">User groups</a>
             <span class="nav-section">Also</span>
             <a href="admin.html" data-nav="configure">Configure</a>
             <a href="approving.html">Approving</a>
@@ -234,9 +235,12 @@
                 restart is needed). Use this to keep the trail with the rest of your compliance records.</li>
             <li><strong>The audit channel</strong>, <code>mattermost-audit-requests</code>, as cards people can read.
                 <em>Audit channel detail</em> in System Console → Plugins → Mattermost Request Hub picks what is
-                posted there: decisions only, every lifecycle event, or everything (the default on new installs) including refused
-                approvals and every relayed message. It changes only the channel: the history and the server audit
-                log always get every event.</li>
+                posted there: decisions only, every lifecycle event, or everything (the default on new installs)
+                including refused approvals. Each request keeps <strong>one</strong> card that is updated in
+                place (submitted → approved/denied). Ticket-thread replies are not copied into the audit
+                channel; they stay in the request channel and DM threads. It changes only the channel. The
+                server audit log always gets every event. The history gets every event about a request,
+                including those messages.</li>
         </ul>
         <p>
             If the history can't be saved, the server log has <em>failed to save request audit history</em> with the

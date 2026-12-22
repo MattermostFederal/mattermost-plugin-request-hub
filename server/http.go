@@ -97,6 +97,17 @@ const (
 	routeApproveWebhookTransfer      = "/api/v1/approve_webhook_transfer"
 	routeDenyWebhookTransfer         = "/api/v1/deny_webhook_transfer"
 	routeTransferableAssets          = "/api/v1/transferable_assets" // bots + hooks the caller may transfer/retire
+
+	// User group create + manage (hub tiles, slash command and dialogs).
+	routeUserGroupDialog        = "/api/v1/user_group_dialog"
+	routeUserGroupManageDialog  = "/api/v1/user_group_manage_dialog"
+	routeSubmitUserGroupWebapp  = "/api/v1/submit_user_group_request" //nolint:gosec // G101: API path, not a credential
+	routeSubmitUserGroupManage  = "/api/v1/submit_user_group_manage_request"
+	routeApproveUserGroup       = "/api/v1/approve_user_group"
+	routeDenyUserGroup          = "/api/v1/deny_user_group"
+	routeApproveUserGroupManage = "/api/v1/approve_user_group_manage"
+	routeDenyUserGroupManage    = "/api/v1/deny_user_group_manage"
+	routeManageableUserGroups   = "/api/v1/manageable_user_groups" // custom groups the caller can request changes to
 	// fieldPrefix is the dialog element name for the domain-prefix
 	// dropdown. Kept alongside the other field* constants in request.go.
 	fieldPrefix = "prefix"
@@ -325,6 +336,24 @@ func (p *Plugin) ServeHTTP(_ *plugin.Context, w http.ResponseWriter, r *http.Req
 		p.handleDenyWebhookTransfer(w, r)
 	case routeTransferableAssets:
 		p.handleTransferableAssets(w, r)
+	case routeUserGroupDialog:
+		p.handleUserGroupDialogSubmit(w, r)
+	case routeUserGroupManageDialog:
+		p.handleUserGroupManageDialogSubmit(w, r)
+	case routeSubmitUserGroupWebapp:
+		p.handleSubmitUserGroupWebapp(w, r)
+	case routeSubmitUserGroupManage:
+		p.handleSubmitUserGroupManageWebapp(w, r)
+	case routeApproveUserGroup:
+		p.handleDecisionClick(w, r, true, p.deciderFor(pendingKindUserGroup))
+	case routeDenyUserGroup:
+		p.handleDecisionClick(w, r, false, p.deciderFor(pendingKindUserGroup))
+	case routeApproveUserGroupManage:
+		p.handleDecisionClick(w, r, true, p.deciderFor(pendingKindUserGroupManage))
+	case routeDenyUserGroupManage:
+		p.handleDecisionClick(w, r, false, p.deciderFor(pendingKindUserGroupManage))
+	case routeManageableUserGroups:
+		p.handleManageableUserGroups(w, r)
 	case routeConfig:
 		p.handleConfig(w, r)
 	case routeBotForm:
@@ -393,6 +422,8 @@ func isPostActionPath(path string) bool {
 		routeApproveBotTransfer, routeDenyBotTransfer,
 		routeApproveWebhookTransfer, routeDenyWebhookTransfer,
 		routeApproveAuditExport, routeDenyAuditExport,
+		routeApproveUserGroup, routeDenyUserGroup,
+		routeApproveUserGroupManage, routeDenyUserGroupManage,
 		routeAcknowledgeBugReport:
 		return true
 	default:
@@ -1173,6 +1204,230 @@ func (p *Plugin) handleTeamMemberAction(w http.ResponseWriter, r *http.Request, 
 	p.handleDecisionClick(w, r, approve, p.deciderFor(pendingKindTeamMember))
 }
 
+// handleUserGroupDialogSubmit handles the interactive create-group dialog.
+func (p *Plugin) handleUserGroupDialogSubmit(w http.ResponseWriter, r *http.Request) {
+	userID, ok := requireUserID(w, r)
+	if !ok {
+		return
+	}
+	if !p.getConfiguration().RequestEnabled(requestTypeUserGroup) {
+		writeJSON(w, model.SubmitDialogResponse{Error: userGroupRequestsDisabledMsg})
+		return
+	}
+	var submission model.SubmitDialogRequest
+	if err := json.NewDecoder(r.Body).Decode(&submission); err != nil {
+		http.Error(w, "invalid request", http.StatusBadRequest)
+		return
+	}
+	if submission.Cancelled {
+		w.WriteHeader(http.StatusOK)
+		return
+	}
+	msg, err := p.submitUserGroupRequest(userID, userGroupInput{
+		DisplayName: submissionString(submission.Submission, fieldDisplayName),
+		Name:        submissionString(submission.Submission, fieldUserGroupName),
+		MemberIDs:   submissionIDList(submission.Submission, fieldUserGroupMembers),
+		Reason:      submissionString(submission.Submission, "reason"),
+	})
+	if err != nil {
+		writeJSON(w, model.SubmitDialogResponse{Error: err.Error()})
+		return
+	}
+	p.API.SendEphemeralPost(userID, &model.Post{ChannelId: submission.ChannelId, Message: msg})
+	w.WriteHeader(http.StatusOK)
+}
+
+// handleUserGroupManageDialogSubmit handles the interactive manage-group dialog.
+// Clearing a description is not possible from the dialog (an empty field means
+// "leave unchanged"); use the slash command or hub form to clear it.
+func (p *Plugin) handleUserGroupManageDialogSubmit(w http.ResponseWriter, r *http.Request) {
+	userID, ok := requireUserID(w, r)
+	if !ok {
+		return
+	}
+	if !p.getConfiguration().RequestEnabled(requestTypeUserGroupManage) {
+		writeJSON(w, model.SubmitDialogResponse{Error: userGroupRequestsDisabledMsg})
+		return
+	}
+	var submission model.SubmitDialogRequest
+	if err := json.NewDecoder(r.Body).Decode(&submission); err != nil {
+		http.Error(w, "invalid request", http.StatusBadRequest)
+		return
+	}
+	if submission.Cancelled {
+		w.WriteHeader(http.StatusOK)
+		return
+	}
+	groupID := submission.State
+	if groupID == "" {
+		groupID = submissionString(submission.Submission, fieldUserGroupID)
+	}
+	description := submissionString(submission.Submission, fieldUserGroupDescription)
+	in := userGroupManageInput{
+		GroupID:        groupID,
+		Action:         submissionString(submission.Submission, fieldUserGroupAction),
+		NomineeIDs:     submissionIDList(submission.Submission, fieldUserGroupMembers),
+		NewDisplayName: submissionString(submission.Submission, fieldDisplayName),
+		NewDescription: description,
+		SetDescription: strings.TrimSpace(description) != "",
+		Reason:         submissionString(submission.Submission, "reason"),
+	}
+	msg, err := p.submitUserGroupManageRequest(userID, in)
+	if err != nil {
+		writeJSON(w, model.SubmitDialogResponse{Error: err.Error()})
+		return
+	}
+	p.API.SendEphemeralPost(userID, &model.Post{ChannelId: submission.ChannelId, Message: msg})
+	w.WriteHeader(http.StatusOK)
+}
+
+// handleSubmitUserGroupWebapp is the REST submit for the create-group hub form.
+func (p *Plugin) handleSubmitUserGroupWebapp(w http.ResponseWriter, r *http.Request) {
+	userID, ok := requireUserID(w, r)
+	if !ok {
+		return
+	}
+	if !p.getConfiguration().RequestEnabled(requestTypeUserGroup) {
+		writeJSON(w, map[string]string{"error": userGroupRequestsDisabledMsg})
+		return
+	}
+	var payload struct {
+		DisplayName string   `json:"display_name"`
+		Name        string   `json:"name"`
+		Description string   `json:"description"`
+		Members     []string `json:"members"` // usernames
+		Reason      string   `json:"reason"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&payload); err != nil {
+		http.Error(w, "invalid request body", http.StatusBadRequest)
+		return
+	}
+	memberIDs, resolveErr := p.resolveUsernameList(payload.Members)
+	if resolveErr != nil {
+		writeJSON(w, map[string]string{"error": resolveErr.Error()})
+		return
+	}
+	msg, err := p.submitUserGroupRequest(userID, userGroupInput{
+		DisplayName: payload.DisplayName,
+		Name:        payload.Name,
+		Description: payload.Description,
+		MemberIDs:   memberIDs,
+		Reason:      payload.Reason,
+	})
+	if err != nil {
+		writeJSON(w, map[string]string{"error": err.Error()})
+		return
+	}
+	writeJSON(w, map[string]string{"message": msg})
+}
+
+// handleSubmitUserGroupManageWebapp is the REST submit for the manage-group hub form.
+func (p *Plugin) handleSubmitUserGroupManageWebapp(w http.ResponseWriter, r *http.Request) {
+	userID, ok := requireUserID(w, r)
+	if !ok {
+		return
+	}
+	if !p.getConfiguration().RequestEnabled(requestTypeUserGroupManage) {
+		writeJSON(w, map[string]string{"error": userGroupRequestsDisabledMsg})
+		return
+	}
+	var payload struct {
+		GroupID        string   `json:"group_id"`
+		Action         string   `json:"action"`
+		Nominees       []string `json:"nominees"` // usernames
+		NewDisplayName string   `json:"new_display_name"`
+		NewDescription string   `json:"new_description"`
+		SetDescription bool     `json:"set_description"`
+		Reason         string   `json:"reason"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&payload); err != nil {
+		http.Error(w, "invalid request body", http.StatusBadRequest)
+		return
+	}
+	nomineeIDs, resolveErr := p.resolveUsernameList(payload.Nominees)
+	if resolveErr != nil {
+		writeJSON(w, map[string]string{"error": resolveErr.Error()})
+		return
+	}
+	msg, err := p.submitUserGroupManageRequest(userID, userGroupManageInput{
+		GroupID:        payload.GroupID,
+		Action:         payload.Action,
+		NomineeIDs:     nomineeIDs,
+		NewDisplayName: payload.NewDisplayName,
+		NewDescription: payload.NewDescription,
+		SetDescription: payload.SetDescription,
+		Reason:         payload.Reason,
+	})
+	if err != nil {
+		writeJSON(w, map[string]string{"error": err.Error()})
+		return
+	}
+	writeJSON(w, map[string]string{"message": msg})
+}
+
+// handleManageableUserGroups lists active custom user groups for the manage
+// picker. Empty when the feature is off or the caller is a guest.
+func (p *Plugin) handleManageableUserGroups(w http.ResponseWriter, r *http.Request) {
+	userID, ok := requireUserID(w, r)
+	if !ok {
+		return
+	}
+	type groupDTO struct {
+		ID          string `json:"id"`
+		Name        string `json:"name"`
+		DisplayName string `json:"display_name"`
+	}
+	out := []groupDTO{}
+	if !p.getConfiguration().RequestEnabled(requestTypeUserGroupManage) {
+		writeJSON(w, out)
+		return
+	}
+	user, appErr := p.API.GetUser(userID)
+	if appErr != nil || user == nil || user.IsGuest() {
+		writeJSON(w, out)
+		return
+	}
+	source := model.GroupSourceCustom
+	var pool *model.Group
+	cfg := p.getConfiguration()
+	// Only look up the pool when a custom group can be the security pool —
+	// resolveApproverGroup logs on every miss, and ApproverGroupName always
+	// has a default even outside usergroup mode.
+	if cfg.AllowCustomApproverGroups && cfg.twoStepMode() == twoStepModeUserGroup {
+		if name := strings.TrimSpace(cfg.approverGroupName(stepSecurity)); name != "" {
+			pool, _, _ = p.lookupApproverGroup(name)
+		}
+	}
+	for page := 0; ; page++ {
+		groups, listErr := p.API.GetGroups(page, userGroupListPageSize, model.GroupSearchOpts{Source: source}, nil)
+		if listErr != nil {
+			p.API.LogWarn("failed to list user groups", "error", listErr.Error())
+			http.Error(w, "failed to list user groups", http.StatusInternalServerError)
+			return
+		}
+		for _, g := range groups {
+			if g == nil || g.DeleteAt != 0 {
+				continue
+			}
+			// Security pool membership is managed in System Console only.
+			// Pool id was resolved once above; reserved-name covers a renamed
+			// custom pool without repeating lookupApproverGroup per group.
+			if pool != nil && g.Id == pool.Id {
+				continue
+			}
+			if p.reservedSecurityApproverGroupName(g.GetName()) ||
+				p.reservedSecurityApproverGroupName(g.DisplayName) {
+				continue
+			}
+			out = append(out, groupDTO{ID: g.Id, Name: g.GetName(), DisplayName: g.DisplayName})
+		}
+		if len(groups) < userGroupListPageSize {
+			break
+		}
+	}
+	writeJSON(w, out)
+}
+
 func (p *Plugin) handleTeamGuestDialogSubmit(w http.ResponseWriter, r *http.Request) {
 	userID, ok := requireUserID(w, r)
 	if !ok {
@@ -1414,6 +1669,8 @@ func (p *Plugin) handleConfig(w http.ResponseWriter, r *http.Request) {
 		requestTypeBugReport:       config.RequestEnabled(requestTypeBugReport),
 		requestTypeBotTransfer:     config.RequestEnabled(requestTypeBotTransfer),
 		requestTypeWebhookTransfer: config.RequestEnabled(requestTypeWebhookTransfer),
+		requestTypeUserGroup:       config.RequestEnabled(requestTypeUserGroup),
+		requestTypeUserGroupManage: config.RequestEnabled(requestTypeUserGroupManage),
 		"enable_mcp":               config.EnableMCP,
 	}
 	// Omit is_system_admin when GetUser fails so help nav stays fail-open

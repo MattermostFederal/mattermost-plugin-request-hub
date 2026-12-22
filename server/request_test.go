@@ -40,6 +40,7 @@ func newTestPlugin(api *plugintest.API) *Plugin {
 		AllowBugReportRequests:       true,
 		AllowBotTransferRequests:     true,
 		AllowWebhookTransferRequests: true,
+		AllowUserGroupRequests:       true,
 		// Most handler tests act as a System Admin. system_admin mode lets
 		// that actor cover both two-step stamps; attribute/usergroup suites
 		// set their mode explicitly.
@@ -55,7 +56,9 @@ func newTestPlugin(api *plugintest.API) *Plugin {
 func decisionCardsOnly(p *Plugin) func(auditEntry, auditEventSpec) {
 	return func(e auditEntry, spec auditEventSpec) {
 		if spec.level == auditLevelDecisions {
-			p.postAuditCard(spec.card, exerciseLabel(e.Exercise)+strings.TrimSpace(e.Note), e.ThreadPostID)
+			// Empty requestID: decision fixtures only assert card content via
+			// CreatePost, not the production one-card-per-request upsert path.
+			p.postAuditCard(spec.card, exerciseLabel(e.Exercise)+strings.TrimSpace(e.Note), e.ThreadPostID, "")
 		}
 	}
 }
@@ -288,6 +291,7 @@ func stubLogLevels(api *plugintest.API) {
 		"allowbugreportrequests":       true,
 		"allowbottransferrequests":     true,
 		"allowwebhooktransferrequests": true,
+		"allowusergrouprequests":       true,
 		"securityapprovergroup":        defaultSecurityApproverGroup,
 		"securityapproverattribute":    defaultSecurityApproverAttribute,
 	}).Maybe()

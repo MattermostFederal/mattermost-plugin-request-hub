@@ -20,6 +20,11 @@ import (
 // those by prefix. History is never deleted.
 const kvHistoryPrefix = "history_"
 
+// kvAuditCardPrefix maps a request to its single audit-channel card:
+// audit_card_{requestID} → post ID. Lifecycle events UpdatePost that card
+// instead of CreatePost-ing a new one each time.
+const kvAuditCardPrefix = "audit_card_"
+
 // historyUpdateAttempts bounds the compare-and-set retries when two events
 // for the same request land at once. More than the pending list's, since
 // ticket thread messages can arrive in bursts from several nodes.
@@ -124,24 +129,32 @@ type auditEventSpec struct {
 }
 
 var auditEventSpecs = map[string]auditEventSpec{
-	eventSubmitted:                 {status: historyPending, card: auditSubmitted, level: auditLevelLifecycle},
-	eventSubmitFailed:              {status: historyFailed, card: auditFailed, level: auditLevelLifecycle, failed: true},
-	eventSubmitRefused:             {level: auditNever, failed: true},
-	eventStepApproved:              {card: auditStepApproved, level: auditLevelLifecycle},
-	eventApproved:                  {status: historyApproved, card: auditApproved, level: auditLevelDecisions},
-	eventApprovedPartial:           {status: historyApproved, card: auditPartial, level: auditLevelDecisions},
-	eventDenied:                    {status: historyDenied, card: auditDenied, level: auditLevelDecisions},
-	eventWithdrawn:                 {status: historyWithdrawn, card: auditWithdrawn, level: auditLevelDecisions},
-	eventAcknowledged:              {status: historyAcknowledged, card: auditAcknowledged, level: auditLevelDecisions},
-	eventExpired:                   {status: historyExpired, card: auditExpired, level: auditLevelDecisions},
-	eventApproveFailed:             {card: auditFailed, level: auditLevelLifecycle, failed: true},
-	eventLost:                      {status: historyLost, card: auditFailed, level: auditLevelLifecycle, failed: true},
-	eventUndelivered:               {status: historyFailed, card: auditFailed, level: auditLevelLifecycle, failed: true},
-	eventClosedAfterTeardown:       {status: historyClosed, card: auditNote, level: auditLevelLifecycle},
-	eventReconciled:                {status: historyClosed, card: auditNote, level: auditLevelDecisions},
-	eventDecisionRefused:           {card: auditRefused, level: auditLevelAll, failed: true, existingOnly: true},
-	eventMessageRelayed:            {card: auditMessage, level: auditLevelAll},
-	eventMessageDropped:            {card: auditRefused, level: auditLevelAll, failed: true},
+	eventSubmitted:       {status: historyPending, card: auditSubmitted, level: auditLevelLifecycle},
+	eventSubmitFailed:    {status: historyFailed, card: auditFailed, level: auditLevelLifecycle, failed: true},
+	eventSubmitRefused:   {level: auditNever, failed: true},
+	eventStepApproved:    {card: auditStepApproved, level: auditLevelLifecycle},
+	eventApproved:        {status: historyApproved, card: auditApproved, level: auditLevelDecisions},
+	eventApprovedPartial: {status: historyApproved, card: auditPartial, level: auditLevelDecisions},
+	eventDenied:          {status: historyDenied, card: auditDenied, level: auditLevelDecisions},
+	eventWithdrawn:       {status: historyWithdrawn, card: auditWithdrawn, level: auditLevelDecisions},
+	eventAcknowledged:    {status: historyAcknowledged, card: auditAcknowledged, level: auditLevelDecisions},
+	eventExpired:         {status: historyExpired, card: auditExpired, level: auditLevelDecisions},
+	// Approve/attach failures on a still-pending request are side notes: they
+	// must not raise the one-card rank above Submitted/Step (see postAuditCard).
+	eventApproveFailed: {card: auditFailedNote, level: auditLevelLifecycle, failed: true},
+	eventLost:          {status: historyLost, card: auditFailed, level: auditLevelLifecycle, failed: true},
+	eventUndelivered:   {status: historyFailed, card: auditFailed, level: auditLevelLifecycle, failed: true},
+	// Terminal close: update the one card (rank 30), never a side note that
+	// would leave "Submitted" as the root title or drop when no card exists.
+	eventClosedAfterTeardown: {status: historyClosed, card: auditClosed, level: auditLevelLifecycle},
+	eventReconciled:          {status: historyClosed, card: auditClosed, level: auditLevelDecisions},
+	eventDecisionRefused:     {card: auditRefused, level: auditLevelAll, failed: true, existingOnly: true},
+	// Ticket-thread replies already live in the request channel (and DM) thread.
+	// Keep them in history + server audit log, but never re-post them as audit-
+	// channel cards — that duplicates conversation and is especially noisy after
+	// a ticket is closed.
+	eventMessageRelayed:            {level: auditNever},
+	eventMessageDropped:            {level: auditNever, failed: true},
 	eventTokenReminder:             {card: auditNote, level: auditLevelLifecycle},
 	eventTokenTrackingEnded:        {card: auditNote, level: auditLevelLifecycle},
 	eventTokenPostDeleted:          {card: auditNote, level: auditLevelLifecycle},
@@ -151,7 +164,7 @@ var auditEventSpecs = map[string]auditEventSpec{
 	eventAuditExported:             {level: auditNever},
 	eventAuditBotForensicViewed:    {level: auditNever},
 	eventQuestionnaireAttached:     {card: auditNote, level: auditLevelAll},
-	eventQuestionnaireAttachFailed: {card: auditFailed, level: auditLevelLifecycle, failed: true},
+	eventQuestionnaireAttachFailed: {card: auditFailedNote, level: auditLevelLifecycle, failed: true},
 	// A template change is rare and changes what every later bot request
 	// is asked, so it is posted at the lowest detail level.
 	eventQuestionnaireTemplateChanged: {card: auditNote, level: auditLevelLifecycle},
@@ -268,7 +281,7 @@ func (p *Plugin) recordEvent(e auditEntry) {
 		text = strings.TrimSpace(e.CardText)
 	}
 	if spec.level != auditNever && spec.level <= p.getConfiguration().AuditChannelLevel() && text != "" {
-		p.postAuditCard(spec.card, exerciseLabel(e.Exercise)+text, e.ThreadPostID)
+		p.postAuditCard(spec.card, exerciseLabel(e.Exercise)+text, e.ThreadPostID, e.RequestID)
 	}
 }
 
@@ -556,6 +569,10 @@ func kindLabel(kind string) string {
 		return "audit export"
 	case pendingKindBugReport:
 		return "bug/feedback report"
+	case pendingKindUserGroup:
+		return "user group"
+	case pendingKindUserGroupManage:
+		return "user group update"
 	default:
 		return kind
 	}

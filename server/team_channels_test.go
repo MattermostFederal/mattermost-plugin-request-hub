@@ -463,6 +463,13 @@ func TestUserHasJoinedTeam_NoOpWhenFeatureDisabled(t *testing.T) {
 // visibility channels (root/team/audit), never bot/webhook pools.
 func TestSyncPrimaryTeamAdminVisibility_SeedsAllPrimaryChannels(t *testing.T) {
 	api := &plugintest.API{}
+	// Ledger stubs before stubLogs so they beat the catch-all empty KVGet.
+	for _, id := range []string{"ch-root", "ch-team", "ch-audit"} {
+		api.On("KVGet", taVisibilitySeededKey(id)).Return(nil, nil).Once()
+		api.On("KVCompareAndSet", taVisibilitySeededKey(id), []byte(nil), []byte(`["u_tadmin"]`)).Return(true, nil).Once()
+		api.On("KVGet", taVisibilitySeededKey(id)).Return([]byte(`["u_tadmin"]`), nil).Maybe()
+		api.On("KVCompareAndSet", taVisibilitySeededKey(id), mock.Anything, mock.Anything).Return(true, nil).Maybe()
+	}
 	stubLogs(api)
 	defer api.AssertExpectations(t)
 	p := newTestPlugin(api)
@@ -486,6 +493,9 @@ func TestSyncPrimaryTeamAdminVisibility_SeedsAllPrimaryChannels(t *testing.T) {
 	}
 	// Bug reports is System Admin-only — looked up for eviction, never seeded for TAs.
 	api.On("GetChannelByName", "team-hq", "mattermost-bug-reports", true).Return(nil, testAppErr("missing")).Maybe()
+	// User groups: AllowUserGroupRequests is off here, so it's looked up for
+	// eviction but never seeded.
+	api.On("GetChannelByName", "team-hq", "mattermost-usergroup-requests", true).Return(nil, testAppErr("missing")).Maybe()
 
 	api.On("GetTeamMembers", "team-hq", 0, 200).Return([]*model.TeamMember{
 		{TeamId: "team-hq", UserId: "u_tadmin", SchemeAdmin: true},
@@ -493,14 +503,14 @@ func TestSyncPrimaryTeamAdminVisibility_SeedsAllPrimaryChannels(t *testing.T) {
 	}, nil)
 
 	api.On("CreateTeamMember", "team-hq", "u_tadmin").Return(&model.TeamMember{}, nil).Maybe()
-	// Post-seed eligibility re-check.
-	api.On("GetTeamMember", "team-hq", "u_tadmin").Return(&model.TeamMember{TeamId: "team-hq", UserId: "u_tadmin", SchemeAdmin: true}, nil)
+	api.On("GetTeamMember", "team-hq", "u_tadmin").Return(&model.TeamMember{TeamId: "team-hq", UserId: "u_tadmin", SchemeAdmin: true}, nil).Maybe()
+	api.On("GetUser", "u_tadmin").Return(&model.User{Id: "u_tadmin", Username: "tadmin"}, nil).Maybe()
 	notFound := model.NewAppError("test", "not_found", nil, "", http.StatusNotFound)
 	for _, id := range []string{"ch-root", "ch-team", "ch-audit"} {
-		// Not a member yet → seed adds and marks; confirm membership after add.
 		api.On("GetChannelMember", id, "u_tadmin").Return(nil, notFound).Once()
 		api.On("AddChannelMember", id, "u_tadmin").Return(&model.ChannelMember{}, nil)
-		api.On("GetChannelMember", id, "u_tadmin").Return(&model.ChannelMember{UserId: "u_tadmin"}, nil).Once()
+		// Eviction pass may re-check membership for ledger entries.
+		api.On("GetChannelMember", id, "u_tadmin").Return(&model.ChannelMember{UserId: "u_tadmin"}, nil).Maybe()
 	}
 	api.On("GetChannelSidebarCategories", "u_tadmin", "team-hq").Return(&model.OrderedSidebarCategories{
 		Categories: []*model.SidebarCategoryWithChannels{{
@@ -508,14 +518,7 @@ func TestSyncPrimaryTeamAdminVisibility_SeedsAllPrimaryChannels(t *testing.T) {
 			Channels:    []string{"ch-root", "ch-team", "ch-audit"},
 		}},
 	}, nil).Maybe()
-	// forceTicketChannelCategory for team-requests walks System Admins.
 	api.On("GetUsers", mock.Anything).Return([]*model.User{}, nil).Maybe()
-	// Eviction pass after seed: empty ledgers skip member paging.
-	for _, id := range []string{"ch-root", "ch-team", "ch-audit"} {
-		api.On("KVGet", taVisibilitySeededKey(id)).Return(nil, nil).Maybe()
-		api.On("KVCompareAndSet", taVisibilitySeededKey(id), mock.Anything, mock.Anything).Return(true, nil).Maybe()
-		api.On("GetChannelMembers", id, 0, 100).Return(model.ChannelMembers{}, nil).Maybe()
-	}
 	stubNoOpenRequests(api)
 
 	p.syncPrimaryTeamAdminVisibility()
@@ -552,6 +555,7 @@ func TestEvictStalePrimaryTeamAdminChannelMembers_RemovesDemoted(t *testing.T) {
 	api.On("GetChannelByName", "team-hq", "mattermost-team-requests", true).Return(teamCh, nil)
 	api.On("GetChannelByName", "team-hq", "mattermost-audit-requests", true).Return(audit, nil)
 	api.On("GetChannelByName", "team-hq", "mattermost-bug-reports", true).Return(nil, testAppErr("missing")).Maybe()
+	api.On("GetChannelByName", "team-hq", "mattermost-usergroup-requests", true).Return(nil, testAppErr("missing")).Maybe()
 	api.On("GetUsers", mock.Anything).Return([]*model.User{}, nil).Maybe()
 
 	// Only root has a demoted member; team/audit have empty ledgers.
@@ -597,6 +601,7 @@ func TestEvictStalePrimaryTeamAdminChannelMembers_ToggleOffEvictsSeededTeamAdmin
 	api.On("GetChannelByName", "team-hq", "mattermost-team-requests", true).Return(nil, testAppErr("missing"))
 	api.On("GetChannelByName", "team-hq", "mattermost-audit-requests", true).Return(nil, testAppErr("missing"))
 	api.On("GetChannelByName", "team-hq", "mattermost-bug-reports", true).Return(nil, testAppErr("missing"))
+	api.On("GetChannelByName", "team-hq", "mattermost-usergroup-requests", true).Return(nil, testAppErr("missing")).Maybe()
 
 	api.On("GetChannelMember", "ch-root", "still-admin").Return(&model.ChannelMember{UserId: "still-admin"}, nil).Once()
 	api.On("GetChannelMember", "ch-root", "still-admin").Return(nil, notFoundErr()).Maybe()
@@ -753,6 +758,12 @@ func TestReconcilePrimaryTeamAdminVisibilityForUser_DoesNotEvictNonAdminOnLogin(
 
 func TestUserHasJoinedTeam_SeedsPrimaryTicketChannelsWhenApprovalTeamAdmin(t *testing.T) {
 	api := &plugintest.API{}
+	for _, id := range []string{"ch-root", "ch-team", "ch-audit"} {
+		api.On("KVGet", taVisibilitySeededKey(id)).Return(nil, nil).Once()
+		api.On("KVCompareAndSet", taVisibilitySeededKey(id), []byte(nil), []byte(`["u_ta"]`)).Return(true, nil).Once()
+		api.On("KVGet", taVisibilitySeededKey(id)).Return([]byte(`["u_ta"]`), nil).Maybe()
+		api.On("KVCompareAndSet", taVisibilitySeededKey(id), mock.Anything, mock.Anything).Return(true, nil).Maybe()
+	}
 	stubLogs(api)
 	defer api.AssertExpectations(t)
 	p := newTestPlugin(api)
@@ -779,15 +790,12 @@ func TestUserHasJoinedTeam_SeedsPrimaryTicketChannelsWhenApprovalTeamAdmin(t *te
 	api.On("GetChannelByName", "team-hq", "mattermost-bug-reports", true).Return(nil, testAppErr("missing")).Maybe()
 	api.On("GetTeamMember", "team-hq", "u_ta").Return(&model.TeamMember{
 		TeamId: "team-hq", UserId: "u_ta", SchemeAdmin: true,
-	}, nil)
+	}, nil).Maybe()
 	api.On("CreateTeamMember", "team-hq", "u_ta").Return(&model.TeamMember{}, nil).Maybe()
 	notFound := model.NewAppError("test", "not_found", nil, "", http.StatusNotFound)
 	for _, id := range []string{"ch-root", "ch-team", "ch-audit"} {
 		api.On("GetChannelMember", id, "u_ta").Return(nil, notFound).Once()
 		api.On("AddChannelMember", id, "u_ta").Return(&model.ChannelMember{}, nil)
-		api.On("GetChannelMember", id, "u_ta").Return(&model.ChannelMember{UserId: "u_ta"}, nil).Once()
-		api.On("KVGet", taVisibilitySeededKey(id)).Return(nil, nil).Maybe()
-		api.On("KVCompareAndSet", taVisibilitySeededKey(id), mock.Anything, mock.Anything).Return(true, nil).Maybe()
 	}
 	api.On("GetChannelSidebarCategories", "u_ta", "team-hq").Return(&model.OrderedSidebarCategories{
 		Categories: []*model.SidebarCategoryWithChannels{{
@@ -1136,20 +1144,32 @@ func TestKeepSeededTeamAdminOnChannel_PerTeamKeepsApprovalTeamTAs(t *testing.T) 
 }
 
 func TestKeepSeededTeamAdminOnChannel_TeamRequestsAndAuditBranches(t *testing.T) {
-	teamCh := &model.Channel{Id: "team", TeamId: "hq", Name: "mattermost-team-requests"}
-	audit := &model.Channel{Id: "audit", TeamId: "hq", Name: "mattermost-audit-requests"}
+	teamCh := &model.Channel{Id: "team", TeamId: "team-hq", Name: "mattermost-team-requests"}
+	ugCh := &model.Channel{Id: "ug", TeamId: "team-hq", Name: userGroupApprovalChannelName}
+	oldUg := &model.Channel{Id: "ug-old", TeamId: "team-old", Name: userGroupApprovalChannelName}
+	audit := &model.Channel{Id: "audit", TeamId: "team-hq", Name: "mattermost-audit-requests"}
 
-	p, _ := logOnlyPlugin(&configuration{})
-	require.False(t, p.keepSeededTeamAdminOnChannel(teamCh, "hq"))
-	require.False(t, p.keepSeededTeamAdminOnChannel(audit, "hq"))
+	p, api := logOnlyPlugin(&configuration{})
+	require.False(t, p.keepSeededTeamAdminOnChannel(teamCh, "team-hq"))
+	require.False(t, p.keepSeededTeamAdminOnChannel(audit, "team-hq"))
 
-	p.setConfiguration(&configuration{AllowApprovalTeamAdminsForTeamRequests: true})
-	require.True(t, p.keepSeededTeamAdminOnChannel(teamCh, "hq"))
-	require.True(t, p.keepSeededTeamAdminOnChannel(audit, "hq"))
+	p.setConfiguration(&configuration{
+		ApprovalTeam:                           "hq",
+		AllowApprovalTeamAdminsForTeamRequests: true,
+	})
+	api.On("GetTeamByName", "hq").Return(&model.Team{Id: "team-hq", Name: "hq"}, nil).Maybe()
+	stubApprovalTeamRecord(api)
+	require.True(t, p.keepSeededTeamAdminOnChannel(teamCh, "team-hq"))
+	require.True(t, p.keepSeededTeamAdminOnChannel(audit, "team-hq"))
 
-	p.setConfiguration(&configuration{AllowTeamAdminApprovers: true})
-	require.False(t, p.keepSeededTeamAdminOnChannel(teamCh, "hq"))
-	require.True(t, p.keepSeededTeamAdminOnChannel(audit, "hq"))
+	p.setConfiguration(&configuration{
+		ApprovalTeam:            "hq",
+		AllowTeamAdminApprovers: true,
+	})
+	require.False(t, p.keepSeededTeamAdminOnChannel(teamCh, "team-hq"))
+	require.True(t, p.keepSeededTeamAdminOnChannel(ugCh, "team-old"))   // current approval team
+	require.False(t, p.keepSeededTeamAdminOnChannel(oldUg, "team-old")) // previous approval team
+	require.True(t, p.keepSeededTeamAdminOnChannel(audit, "team-hq"))
 }
 
 // A required strip that already finished must not run again after restart /

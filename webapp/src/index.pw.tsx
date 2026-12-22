@@ -57,6 +57,7 @@ test.describe('plugin entry point', () => {
             'RequestBugReportModal',
             'TransferModal',
             'RenewBotQuestionnaireModal',
+            'RequestUserGroupModal',
         ]);
         expect(r.called.filter((c) => c === 'registerChannelHeaderButtonAction')).toHaveLength(1);
         expect(r.menus.map((m) => m.text)).toEqual([
@@ -91,6 +92,7 @@ test.describe('plugin entry point', () => {
             'AllowBugReportRequests',
             'AllowBotTransferRequests',
             'AllowWebhookTransferRequests',
+            'AllowUserGroupRequests',
             'ExerciseScenarioJSON',
         ]);
         expect(r.called).toContain('registerAdminConsoleCustomSection');
@@ -159,7 +161,7 @@ test.describe('plugin entry point', () => {
         const r = await recorded(page);
         expect(r.errors).toEqual(['[channel-requests] channel-header button failed to initialize']);
         expect(r.menus).toHaveLength(9);
-        expect(r.adminSettings).toHaveLength(21);
+        expect(r.adminSettings).toHaveLength(22);
     });
 
     test('skips the admin console settings on servers without them', async ({mount, page}) => {

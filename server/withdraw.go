@@ -105,6 +105,11 @@ func (p *Plugin) decideWithdraw(actingUserID, requestID, clickedPostID string) d
 	} else {
 		p.releasePending(kind, requesterID, requestID)
 	}
+	if kind == pendingKindUserGroupManage {
+		if r, ok := rec.(*userGroupManageRequest); ok {
+			p.releaseUserGroupManageSlot(r.GroupID, requestID)
+		}
+	}
 
 	summary := p.summarize(p.getConfiguration(), kind, rec)
 	note := fmt.Sprintf("@%s withdrew their %s request", actingUser.Username, aKind(kind))

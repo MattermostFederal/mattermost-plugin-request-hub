@@ -32,6 +32,10 @@ const (
 	pendingKindBotTransfer = requestTypeBotTransfer
 	// pendingKindWebhookTransfer reassigns or retires a standalone webhook.
 	pendingKindWebhookTransfer = requestTypeWebhookTransfer
+	// pendingKindUserGroup creates a custom user group.
+	pendingKindUserGroup = requestTypeUserGroup
+	// pendingKindUserGroupManage manages a custom user group's members/metadata.
+	pendingKindUserGroupManage = requestTypeUserGroupManage
 
 	// pendingUpdateAttempts bounds the compare-and-set retries when the
 	// same user's list is being updated at the same time.
@@ -158,6 +162,20 @@ var pendingKinds = map[string]pendingKindInfo{
 		newRecord: func() storedRequest { return &webhookTransferRequest{} },
 		duplicate: func(string) error {
 			return errors.New("there's already a pending transfer/retire ticket for this webhook")
+		},
+	},
+	pendingKindUserGroup: {
+		kvPrefix:  kvUserGroupRequestPrefix,
+		newRecord: func() storedRequest { return &userGroupRequest{} },
+		duplicate: func(key string) error {
+			return errors.Errorf("you already have a pending request for a user group named %s", key)
+		},
+	},
+	pendingKindUserGroupManage: {
+		kvPrefix:  kvUserGroupManageRequestPrefix,
+		newRecord: func() storedRequest { return &userGroupManageRequest{} },
+		duplicate: func(string) error {
+			return errors.New("there's already a pending manage ticket for this user group")
 		},
 	},
 }
