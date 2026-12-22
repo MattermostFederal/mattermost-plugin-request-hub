@@ -347,6 +347,85 @@ func TestSweepRenewals_TurningTheRequirementOffMidSweepStopsDeactivation(t *test
 	require.Len(t, env.dmsTo("u_req"), 1, "no reminder either")
 }
 
+func TestSweepRenewals_ARenewalUnderReviewOutlivesTurningTheRequirementOff(t *testing.T) {
+	env := newRenewalEnv(t, true, 1)
+	stubRenewalQueue(env)
+	env.addBot(t, rnBotID, nil)
+	env.sweep(rnT0)
+	_, err := env.p.submitBotRenewalRequest("u_req", rnBotID, stageRenewal(t, env, "u_req", sha256Hex(defaultQuestionnairePDF)))
+	require.NoError(t, err)
+	claim := env.index(t, rnBotID).Renewal.PendingRequestID
+
+	setRequired := func(on bool) {
+		cfg := *env.p.getConfiguration()
+		cfg.BotQuestionnaireRequired = on
+		env.p.setConfiguration(&cfg)
+	}
+	setRequired(false)
+	env.sweep(rnT0.Add(time.Hour))
+	r := env.index(t, rnBotID).Renewal
+	require.NotNil(t, r, "the claim is kept")
+	require.Equal(t, claim, r.PendingRequestID)
+	require.Zero(t, r.DueSince, "the deadline is not")
+
+	setRequired(true)
+	env.sweep(rnT0.Add(2 * time.Hour))
+	r = env.index(t, rnBotID).Renewal
+	require.Equal(t, claim, r.PendingRequestID)
+	require.NotZero(t, r.Deadline, "a fresh grace period")
+	env.sweep(rnT0.Add(96 * time.Hour))
+	require.Empty(t, env.toggles, "not deactivated while its renewal is under review")
+}
+
+func TestSweepRenewals_ARenewalPeriodOfZeroStopsDeactivation(t *testing.T) {
+	env := newRenewalEnv(t, true, 1)
+	env.addBot(t, rnBotID, nil)
+	env.sweep(rnT0)
+	deadline := env.index(t, rnBotID).Renewal.Deadline
+	require.NotZero(t, deadline)
+
+	cfg := *env.p.getConfiguration()
+	cfg.renewalDays = 0
+	env.p.setConfiguration(&cfg)
+	env.sweep(rnT0.Add(48 * time.Hour))
+	require.Empty(t, env.toggles, "0 means never deactivate, even past a deadline already set")
+	require.Contains(t, env.dmsTo("u_req")[len(env.dmsTo("u_req"))-1], "Reminder:", "reminders go on")
+
+	// A bot found due while it was 0 gets a deadline once it isn't.
+	fresh := newRenewalEnv(t, true, 0)
+	fresh.addBot(t, rnBotID, nil)
+	fresh.sweep(rnT0)
+	require.Zero(t, fresh.index(t, rnBotID).Renewal.Deadline)
+	cfg = *fresh.p.getConfiguration()
+	cfg.renewalDays = 2
+	fresh.p.setConfiguration(&cfg)
+	at := rnT0.Add(24 * time.Hour)
+	fresh.sweep(at)
+	require.Equal(t, at.Add(48*time.Hour).UnixMilli(), fresh.index(t, rnBotID).Renewal.Deadline)
+}
+
+func TestSweepRenewals_ARenewalSubmittedDuringDeactivationStopsIt(t *testing.T) {
+	env := newRenewalEnv(t, true, 1)
+	env.addBot(t, rnBotID, nil)
+	env.sweep(rnT0)
+	claim := rnT0.Add(48 * time.Hour).UnixMilli()
+	require.NoError(t, env.p.mutateBotIndex(rnBotID, func(e *botIndexEntry) error {
+		e.Renewal.DeactivatingAt = claim
+		return nil
+	}))
+	// The owner submits after the sweep claimed the deactivation, before
+	// the bot is turned off.
+	renewalAwaitingFinal(t, env)
+	row := *env.index(t, rnBotID)
+
+	env.p.carryOutRenewal(renewalAction{deactivate: true, entry: row, activeSHA: sha256Hex(defaultQuestionnairePDF)}, "svcbot")
+
+	require.Empty(t, env.toggles)
+	r := env.index(t, rnBotID).Renewal
+	require.Zero(t, r.DeactivatingAt, "the claim is dropped")
+	require.Equal(t, "r1", r.PendingRequestID)
+}
+
 func TestSweepRenewals_UndoesAFailedDeactivation(t *testing.T) {
 	env := newRenewalEnv(t, true, 1)
 	env.addBot(t, rnBotID, nil)
@@ -839,6 +918,54 @@ func TestSweepRenewals_AnInterruptedDeactivationAfterTheRequirementIsTurnedOff(t
 			require.Nil(t, r, "dropped, as for any bot while it isn't required")
 		})
 	}
+}
+
+func TestDecideBotRenewal_AnOwedReactivationOutlivesATemplateChange(t *testing.T) {
+	env := newRenewalEnv(t, true, 1)
+	env.addBot(t, rnBotID, nil)
+	env.sweep(rnT0)
+	env.sweep(rnT0.Add(48 * time.Hour))
+	renewalAwaitingFinal(t, env)
+	env.failToggle = true
+	env.p.decideBotRequest("admin1", "r1", "", true)
+	require.True(t, env.index(t, rnBotID).Renewal.Renewed)
+
+	// Before the retry, the template changes again (the stored answers no
+	// longer match the active one).
+	require.NoError(t, env.p.mutateBotIndex(rnBotID, func(e *botIndexEntry) error {
+		e.Questionnaire = olderAnswers()
+		return nil
+	}))
+	env.failToggle = false
+	later := rnT0.Add(72 * time.Hour)
+	env.sweep(later)
+
+	require.Equal(t, []bool{false, true, true}, env.toggles, "the approved renewal's reactivation still happens")
+	require.Zero(t, env.bots[rnBotID].DeleteAt)
+	r := env.index(t, rnBotID).Renewal
+	require.NotNil(t, r, "then the new template applies, with a fresh grace period")
+	require.False(t, r.Renewed)
+	require.Equal(t, later.UnixMilli(), r.DueSince)
+	require.Greater(t, r.Deadline, later.UnixMilli())
+}
+
+func TestDecideBotRenewal_DoesNotUndoAManualDeactivationAfterAnOverride(t *testing.T) {
+	env := newRenewalEnv(t, true, 1)
+	env.addBot(t, rnBotID, nil)
+	env.sweep(rnT0)
+	env.sweep(rnT0.Add(48 * time.Hour))
+	env.bots[rnBotID].DeleteAt = 0 // an admin turns it back on
+	env.sweep(rnT0.Add(72 * time.Hour))
+	require.True(t, env.index(t, rnBotID).Renewal.AdminReactivated)
+	env.bots[rnBotID].DeleteAt = 1 // and later off again, by hand
+	renewalAwaitingFinal(t, env)
+
+	res := env.p.decideBotRequest("admin1", "r1", "", true)
+
+	require.Contains(t, res.Outcome, "questionnaire renewed")
+	require.NotContains(t, res.Outcome, "reactivated")
+	require.Equal(t, []bool{false}, env.toggles, "left off")
+	require.Nil(t, env.index(t, rnBotID).Renewal)
 }
 
 func TestDecideBotRenewal_ApproveRefusedForARetiredBot(t *testing.T) {

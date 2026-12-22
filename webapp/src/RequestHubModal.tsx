@@ -153,6 +153,10 @@ export const RequestHubModal = () => {
             return undefined;
         }
         let cancelled = false;
+
+        // A count from the last time the hub was open may be stale (the
+        // renewal was just submitted): hide the tile until this one loads.
+        setRenewals(0);
         fetchEnabledRequestTypes().then((types) => {
             if (!cancelled) {
                 setEnabled(types);

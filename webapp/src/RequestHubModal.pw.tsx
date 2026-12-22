@@ -114,6 +114,32 @@ test.describe('RequestHubModal', () => {
         await expect(page.getByText(TITLE)).toBeHidden();
     });
 
+    test('reopened, the renewal tile waits for the fresh list', async ({mount, page}) => {
+        await routeConfig(page, ALL_OFF);
+        let bots: unknown[] = [{bot_user_id: 'b1', username: 'svcbot', display_name: '', reason: 'x'}];
+        let release = () => {};
+        let held: Promise<void> = Promise.resolve();
+        await page.route(`${API}/bot_renewals`, async (route) => {
+            await held;
+            await route.fulfill({contentType: 'application/json', body: JSON.stringify({bots})});
+        });
+        await mount(<StoreHarness pluginState={open}><RequestHubModal/></StoreHarness>);
+        const tile = page.getByRole('button', {name: /Renew Bot Questionnaire/});
+        await expect(tile).toBeVisible();
+        await page.keyboard.press('Escape');
+
+        // The renewal was submitted meanwhile; the next list is slow to come.
+        bots = [{bot_user_id: 'b1', username: 'svcbot', display_name: '', reason: 'x', pending: true}];
+        held = new Promise<void>((resolve) => {
+            release = resolve;
+        });
+        await page.getByRole('button', {name: 'harness: open hub'}).click();
+        await expect(page.getByRole('dialog')).toBeVisible();
+        await expect(tile).toBeHidden();
+        release();
+        await expect(tile).toBeHidden();
+    });
+
     test('no renewal tile when no bot needs one', async ({mount, page}) => {
         await routeConfig(page, ALL_OFF);
         await page.route(`${API}/bot_renewals`, (route) => route.fulfill({contentType: 'application/json', body: JSON.stringify({bots: []})}));
