@@ -1081,19 +1081,21 @@ func (p *Plugin) seedTAVisibility(ch *model.Channel, userID string) {
 	if ch == nil || userID == "" {
 		return
 	}
-	if _, appErr := p.API.GetChannelMember(ch.Id, userID); appErr == nil {
+	if ch.TeamId != "" {
+		if _, appErr := p.API.CreateTeamMember(ch.TeamId, userID); appErr != nil {
+			p.API.LogDebug("TA visibility: CreateTeamMember",
+				"team_id", ch.TeamId, "user_id", userID, "error", appErr.Error())
+		}
+	}
+	// ensureSeededMember leaves hand-added members unrecorded. A new add is
+	// recorded, or rolled back if the ledger write fails.
+	if !p.ensureSeededMember(ch.Id, userID) {
+		return
+	}
+	if ch.TeamId != "" {
 		p.addChannelToPermissionsCategory(userID, ch.TeamId, ch.Id)
-		return
-	} else if !isNotFound(appErr) {
-		p.API.LogWarn("TA visibility: membership lookup failed; skipping seed",
-			"channel_id", ch.Id, "user_id", userID, "error", appErr.Error())
-		return
 	}
-	p.addUserToApprovalChannel(ch, userID)
-	if _, appErr := p.API.GetChannelMember(ch.Id, userID); appErr != nil {
-		return
-	}
-	if !p.recordSeededMember(ch.Id, userID) {
+	if !p.isTAVisibilitySeeded(ch.Id, userID) {
 		return
 	}
 	qualifies := func() bool { return p.seededTeamAdminQualifies(ch, userID) }
@@ -1353,9 +1355,11 @@ func (p *Plugin) keepSeededTeamAdminOnChannel(ch *model.Channel, approvalTeamID 
 
 // evictStaleApproversFromApprovalChannel removes plugin-seeded members who are
 // no longer a System Admin or a qualifying Team Admin of teamID (role and
-// visibility toggles). Hand-added observers and cross-team approvers are left
-// alone. Walks the ledger rather than the member list, so every seeded member
-// is checked however large the channel is.
+// visibility toggles). On the audit channel, security-pool members seeded by
+// two-step reconcile are also kept — the primary and two-step sweeps share
+// that ledger. Hand-added observers and cross-team approvers are left alone.
+// Walks the ledger rather than the member list, so every seeded member is
+// checked however large the channel is.
 // approvalTeamID gates root-channel toggle checks (empty skips the gate).
 func (p *Plugin) evictStaleApproversFromApprovalChannel(ch *model.Channel, teamID, approvalTeamID string) {
 	if ch == nil || teamID == "" {
@@ -1366,6 +1370,13 @@ func (p *Plugin) evictStaleApproversFromApprovalChannel(ch *model.Channel, teamI
 		return
 	}
 	keepTeamAdmin := p.keepSeededTeamAdminOnChannel(ch, approvalTeamID)
+	keepSecurityPool := false
+	if ch.Name == "mattermost-audit-requests" {
+		switch p.getConfiguration().twoStepMode() {
+		case twoStepModeUserGroup, twoStepModeAttribute:
+			keepSecurityPool = true
+		}
+	}
 	for _, userID := range slices.Sorted(maps.Keys(seeded)) {
 		if userID == p.botUserID {
 			continue
@@ -1385,6 +1396,12 @@ func (p *Plugin) evictStaleApproversFromApprovalChannel(ch *model.Channel, teamI
 		} else if tm != nil && tm.DeleteAt == 0 && isTeamAdminMember(tm) && keepTeamAdmin {
 			continue
 		}
+		if keepSecurityPool {
+			inPool, confident := p.userInSecurityApproverPool(user)
+			if !confident || inPool {
+				continue
+			}
+		}
 		// Skip users who already left; deleting a non-member is not assumed
 		// to be a no-op.
 		if _, memErr := p.API.GetChannelMember(ch.Id, userID); memErr != nil {
@@ -1395,7 +1412,14 @@ func (p *Plugin) evictStaleApproversFromApprovalChannel(ch *model.Channel, teamI
 			continue
 		}
 		evicted, delErr := p.evictSeededMember(ch, userID, func() bool {
-			return keepTeamAdmin && p.userIsTeamAdmin(teamID, userID)
+			if keepTeamAdmin && p.userIsTeamAdmin(teamID, userID) {
+				return true
+			}
+			if keepSecurityPool {
+				inPool, ok := p.userInSecurityApproverPool(user)
+				return ok && inPool
+			}
+			return false
 		})
 		if delErr != nil {
 			p.API.LogWarn("approval channel: failed to evict demoted member",
